@@ -59,6 +59,16 @@ Per-model connection fields are stored in `config/models.json`:
 }
 ```
 
+## Local LFM3 model
+
+Asrar includes an enabled local model entry named **LFM3-1.7B (Local)**. Start
+its project-local llama.cpp server with `bash scripts/local_model.sh start`;
+the endpoint is `http://127.0.0.1:9931/v1` and uses the OpenAI-compatible
+protocol. The local connection needs no credential value. The model is
+available for manual selection and is also included in its configured routing
+strengths. The model file and runtime are kept under `models/lfm3-1.7b/` and
+`bin/llama.cpp/`; both are ignored by Git.
+
 The credential value stays out of the registry, model tool arguments, and
 model-list responses. Missing credential variables get an empty `.env`
 placeholder without changing existing values. A process-provided secret is

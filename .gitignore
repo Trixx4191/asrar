@@ -29,6 +29,9 @@ frontend/electron/dist/
 
 # Logs
 logs/
+/models/lfm3-1.7b/*.gguf*
+/bin/llama.cpp/
+/logs/asrar-local-model.pid
 
 # OS / editor
 .DS_Store

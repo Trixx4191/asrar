@@ -53,6 +53,26 @@ cd frontend
 npm install
 ```
 
+### Local offline model
+
+Asrar can run Liquid AI's LFM3-1.7B locally through llama.cpp. The model and
+llama.cpp runtime are kept in this project; the model download is about 1.1 GB.
+To start, inspect, follow logs, or stop the local API server:
+
+```bash
+bash scripts/local_model.sh start
+bash scripts/local_model.sh status
+bash scripts/local_model.sh logs
+bash scripts/local_model.sh stop
+```
+
+The server listens on `127.0.0.1:9931`; the enabled `LFM3-1.7B (Local)` entry
+connects at `http://127.0.0.1:9931/v1` using the OpenAI-compatible protocol.
+No credential value is needed. The default context is 32K tokens and four CPU
+threads; set `LLAMA_CTX_SIZE` or `LLAMA_THREADS` when starting the script to
+adjust them. If you change `LLAMA_HOST` or `LLAMA_PORT`, update the model's API
+base in Asrar's Models settings to match.
+
 The frontend dependencies include the official Codex CLI. After starting Asrār,
 open **Accounts → Sign in with ChatGPT**, finish sign-in in your browser, then
 choose **Use in chat**. Device-code sign-in is also available if your account

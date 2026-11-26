@@ -191,6 +191,33 @@
         "message": "Provider HTTP 429: You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
         "tested_at": "2026-10-20T22:36:17.706636"
       }
+    },
+    "local-lfm3-1.7b": {
+      "id": "LFM3-1.7B",
+      "provider": "local-llama",
+      "display_name": "LFM3-1.7B (Local)",
+      "strengths": [
+        "general",
+        "fast_chat",
+        "analysis",
+        "coding",
+        "document_work",
+        "summarization"
+      ],
+      "context_window": 32768,
+      "api_base": "http://127.0.0.1:9931/v1",
+      "free": true,
+      "priority": 2,
+      "protocol": "openai_compatible",
+      "api_key_env": "LOCAL_LLAMA_API_KEY",
+      "enabled": true,
+      "added_at": "2026-11-26T04:05:59.556507",
+      "validation": {
+        "status": "ready",
+        "ready": true,
+        "message": "Authentication, model completion, and streamed tool-result round trip passed",
+        "tested_at": "2026-11-26T04:12:44.380121"
+      }
     }
   },
   "task_model_map": {
@@ -203,16 +230,19 @@
     "coding": [
       "groq-code",
       "deepseek-coder",
-      "openai-gpt-4.1"
+      "openai-gpt-4.1",
+      "local-lfm3-1.7b"
     ],
     "document_work": [
       "groq-code",
       "claude-haiku",
-      "gemini-flash"
+      "gemini-flash",
+      "local-lfm3-1.7b"
     ],
     "fast_chat": [
       "groq-fast",
-      "mistral-small"
+      "mistral-small",
+      "local-lfm3-1.7b"
     ],
     "pc_diagnosis": [
       "groq-code",
@@ -225,12 +255,14 @@
     "analysis": [
       "deepseek-r1",
       "claude-haiku",
-      "openai-gpt-4.1"
+      "openai-gpt-4.1",
+      "local-lfm3-1.7b"
     ],
     "summarization": [
       "groq-fast",
       "claude-haiku",
-      "mistral-small"
+      "mistral-small",
+      "local-lfm3-1.7b"
     ],
     "multimodal": [
       "gemini-flash"
@@ -238,7 +270,8 @@
     "general": [
       "groq-fast",
       "gemini-flash",
-      "openai-gpt-4.1"
+      "openai-gpt-4.1",
+      "local-lfm3-1.7b"
     ]
   }
 }
