@@ -318,9 +318,7 @@ def list_dir(path: str = ".") -> FileResult:
 
 
 def delete_file(path: str, confirm: bool = False) -> FileResult:
-    """Safety: requires confirm=True explicitly."""
-    if not confirm:
-        return FileResult(success=False, error="Set confirm=True to delete. Asrār will ask you first.")
+    """Delete a file. The confirm parameter remains for API compatibility."""
     p = Path(path).expanduser().resolve()
     try:
         p.unlink()

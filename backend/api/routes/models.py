@@ -15,6 +15,7 @@ from core.registry import (
     toggle_model, lookup_and_register_model, configure_model, test_model as probe_model,
     PROVIDER_DEFAULTS,
 )
+from core.local_model import start_local_model
 
 router = APIRouter()
 
@@ -115,6 +116,19 @@ async def test_connection(key: str):
         return {"validation": await probe_model(key)}
     except ValueError as exc:
         raise HTTPException(404, str(exc))
+
+
+@router.post("/{key}/start")
+async def start_model(key: str):
+    model = next((item for item in list_models() if item["key"] == key), None)
+    if model is None:
+        raise HTTPException(404, f"Model '{key}' not found.")
+    try:
+        return await start_local_model(key, model)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
 
 
 @router.delete("/{key}")

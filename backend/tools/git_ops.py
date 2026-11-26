@@ -1,7 +1,4 @@
-"""
-Git tools — status, diff, log, branch, safe commit.
-All mutating operations require explicit confirmation via hooks.
-"""
+"""Git status, history, staging, and commit operations."""
 
 from __future__ import annotations
 

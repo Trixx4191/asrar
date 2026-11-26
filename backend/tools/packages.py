@@ -1,7 +1,4 @@
-"""
-Safe package operations — pip / npm / apt with allow-list and dry-run defaults.
-Install/uninstall always require confirmation via hooks.
-"""
+"""Package inventory and install helpers for pip and npm."""
 
 from __future__ import annotations
 
@@ -18,7 +15,7 @@ class PackageResult:
     error: str | None = None
 
 
-# Commands that are allowed without extra confirmation beyond the normal shell gate
+# Common package inventory commands.
 SAFE_QUERY_PREFIXES = (
     "pip list", "pip show", "pip freeze",
     "npm list", "npm ls", "npm view", "npm outdated",
@@ -60,7 +57,7 @@ async def pip_show(package: str) -> PackageResult:
 
 
 async def pip_install(package: str, upgrade: bool = False) -> PackageResult:
-    """Must be confirmed by hooks."""
+    """Install a Python package."""
     if not package or any(c in package for c in ";|&`$"):
         return PackageResult(success=False, error="Invalid or unsafe package specifier")
     flags = "--upgrade" if upgrade else ""

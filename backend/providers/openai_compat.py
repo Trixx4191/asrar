@@ -50,6 +50,14 @@ async def openai_complete(
         body["tool_choice"] = "auto"
     if temperature is not None:
         body["temperature"] = temperature
+    if provider_name == "local-llama":
+        # Liquid recommends low-temperature sampling for LFM3. Disable its
+        # default reasoning trace so CPU users get a direct answer/tool call.
+        body.setdefault("temperature", 0.1)
+        body["top_k"] = 50
+        body["repeat_penalty"] = 1.1
+        body["reasoning_effort"] = "none"
+        body["chat_template_kwargs"] = {"enable_thinking": False}
 
     try:
         async with provider_client(provider_name, base_url, headers, timeout) as client:
@@ -98,6 +106,10 @@ async def openai_stream(
     provider_name: str,
     timeout: float = 90,
 ) -> AsyncIterator[dict]:
+    if provider_name == "local-llama":
+        # Local CPU inference can spend a while in prompt prefill or hidden
+        # reasoning before it has a user-visible token to stream.
+        timeout = max(timeout, 180)
     all_messages = []
     if system:
         all_messages.append({"role": "system", "content": system})
@@ -122,6 +134,12 @@ async def openai_stream(
         body["tool_choice"] = "auto"
     if temperature is not None:
         body["temperature"] = temperature
+    if provider_name == "local-llama":
+        body.setdefault("temperature", 0.1)
+        body["top_k"] = 50
+        body["repeat_penalty"] = 1.1
+        body["reasoning_effort"] = "none"
+        body["chat_template_kwargs"] = {"enable_thinking": False}
 
     text = ""
     tool_calls_acc: dict[int, dict] = {}
@@ -164,6 +182,10 @@ async def openai_stream(
                         continue  # Usage-only streaming frames contain no choices.
                     finish_reason = choices[0].get("finish_reason") or finish_reason
                     delta = choices[0].get("delta", {})
+                    if delta.get("reasoning_content") or delta.get("reasoning"):
+                        # Reasoning may stream before user-visible content.
+                        # Signal liveness without exposing hidden reasoning text.
+                        yield {"type": "progress"}
                     if delta.get("content"):
                         text += delta["content"]
                         yield {"type": "token", "text": delta["content"]}
@@ -209,8 +231,14 @@ async def openai_stream(
 
     if not completed and not finish_reason:
         stream_error = stream_error or "Provider error: stream ended before completion"
-    if finish_reason in {"length", "content_filter"}:
-        stream_error = f"Provider error: completion stopped with {finish_reason}"
+    if finish_reason == "length":
+        # A complete, valid native tool call can still be executed and the
+        # agent can finish in the next round. Never accept truncated JSON;
+        # it has already failed parsing above.
+        if not (provider_name == "local-llama" and tool_calls):
+            stream_error = "Provider error: completion stopped with length"
+    elif finish_reason == "content_filter":
+        stream_error = "Provider error: completion stopped with content_filter"
     if not text.strip() and not tool_calls:
         stream_error = stream_error or "Provider error: empty response"
 

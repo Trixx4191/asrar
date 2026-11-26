@@ -29,7 +29,7 @@ PROFILES = {
     "coding": {"files", "code", "planning"},
     "document_work": {"files", "planning"},
     "web_research": {"web"},
-    "pc_diagnosis": {"system", "code"},
+    "pc_diagnosis": {"system"},
     "shell_automation": {"code", "packages", "planning"},
     "analysis": {"files", "code"},
     "summarization": set(),
@@ -49,6 +49,12 @@ class ToolCatalog:
         self.enabled = {"discover_tools", "use_skill"}
 
     def configure(self, task_type: str) -> None:
+        if task_type == "pc_diagnosis":
+            # The system diagnostic tool already covers CPU, RAM, disk,
+            # processes, and crash modes. Load process-control and shell tools
+            # only if the agent discovers that the particular task needs them.
+            self.enabled.add("diagnose_system")
+            return
         for category in PROFILES.get(task_type, PROFILES["general"]):
             self.enabled.update(GROUPS[category])
 

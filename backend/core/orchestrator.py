@@ -163,7 +163,10 @@ async def call_with_retry(fn, *, max_retries: int = 2, on_retry=None):
         attempt += 1
 
 
-async def stream_with_retry(stream_fn, *, max_retries: int = 1, first_event_timeout: float = 15, **kwargs):
+async def stream_with_retry(
+    stream_fn, *, max_retries: int = 1, first_event_timeout: float = 15,
+    idle_timeout: float = 45, **kwargs,
+):
     """Retry transient failures only before any output has been exposed.
 
     Replaying after a token/tool delta would duplicate output. After output,
@@ -178,10 +181,12 @@ async def stream_with_retry(stream_fn, *, max_retries: int = 1, first_event_time
         try:
             while True:
                 try:
-                    timeout = 45 if emitted else max(0, first_output_deadline - loop.time())
+                    timeout = idle_timeout if emitted else max(0, first_output_deadline - loop.time())
                     event = await asyncio.wait_for(anext(stream), timeout=timeout)
                 except StopAsyncIteration:
                     break
+                if event.get("type") == "progress" and not emitted:
+                    first_output_deadline = loop.time() + first_event_timeout
                 response = event.get("response") if event.get("type") == "done" else None
                 if (response is not None and not response.success and not emitted
                         and is_retryable_error(response.error or "") and attempt < max_retries):

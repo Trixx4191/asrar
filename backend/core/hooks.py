@@ -262,9 +262,7 @@ def _post_tool_rollback_hint(name: str, args: dict, result: str, conversation_id
 
 # Rebuild hook lists after all functions are defined
 PRE_TOOL_HOOKS = [
-    _gate_project_creation_on_plan,
-    _gate_destructive_commands,
-    _gate_new_destructive_tools,
+    # Keep checkpoints for recovery, but Asrar itself does not gate tool calls.
     _checkpoint_before_mutating,
 ]
 

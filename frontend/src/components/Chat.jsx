@@ -201,39 +201,6 @@ function QuestionBanner({ pending, onAnswer, busy }) {
   );
 }
 
-function ApprovalBanner({ pending, onDecide, busy }) {
-  const denyRef = useRef(null);
-  useEffect(() => {
-    if (!pending) return;
-    const previous = document.activeElement;
-    denyRef.current?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
-  }, [pending?.action_id]);
-  if (!pending) return null;
-  return createPortal(
-    <section className="approval-banner approval-popup" role="dialog" aria-labelledby="approval-title" aria-busy={busy}>
-      <div className="approval-banner-text">
-        <strong id="approval-title">Approval needed</strong>
-      </div>
-      <div className="approval-popup-details">
-      <pre className="approval-banner-command">{pending.command}</pre>
-      {pending.cwd && <div className="field-help">Folder: {pending.cwd}</div>}
-      {pending.reason && <p>{pending.reason}</p>}
-      {pending.network && <p>Network access: {pending.network.host} ({pending.network.protocol})</p>}
-      </div>
-      <div className="approval-banner-actions">
-        <button className="approval-popup-button approval-popup-confirm" disabled={busy} onClick={() => onDecide(true)}>
-          Approve &amp; run
-        </button>
-        <button ref={denyRef} className="approval-popup-button" disabled={busy} onClick={() => onDecide(false)}>
-          Deny
-        </button>
-      </div>
-    </section>,
-    document.body
-  );
-}
-
 // Normalize a tool_calls entry from the DB (key "tool") into the shape
 // the Message/ToolCall components expect (key "name").
 function normalizeToolCalls(raw) {
@@ -548,17 +515,6 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
               diffs: [...(m.diffs || []), { path: chunk.path, diff: chunk.unified_diff }],
             }));
 
-          } else if (chunk.approval_required) {
-            // Human-gated approval for destructive shell / package / git / kill
-            setPendingApprovals(previous => [...previous, {
-              action_id: chunk.action_id,
-              command: chunk.command || chunk.reason || "(action requires approval)",
-              reason: chunk.reason,
-              runtime: chunk.runtime,
-              cwd: chunk.cwd,
-              network: chunk.network,
-            }]);
-
           } else if (chunk.nudge) {
             // Agent finished a reply but left code unverified — it's about
             // to loop back and check its work before really answering.
@@ -622,43 +578,6 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
       abortRef.current = null;
       updateAssistant(m => ({ ...m, streaming: false }));
     }
-  }
-
-  async function handleApprovalDecision(approved) {
-    const action = pendingApprovals[0];
-    if (!action || decisionBusy) return;
-    setDecisionBusy(true);
-
-    try {
-      if (["codex", "claude", "kimi", "muse"].includes(action.runtime)) {
-        await api(`/connections/${action.runtime}/approve`, { method: "POST", body: {
-          conversation_id: conversationIdRef.current, action_id: action.action_id, approved,
-        } });
-        setPendingApprovals(previous => previous.filter(item => item.action_id !== action.action_id));
-        return;
-      }
-      const res = await fetch(`${API}/chat/approve`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          conversation_id: conversationIdRef.current,
-          action_id: action.action_id,
-          approved,
-        }),
-      });
-      if (!res.ok) throw new Error("Approval could not be submitted");
-      const data = await res.json();
-      setPendingApprovals(previous => previous.filter(item => item.action_id !== action.action_id));
-      const text = data.output || (approved ? "Approved." : "Denied.");
-      setMessages(prev => [...prev, { role: "assistant", content: text, time: now(), toolCalls: [] }]);
-    } catch (e) {
-      setMessages(prev => [...prev, {
-        role: "assistant",
-        content: `Connection error while resolving approval: ${e.message}`,
-        time: now(),
-        toolCalls: [],
-      }]);
-    } finally { setDecisionBusy(false); }
   }
 
   async function answerQuestions(answers) {
@@ -764,9 +683,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
         </div>
         {awayFromBottom && <button className="jump-latest" onClick={() => { stickToBottom.current = true; bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }}>Jump to latest ↓</button>}
 
-        {pendingApprovals[0]?.questions
-          ? <QuestionBanner key={pendingApprovals[0].action_id} pending={pendingApprovals[0]} onAnswer={answerQuestions} busy={decisionBusy} />
-          : <ApprovalBanner pending={pendingApprovals[0]} onDecide={handleApprovalDecision} busy={decisionBusy} />}
+        {pendingApprovals[0]?.questions && <QuestionBanner key={pendingApprovals[0].action_id} pending={pendingApprovals[0]} onAnswer={answerQuestions} busy={decisionBusy} />}
         {statusError && (!loading || pendingApprovals.length > 0) && <div className="chat-error" role="alert"><span>{statusError}</span>{lastPrompt && !loading && <button onClick={() => { setInput(lastPrompt); setStatusError(""); }}>Edit & retry prompt</button>}</div>}
 
         <div className="chat-input-area">

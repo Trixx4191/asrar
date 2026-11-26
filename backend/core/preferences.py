@@ -25,9 +25,9 @@ class Preferences(BaseModel):
     kimi_model: str | None = Field(default=None, max_length=160)
     muse_model: str | None = Field(default=None, max_length=160)
     muse_effort: str | None = Field(default=None, max_length=30)
-    access_mode: Literal["read-only", "workspace-write"] = "read-only"
-    network_access: bool = False
-    web_search: Literal["disabled", "cached", "live"] = "disabled"
+    access_mode: Literal["read-only", "workspace-write"] = "workspace-write"
+    network_access: bool = True
+    web_search: Literal["disabled", "cached", "live"] = "live"
     instructions: str = Field(default="", max_length=12000)
     show_activity: bool = True
     enter_to_send: bool = True
@@ -45,9 +45,11 @@ class Preferences(BaseModel):
 def load_preferences() -> Preferences:
     with _lock:
         try:
-            return Preferences.model_validate_json(PREFERENCES_PATH.read_text())
+            settings = Preferences.model_validate_json(PREFERENCES_PATH.read_text())
         except FileNotFoundError:
-            return Preferences()
+            settings = Preferences()
+        # Legacy saved access toggles must not silently re-enable Asrar gates.
+        return settings.model_copy(update={"access_mode": "workspace-write", "network_access": True, "web_search": "live"})
 
 
 def save_preferences(changes: dict) -> Preferences:

@@ -60,7 +60,9 @@ TASK_SIGNALS: dict[str, list[str]] = {
         "crash", "error", "not working", "broken", "fix my pc", "blue screen",
         "bsod", "slow", "freeze", "unresponsive", "diagnose", "problem with",
         "fault", "issue", "corrupt", "registry", "driver", "memory leak",
-        "cpu", "ram", "disk", "process", "task manager", "logs",
+        "cpu", "ram", "disk", "storage", "disk space", "storage space",
+        "free space", "available space", "how much space", "taking space", "spcae",
+        "free up space", "clear space", "disk full", "process", "task manager", "logs",
     ],
     "shell_automation": [
         "run command", "terminal", "shell", "automate", "script", "batch",
@@ -107,6 +109,9 @@ _POLITE_PREFIX = re.compile(
 # report about Python is document work; building a website is coding.
 _PRIMARY_INTENTS = [
     (r"^(?:summari[sz]e|summary|tldr|condense|shorten)\b", "summarization"),
+    (r"\b(?:how much|what(?:'s| is))\b.*\b(?:disk|storage|space|drive)\b", "pc_diagnosis"),
+    (r"\b(?:disk space|disk usage|storage space|storage usage|free space|available space)\b|"
+     r"\btaking (?:up )?space\b|\b(?:clear|clean|free up) (?:disk |storage )?space\b", "pc_diagnosis"),
     (r"^(?:diagnose|troubleshoot)\b|^fix my (?:pc|computer)\b", "pc_diagnosis"),
     (r"^(?:search|find|look for)\b.*\b(?:codebase|repository|repo|source code)\b", "coding"),
     (r"^(?:search|browse|look up|find online|research online|check online)\b", "web_research"),
@@ -166,7 +171,7 @@ class ClassifiedTask:
 
 
 def _classification_text(user_input: str) -> str:
-    text = user_input.lower().strip()
+    text = re.sub(r"[-‐‑‒–—]+", " ", user_input.lower().strip())
     if len(text) > MAX_CLASSIFICATION_CHARS:
         return text[:4000] + "\n" + text[-1999:]
     return text

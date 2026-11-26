@@ -62,12 +62,15 @@ Per-model connection fields are stored in `config/models.json`:
 ## Local LFM3 model
 
 Asrar includes an enabled local model entry named **LFM3-1.7B (Local)**. Start
-its project-local llama.cpp server with `bash scripts/local_model.sh start`;
-the endpoint is `http://127.0.0.1:9931/v1` and uses the OpenAI-compatible
-protocol. The local connection needs no credential value. The model is
-available for manual selection and is also included in its configured routing
-strengths. The model file and runtime are kept under `models/lfm3-1.7b/` and
-`bin/llama.cpp/`; both are ignored by Git.
+it from the Workspace model picker after choosing **API providers**, or use
+`bash scripts/local_model.sh start` manually. Selecting it starts the
+project-local llama.cpp server at `http://127.0.0.1:9931/v1` using the
+OpenAI-compatible protocol; the local connection needs no credential value.
+Manual chat selection sends conversation messages directly to the model,
+without Asrār's agent prompt or tool schemas.
+The model is also included in its configured routing strengths. The model file
+and runtime are kept under `models/lfm3-1.7b/` and `bin/llama.cpp/`; both are
+ignored by Git.
 
 The credential value stays out of the registry, model tool arguments, and
 model-list responses. Missing credential variables get an empty `.env`
@@ -134,6 +137,7 @@ as failures rather than successful empty answers.
 | `POST /models` | Register an exact ID and configuration |
 | `PATCH /models/{key}` | Update specified connection fields |
 | `POST /models/{key}/test` | Validate the current connection |
+| `POST /models/{key}/start` | Start the managed local model server |
 
 The registration endpoints validate by default. An API client can pass
 `"validate": false` to save an untested connection. Raw `api_key` fields are

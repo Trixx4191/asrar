@@ -218,6 +218,11 @@ input, textarea {
   color: var(--text-primary);
   padding: 8px;
 }
+.model-start-status {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
 
 /* Inline model selector in chat input area */
 .model-select-inline {

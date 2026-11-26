@@ -3,9 +3,9 @@
 > *أسرار* — Arabic for "Secrets / Mysteries"
 
 A local agentic AI assistant. It routes each task to a configured model,
-plans multi-step work, edits files with reviewable diffs, runs
-its own tests before calling a task done, and asks for real approval before
-touching anything destructive.
+plans multi-step work, edits files with reviewable diffs, and routes tool
+requests to local or subscription-backed models. Asrār does not add approval
+gates for file, shell, package, process, Git, or network actions.
 
 Full behavior spec and version history: [`ASRAR.md`](./ASRAR.md).
 Codebase map: [`LAYOUT.md`](./LAYOUT.md).
@@ -19,14 +19,14 @@ Model setup, chat registration, and key troubleshooting: [`MODEL_CONNECTIONS.md`
 |---|---|
 | ChatGPT subscription sign-in | Connect through the official Codex App Server with browser or device-code sign-in; no API key required for Codex tasks |
 | Claude subscription sign-in | Connect Claude Code with an eligible Claude plan through the official Agent SDK; separate from Anthropic API billing |
-| Workspace controls | Choose a folder, read-only or workspace-write access, network permissions, and custom instructions |
+| Workspace controls | Choose a starting folder and custom instructions; Asrār tool access is unrestricted |
 | Account and model controls | Discover available Codex models and reasoning efforts, view subscription usage, reconnect, or switch accounts |
 | Multi-model routing | Routes locally by default, honors manual selection, and falls back after provider failures |
 | Agentic tool loop | Reads/writes files, greps the codebase, runs shell commands, browses the web, up to 10 iterations per turn |
 | Self-verification | Runs the project's tests (or a quick script check) after code edits, before saying a task is done |
 | Codebase awareness | Searches file contents and filenames before editing, instead of guessing at structure |
 | Diff review | Shows the exact unified diff for every file edit, not just "done" |
-| Human-gated approval | Destructive shell commands need a real Approve/Deny click — the model can't self-certify consent |
+| Direct tool execution | File, shell, package, process, Git, and network actions run without Asrār approval prompts |
 | Circuit breaker + retry | Backs off a provider after repeated failures; retries transient errors before falling back to a worse model |
 | Concurrent tools | Runs independent reads (search/grep/list) in parallel instead of one at a time |
 | Persistent memory | Every conversation, plan, and tool call is stored in SQLite and survives a restart |
@@ -57,7 +57,13 @@ npm install
 
 Asrar can run Liquid AI's LFM3-1.7B locally through llama.cpp. The model and
 llama.cpp runtime are kept in this project; the model download is about 1.1 GB.
-To start, inspect, follow logs, or stop the local API server:
+In the Workspace connection selector, choose **API providers**, then choose
+**LFM3-1.7B (Local)**; Asrar starts its server as part of selecting the model.
+Manual chat selection runs through Asrār's shared agent loop. LFM gets the same
+task routing, conversation context, tool discovery, multi-step tool execution,
+and verification flow as other selected models. Asrār starts its local server
+when the model is selected; no separate model command is needed.
+To inspect, follow logs, or manually start/stop the local API server:
 
 ```bash
 bash scripts/local_model.sh start
@@ -78,8 +84,8 @@ open **Accounts → Sign in with ChatGPT**, finish sign-in in your browser, then
 choose **Use in chat**. Device-code sign-in is also available if your account
 permits it. Your existing VS Code sign-in remains separate.
 
-The default connection is **ChatGPT subscription**, with read-only workspace
-access. Choose a workspace and access mode in **Settings**. Available models
+The default connection is **ChatGPT subscription**, with full Asrār tool access.
+Choose a starting workspace in **Settings**. Available models
 and reasoning efforts come from the connected account. API providers remain
 an explicit, separately billed mode; subscription tasks never fall back to them.
 
@@ -92,8 +98,8 @@ See [Claude subscription setup](CLAUDE_CONNECTIONS.md) and
 
 Reusable repository workflows live in `skills/*/SKILL.md`. The agent can
 discover them with its internal `list_skills` tool and load one with
-`use_skill`. Skills provide procedure and guardrails; filesystem, shell, Git,
-package, and approval operations still go through the normal agent tools.
+`use_skill`. Skills provide task procedures; filesystem, shell, Git, and
+package operations run through the agent tools without Asrār approval gates.
 
 The **Skills** panel shows the catalog and full instructions. Names and
 descriptions are included in the agent prompt so it can select a relevant
@@ -217,6 +223,7 @@ Base URL: `http://127.0.0.1:8000`
 | `GET` | `/models/providers` | Supported provider presets and protocols |
 | `PATCH` | `/models/{key}` | Update an existing model connection |
 | `POST` | `/models/{key}/test` | Test authentication, completion, and streamed tool results |
+| `POST` | `/models/{key}/start` | Start the managed local model server on selection |
 | `DELETE` | `/models/{key}` | Remove a model from the registry |
 | `PATCH` | `/models/{key}/toggle` | Enable/disable a model |
 | `GET` | `/tasks` | Task-history endpoint |
@@ -234,7 +241,6 @@ data: {"token": "..."}
 data: {"tool_start": "tool_name", "args": {...}}
 data: {"tool_result": "tool_name", "preview": "...", "success": true}
 data: {"diff": true, "path": "...", "unified_diff": "..."}
-data: {"approval_required": true, "action_id": "...", "command": "...", "reason": "..."}
 data: {"nudge": true, "files": [...]}
 data: {"done": true, "tool_calls": [...]}
 data: {"error": "..."}

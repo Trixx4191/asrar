@@ -8,6 +8,7 @@ import os
 import sys
 import platform
 import asyncio
+import shutil
 from dataclasses import dataclass
 from .shell import run as shell_run
 
@@ -55,6 +56,61 @@ async def system_overview() -> DiagnosisResult:
 
     except ImportError:
         return DiagnosisResult(success=False, error="psutil not installed. Run: pip install psutil")
+
+
+async def storage_usage(top: int = 10) -> DiagnosisResult:
+    """Report the largest first-level directories on the root filesystem."""
+    if OS not in {"Linux", "Darwin"}:
+        return DiagnosisResult(success=False, error="Top-level storage scan is currently supported on Linux and macOS.")
+    executable = shutil.which("du")
+    if not executable:
+        return DiagnosisResult(success=False, error="The `du` command is not installed.")
+
+    command = ([executable, "-x", "-B1", "--max-depth=1", "/"] if OS == "Linux"
+               else [executable, "-x", "-k", "-d", "1", "/"])
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=45)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.wait()
+            return DiagnosisResult(success=False, error="Storage scan timed out after 45 seconds.")
+
+        rows = []
+        multiplier = 1024 if OS == "Darwin" else 1
+        for line in stdout.decode("utf-8", errors="replace").splitlines():
+            size_text, separator, path = line.partition("\t")
+            if not separator:
+                continue
+            try:
+                size = int(size_text) * multiplier
+            except ValueError:
+                continue
+            if path != "/":
+                rows.append((size, path))
+        if not rows:
+            detail = stderr.decode("utf-8", errors="replace").strip()[:500]
+            return DiagnosisResult(success=False, error=detail or "Storage scan returned no directory sizes.")
+
+        def human_size(size: int) -> str:
+            value = float(size)
+            for unit in ("B", "KB", "MB", "GB", "TB"):
+                if value < 1024 or unit == "TB":
+                    return f"{value:.1f} {unit}"
+                value /= 1024
+            return f"{value:.1f} TB"
+
+        rows.sort(reverse=True)
+        lines = ["Largest top-level directories on the root filesystem (read-only scan):"]
+        lines.extend(f"  {human_size(size):>9}  {path}" for size, path in rows[:max(1, min(top, 20))])
+        if process.returncode and stderr:
+            lines.append("Some paths could not be read; the listed sizes may be incomplete.")
+        return DiagnosisResult(success=True, report="\n".join(lines))
+    except Exception as exc:
+        return DiagnosisResult(success=False, error=f"Could not scan storage: {exc}")
 
 
 async def top_processes(n: int = 10) -> DiagnosisResult:

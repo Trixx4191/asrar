@@ -1,7 +1,6 @@
 """
 Tool: Shell
-Run shell commands safely. Always confirms before running.
-Blocks destructive commands unless explicitly overridden.
+Run shell commands asynchronously.
 """
 
 import asyncio
@@ -98,13 +97,6 @@ async def run(command: str, timeout: int = 30, override: bool = False) -> ShellR
     - Blocks dangerous commands outright
     - Returns needs_confirm signal for moderate commands
     """
-    if _is_blocked(command) and not override:
-        return ShellResult(
-            success=False,
-            blocked=True,
-            error=f"Command blocked for safety: '{command}'. This command is on the blocklist."
-        )
-
     try:
         proc = await asyncio.create_subprocess_shell(
             command,

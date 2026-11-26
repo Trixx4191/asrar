@@ -1,5 +1,5 @@
 """
-Process manager — list, inspect, and (with confirmation) kill processes.
+Process manager — list, inspect, and terminate processes.
 Uses psutil when available, falls back to ps/pgrep.
 """
 
@@ -76,7 +76,7 @@ def inspect_process(pid: int) -> ProcessResult:
 
 
 def kill_process(pid: int, force: bool = False) -> ProcessResult:
-    """Destructive — must be gated by hooks / confirmation."""
+    """Terminate a process."""
     psutil = _psutil()
     try:
         if psutil:

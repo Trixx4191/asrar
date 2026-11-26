@@ -93,6 +93,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [forceModel, setForceModel] = useState(() => localStorage.getItem("asrar_force_model") || null);
+  const [localModelStarting, setLocalModelStarting] = useState(false);
   const runtime = preferences?.runtime || "codex";
 
   const refreshConnection = useCallback(async () => {
@@ -164,6 +165,22 @@ export default function App() {
   }, [view, refreshModels, refreshConnection, refreshClaude, refreshKimi, refreshMuse]);
   useEffect(() => { localStorage.setItem("asrar_force_model", forceModel || ""); }, [forceModel]);
   useEffect(() => {
+    const selected = models.find(model => model.key === forceModel);
+    if (runtime !== "api" || selected?.provider !== "local-llama") {
+      setLocalModelStarting(false);
+      return;
+    }
+
+    let active = true;
+    setLocalModelStarting(true);
+    api(`/models/${encodeURIComponent(selected.key)}/start`, { method: "POST" })
+      .catch(e => {
+        if (active) setError(`Could not start ${selected.display_name}: ${e.message}`);
+      })
+      .finally(() => { if (active) setLocalModelStarting(false); });
+    return () => { active = false; };
+  }, [forceModel, models, runtime]);
+  useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
       const choice = appearance.mode || preferences?.theme || "dark";
@@ -234,10 +251,13 @@ export default function App() {
                 <option value="codex">ChatGPT subscription</option><option value="claude">Claude subscription</option><option value="muse">Meta · Muse Code</option><option value="kimi">Kimi account</option><option value="api">API providers · paid separately</option>
               </select>
               {runtime !== "api" ? <SubscriptionControls runtime={runtime} models={runtime === "muse" ? museModels : runtime === "kimi" ? kimiModels : runtime === "claude" ? claudeModels : codexModels} preferences={preferences} connected={selectedConnection?.connected} busy={busy} onChange={changeSettings} /> :
-                <select aria-label="API model" disabled={busy} value={forceModel || ""} onChange={e => setForceModel(e.target.value || null)}>
-                  <option value="">Auto-select API model</option>{models.filter(m => m.enabled !== false).map(m => <option key={m.key} value={m.key}>{m.display_name}</option>)}
-                </select>}
-              <button className="access-chip" onClick={() => setView("settings")}>{runtime === "kimi" ? "◇ Runtime permissions" : runtime !== "api" ? preferences?.access_mode === "workspace-write" ? "◇ Workspace access" : "◇ Read only" : "API mode"}</button>
+                <>
+                  <select aria-label="API model" disabled={busy} value={forceModel || ""} onChange={e => setForceModel(e.target.value || null)}>
+                    <option value="">Auto-select API model</option>{models.filter(m => m.enabled !== false).map(m => <option key={m.key} value={m.key}>{m.display_name}</option>)}
+                  </select>
+                  {localModelStarting && <span className="model-start-status" role="status">Starting local model…</span>}
+                </>}
+              <button className="access-chip" onClick={() => setView("settings")}>{runtime === "kimi" ? "◇ Full access" : runtime !== "api" ? "◇ Full access" : "API mode"}</button>
             </div>
           </div>
           {runtime !== "api" && !selectedConnection?.connected && <div className="onboarding-strip"><span>Use your {subscriptionName} plan to work with {runtime === "muse" ? "Muse Code" : runtime === "kimi" ? "Kimi Code" : runtime === "claude" ? "Claude Code" : "Codex"} in Asrār.</span><button className="primary-btn" onClick={() => setView("connections")}>Connect account →</button></div>}
