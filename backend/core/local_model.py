@@ -27,6 +27,25 @@ _START_LOCK = asyncio.Lock()
 _SERVER_PROCESS: subprocess.Popen | None = None
 
 
+def _default_context_size(model: dict, *, total_memory_bytes: int | None = None) -> int:
+    if total_memory_bytes is None:
+        try:
+            total_memory_bytes = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        except (AttributeError, OSError, ValueError):
+            total_memory_bytes = 0
+
+    gib = 1024**3
+    if total_memory_bytes <= 0 or total_memory_bytes <= 8 * gib:
+        context_size = 4096
+    elif total_memory_bytes <= 16 * gib:
+        context_size = 8192
+    elif total_memory_bytes <= 32 * gib:
+        context_size = 16384
+    else:
+        context_size = 32768
+    return min(context_size, int(model.get("context_window", 32768)))
+
+
 def _endpoint(model: dict) -> tuple[str, str, int]:
     from providers.configuration import connection_config
 
@@ -117,10 +136,16 @@ def _runtime_options() -> list[tuple[Path, list[str]]]:
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=10,
             )
             if probe.returncode == 0 and "Vulkan0:" in probe.stdout:
+                gpu_layers = os.environ.get("LLAMA_GPU_LAYERS")
+                if gpu_layers:
+                    layer_args = ["--n-gpu-layers", gpu_layers, "--fit", "off"]
+                elif "Vega 8" in probe.stdout or "RAVEN" in probe.stdout.upper():
+                    layer_args = ["--n-gpu-layers", "8", "--fit", "off"]
+                else:
+                    layer_args = []
                 options.append((VULKAN_RUNTIME_DIR, [
-                    "--n-gpu-layers", os.environ.get("LLAMA_GPU_LAYERS", "auto"),
+                    *layer_args,
                     "--device", os.environ.get("LLAMA_GPU_DEVICE", "Vulkan0"),
-                    "--fit", "on",
                     "--flash-attn", os.environ.get("LLAMA_FLASH_ATTN", "off"),
                 ]))
         except (OSError, subprocess.SubprocessError):
@@ -149,7 +174,7 @@ async def start_local_model(key: str, model: dict) -> dict:
             await _stop_managed_server()
 
         ROOT.joinpath("logs").mkdir(parents=True, exist_ok=True)
-        context = os.environ.get("LLAMA_CTX_SIZE", str(model.get("context_window", 32768)))
+        context = os.environ.get("LLAMA_CTX_SIZE", str(_default_context_size(model)))
         threads = os.environ.get("LLAMA_THREADS", "4")
         host = urlsplit(health_url).hostname or "127.0.0.1"
         failures = []

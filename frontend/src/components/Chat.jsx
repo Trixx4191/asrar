@@ -540,6 +540,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
             }));
 
           } else if (chunk.error) {
+            receivedDone = true;
             setStatusError(chunk.error);
             updateAssistant(m => ({
               ...m,

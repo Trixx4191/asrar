@@ -28,12 +28,12 @@ if [[ -x "$VULKAN_RUNTIME/llama-server" ]]; then
     "$VULKAN_RUNTIME/llama-server" --list-devices 2>/dev/null || true)"
   if grep -Eq 'Vulkan[0-9]+:' <<<"$VULKAN_DEVICES"; then
     RUNTIME="$VULKAN_RUNTIME"
-    GPU_ARGS=(
-      --n-gpu-layers "${LLAMA_GPU_LAYERS:-auto}"
-      --device "${LLAMA_GPU_DEVICE:-Vulkan0}"
-      --fit on
-      --flash-attn "${LLAMA_FLASH_ATTN:-off}"
-    )
+    if [[ -n "${LLAMA_GPU_LAYERS:-}" ]]; then
+      GPU_ARGS=(--n-gpu-layers "$LLAMA_GPU_LAYERS" --fit off)
+    elif grep -Eiq 'Vega 8|RAVEN' <<<"$VULKAN_DEVICES"; then
+      GPU_ARGS=(--n-gpu-layers 8 --fit off)
+    fi
+    GPU_ARGS+=(--device "${LLAMA_GPU_DEVICE:-Vulkan0}" --flash-attn "${LLAMA_FLASH_ATTN:-off}")
   fi
 fi
 SERVER="$RUNTIME/llama-server"
@@ -41,7 +41,20 @@ PIDFILE="$ROOT/logs/asrar-local-model.pid"
 LOGFILE="$ROOT/logs/asrar-local-model.log"
 HOST="${LLAMA_HOST:-127.0.0.1}"
 PORT="${LLAMA_PORT:-9931}"
-CTX_SIZE="${LLAMA_CTX_SIZE:-32768}"
+default_context_size() {
+  local total_kb
+  total_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || true)"
+  if [[ ! "$total_kb" =~ ^[0-9]+$ ]] || (( total_kb <= 8 * 1024 * 1024 )); then
+    echo 4096
+  elif (( total_kb <= 16 * 1024 * 1024 )); then
+    echo 8192
+  elif (( total_kb <= 32 * 1024 * 1024 )); then
+    echo 16384
+  else
+    echo 32768
+  fi
+}
+CTX_SIZE="${LLAMA_CTX_SIZE:-$(default_context_size)}"
 THREADS="${LLAMA_THREADS:-4}"
 PARALLEL="${LLAMA_PARALLEL:-1}"
 HEALTH_URL="http://$HOST:$PORT/health"

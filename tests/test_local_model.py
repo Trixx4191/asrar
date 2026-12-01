@@ -17,6 +17,25 @@ from core.classifier import ClassifiedTask, TASK_TYPES
 
 
 class LocalModelWiringTest(unittest.IsolatedAsyncioTestCase):
+    def test_default_context_size_adapts_to_memory_and_model_limit(self):
+        gib = 1024**3
+        model = {"context_window": 32768}
+
+        self.assertEqual(local_model._default_context_size(model, total_memory_bytes=8 * gib), 4096)
+        self.assertEqual(local_model._default_context_size(model, total_memory_bytes=10 * gib), 8192)
+        self.assertEqual(local_model._default_context_size(model, total_memory_bytes=24 * gib), 16384)
+        self.assertEqual(local_model._default_context_size(model, total_memory_bytes=48 * gib), 32768)
+        self.assertEqual(
+            local_model._default_context_size({"context_window": 4096}, total_memory_bytes=48 * gib),
+            4096,
+        )
+
+    def test_default_context_size_uses_conservative_limit_when_memory_is_unavailable(self):
+        self.assertEqual(
+            local_model._default_context_size({"context_window": 32768}, total_memory_bytes=0),
+            4096,
+        )
+
     def test_qwen_registration_matches_installed_model_file(self):
         key = "local-qwen25-coder-7b-abliterated"
         registry = json.loads((ROOT / "config" / "models.json").read_text(encoding="utf-8"))
@@ -65,7 +84,9 @@ class LocalModelWiringTest(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as temporary:
             runtime = Path(temporary)
             (runtime / "llama-server").touch()
-            probe = type("Probe", (), {"returncode": 0, "stdout": "Vulkan0: test GPU"})()
+            probe = type(
+                "Probe", (), {"returncode": 0, "stdout": "Vulkan0: AMD Radeon Vega 8 Graphics (RADV RAVEN)"}
+            )()
             with (
                 patch.object(local_model, "VULKAN_RUNTIME_DIR", runtime),
                 patch.object(local_model, "CPU_RUNTIME_DIR", runtime / "cpu"),
@@ -75,11 +96,37 @@ class LocalModelWiringTest(unittest.IsolatedAsyncioTestCase):
                 options = local_model._runtime_options()
 
         self.assertEqual(options[0][1], [
-            "--n-gpu-layers", "auto",
+            "--n-gpu-layers", "8",
+            "--fit", "off",
             "--device", "Vulkan0",
-            "--fit", "on",
             "--flash-attn", "off",
         ])
+
+    def test_other_vulkan_gpus_use_runtime_defaults_unless_overridden(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            (runtime / "llama-server").touch()
+            probe = type("Probe", (), {"returncode": 0, "stdout": "Vulkan0: other GPU"})()
+            with (
+                patch.object(local_model, "VULKAN_RUNTIME_DIR", runtime),
+                patch.object(local_model, "CPU_RUNTIME_DIR", runtime / "cpu"),
+                patch.object(local_model.subprocess, "run", return_value=probe),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                options = local_model._runtime_options()
+            self.assertEqual(options[0][1], [
+                "--device", "Vulkan0",
+                "--flash-attn", "off",
+            ])
+
+            with (
+                patch.object(local_model, "VULKAN_RUNTIME_DIR", runtime),
+                patch.object(local_model, "CPU_RUNTIME_DIR", runtime / "cpu"),
+                patch.object(local_model.subprocess, "run", return_value=probe),
+                patch.dict(os.environ, {"LLAMA_GPU_LAYERS": "4"}, clear=True),
+            ):
+                options = local_model._runtime_options()
+        self.assertEqual(options[0][1][:4], ["--n-gpu-layers", "4", "--fit", "off"])
 
     async def test_vulkan_startup_crash_falls_back_to_cpu_runtime(self):
         key = "local-qwen25-coder-7b-abliterated"

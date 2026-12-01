@@ -62,11 +62,13 @@ also starts a local model when it selects one automatically.
 Both selections use Asrār's shared agent loop, conversation context, tool
 discovery, multi-step tool execution, and verification flow. The GGUF files
 are stored under `models/` and are ignored by Git.
-Vulkan uses automatic GPU-layer fitting and disables flash attention by default
-to avoid driver-specific crashes; set `LLAMA_GPU_LAYERS` or `LLAMA_FLASH_ATTN`
-to override those defaults. If GPU startup fails in the application, Asrar
-retries with the CPU runtime. For manual server maintenance (normal switching
-is done in the Workspace picker), pass the selected model key:
+Vulkan disables flash attention by default; Radeon Vega 8 uses eight GPU layers
+to avoid exhausting shared memory. Other GPUs use llama.cpp's layer defaults.
+Set `LLAMA_GPU_LAYERS` or `LLAMA_FLASH_ATTN` to override. If GPU startup fails,
+Asrar retries with the CPU runtime. The default context adapts to system RAM
+(4K up to 8 GiB, then 8K/16K/32K at 16/32 GiB thresholds); set `LLAMA_CTX_SIZE`
+to override it. For manual server maintenance (normal switching is done in the
+Workspace picker), pass the selected model key:
 
 ```bash
 bash scripts/local_model.sh start local-qwen25-coder-7b-abliterated
