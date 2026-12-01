@@ -227,7 +227,7 @@ export default function App() {
     "--glass-blur": `${appearance.blur}px`, "--wallpaper-dim": appearance.dim / 100 }}>
     <div className="workspace-wallpaper" aria-hidden="true" />
     <div className="titlebar">
-      <span className="titlebar-wordmark">أسرار</span><span>{agentName}</span><span className="titlebar-caption">Your local AI workspace</span>
+      <span className="titlebar-wordmark">أسرار</span><span>{agentName}</span><span className="titlebar-caption">Local workspace</span>
       {isElectron && <div className="titlebar-controls">
         <button className="titlebar-btn" aria-label="Minimize" onClick={() => window.asrar.minimize()}><Icon name="minimize" size={15} /></button>
         <button className="titlebar-btn" aria-label="Maximize" onClick={() => window.asrar.maximize()}><Icon name="maximize" size={13} /></button>
@@ -236,7 +236,7 @@ export default function App() {
     </div>
     <div className="app-body">
       <aside className="sidebar">
-        <div className="sidebar-logo"><div className="logo-name">{agentName}<span className="version-tag">WORKSPACE</span></div><div className="logo-arabic">A little clarity. A lot of possibility.</div></div>
+        <div className="sidebar-logo"><div className="logo-name">{agentName}<span className="version-tag">WORKSPACE</span></div></div>
         <nav className="sidebar-nav" aria-label="Main navigation">
           {NAV.slice(0, 1).map(n => <button key={n.id} title={n.label} aria-current={view === n.id ? "page" : undefined} className={`nav-item ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}><Icon name={n.icon} className="nav-icon" /><span className="nav-label">{n.label}</span></button>)}
           <details className="nav-group" open={setupExpanded} onToggle={event => setSetupExpanded(event.currentTarget.open)}>
@@ -256,14 +256,13 @@ export default function App() {
         </nav>
         <div className="sidebar-footer">
           <div className="wallpaper-picker" role="group" aria-label="Workspace wallpaper">
-            <span className="eyebrow">YOUR ATMOSPHERE</span>
+            <span className="eyebrow">WALLPAPER</span>
             <div>{wallpapers.map(item => <button key={item.id} className={`wallpaper-swatch ${wallpaper === item.id ? "selected" : ""}`} style={{ backgroundImage: `url("${item.image}")` }} title={item.name} aria-label={item.name} aria-pressed={wallpaper === item.id} onClick={() => setWallpaper(item.id)}>{wallpaper === item.id && <span>✓</span>}</button>)}</div>
           </div>
           <button className="sidebar-account" onClick={() => setView("connections")}>
             <span className={`status-dot ${selectedConnection?.connected ? "online" : ""}`} />
-            <span>{selectedConnection?.connected ? selectedConnection.account?.email || `${subscriptionName} connected` : runtime === "api" ? "Accounts & providers" : `Connect your ${subscriptionName} account`}
-              <small>{selectedConnection?.account?.plan || (runtime === "api" ? "Manage connections" : "Use your subscription")}</small>
-            </span><Icon name="external" size={14} />
+            <span>{selectedConnection?.connected ? selectedConnection.account?.email || `${subscriptionName} connected` : runtime === "api" ? "Models & accounts" : "Connect account"}</span>
+            <Icon name="external" size={14} />
           </button>
           <span className="version-label">Asrār 0.14 · Local first</span>
         </div>
@@ -272,22 +271,22 @@ export default function App() {
         {error && <div className="app-error" role="alert"><span>{error}</span><button onClick={load}>Retry connection</button><button aria-label="Dismiss error" onClick={() => setError("")}>✕</button></div>}
         <div className="chat-workspace" style={{ display: view === "chat" ? "flex" : "none" }}>
           <div className="workspace-toolbar">
-            <div><span className="eyebrow">WORKSPACE</span><span className="workspace-path" title={preferences?.workspace}>{preferences?.workspace?.split(/[\\/]/).pop() || "Loading…"}</span></div>
+            <div><span className="workspace-path" title={preferences?.workspace}>{preferences?.workspace?.split(/[\\/]/).pop() || "Loading…"}</span></div>
             <div className="toolbar-controls">
               <select aria-label="Connection" disabled={busy || !preferences} value={runtime} onChange={e => changeSettings({ runtime: e.target.value })}>
-                <option value="codex">ChatGPT subscription</option><option value="claude">Claude subscription</option><option value="muse">Meta · Muse Code</option><option value="kimi">Kimi account</option><option value="api">Local + API models</option>
+                <option value="codex">ChatGPT</option><option value="claude">Claude</option><option value="muse">Muse</option><option value="kimi">Kimi</option><option value="api">Local / API</option>
               </select>
               {runtime !== "api" ? <SubscriptionControls runtime={runtime} models={runtime === "muse" ? museModels : runtime === "kimi" ? kimiModels : runtime === "claude" ? claudeModels : codexModels} preferences={preferences} connected={selectedConnection?.connected} busy={busy} onChange={changeSettings} /> :
                 <>
                   <select aria-label="API model" disabled={busy} value={forceModel || ""} onChange={e => setForceModel(e.target.value || null)}>
                     <option value="">Auto-select model</option>{models.filter(m => m.enabled !== false).map(m => <option key={m.key} value={m.key} disabled={m.provider === "local-llama" && m.local_runtime_available === false}>{m.display_name}{m.provider === "local-llama" && m.local_runtime_available === false ? " · GGUF missing" : ""}</option>)}
                   </select>
-                  {localModelStarting && <span className="model-start-status" role="status">Starting local model…</span>}
+                  {localModelStarting && <span className="model-start-status" role="status">Starting…</span>}
                 </>}
-              <button className="access-chip" onClick={() => setView("settings")}>{runtime !== "api" ? "Full access" : forceModel === localModel?.key ? "Local agent" : "Local + API"}</button>
+              <button className="access-chip" onClick={() => setView("settings")}>Settings</button>
             </div>
           </div>
-          {runtime !== "api" && !selectedConnection?.connected && <div className="onboarding-strip"><span>Use your {subscriptionName} plan, or work privately with a local model. No local API key required.</span><div className="onboarding-actions"><button className="secondary-btn" onClick={() => setView("connections")}>Connect account</button><button className="primary-btn" disabled={!localModel} onClick={useLocalAgent}>Use local agent</button></div></div>}
+          {runtime !== "api" && !selectedConnection?.connected && <div className="onboarding-strip"><div className="onboarding-actions"><button className="secondary-btn" onClick={() => setView("connections")}>Connect account</button><button className="primary-btn" disabled={!localModel} onClick={useLocalAgent}>Use local</button></div></div>}
           <Chat forceModel={forceModel} models={models} onForceModelChange={setForceModel} onModelsChanged={refreshModels} preferences={preferences} connection={selectedConnection} onConnect={() => setView("connections")} onBusyChange={setBusy} />
         </div>
         {view === "connections" && <Connections connection={connection} refresh={refreshConnection} onUseCodex={() => useRuntime("codex")} onOpenModels={() => setView("models")} claudeConnection={claudeConnection} refreshClaude={refreshClaude} onUseClaude={() => useRuntime("claude")} kimiConnection={kimiConnection} refreshKimi={refreshKimi} onUseKimi={() => useRuntime("kimi")} museConnection={museConnection} refreshMuse={refreshMuse} onUseMuse={async () => {
@@ -301,6 +300,6 @@ export default function App() {
         {view === "settings" && <Settings resolvedTheme={resolvedTheme} appearance={appearance} onAppearanceChange={changes => setAppearance(old => ({ ...old, ...changes }))} onAppearanceReset={() => { setAppearance(DEFAULT_APPEARANCE); setWallpaper("lilies"); }} wallpaperStorageError={wallpaperStorageError} onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpapers={wallpapers} wallpaper={wallpaper} onWallpaperChange={setWallpaper} preferences={preferences} onSave={saveSettings} models={codexModels} claudeModels={claudeModels} museModels={museModels} kimiModels={kimiModels} />}
       </main>
     </div>
-    <div className="status-bar"><span className="status-dot" style={{ background: backendOk === false ? "var(--red)" : backendOk ? "var(--green)" : "var(--yellow)" }} /><span>{backendOk === false ? "Backend offline" : backendOk ? "Connected locally" : "Connecting…"}</span><span className="status-runtime">{runtime !== "api" ? `${subscriptionName} subscription · no API fallback` : forceModel === localModel?.key ? "Local inference · no provider key" : "Local + API models · API provider billing may apply"}</span></div>
+    <div className="status-bar"><span className="status-dot" style={{ background: backendOk === false ? "var(--red)" : backendOk ? "var(--green)" : "var(--yellow)" }} /><span>{backendOk === false ? "Offline" : backendOk ? "Connected" : "Connecting…"}</span><span className="status-runtime">{runtime !== "api" ? subscriptionName : forceModel === localModel?.key ? "Local" : "Local / API"}</span></div>
   </div>;
 }

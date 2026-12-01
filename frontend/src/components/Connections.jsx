@@ -41,20 +41,18 @@ export default function Connections({ connection, refresh, onUseCodex, onOpenMod
   }
   const buckets = usage?.rateLimitsByLimitId || (usage?.rateLimits ? { codex: usage.rateLimits } : {});
   return <div className="panel connections-page">
-    <div className="panel-header"><div className="eyebrow">YOUR AI, CONNECTED</div><h1>Accounts & connections</h1><p>Connect your ChatGPT, Claude, Kimi, or Meta account. Keep your work in Asrār.</p></div>
+    <div className="panel-header"><h1>Accounts</h1></div>
     <div className="panel-body">
       <section className="connection-card featured">
-        <div className="connection-card-top"><div className="provider-mark">◎</div><div><h2>ChatGPT</h2><p>Powered by the official Codex runtime</p></div><span className={`connection-status ${signedIn ? "connected" : ""}`}>{signedIn ? "Connected" : "Not connected"}</span></div>
+        <div className="connection-card-top"><div className="provider-mark">◎</div><div><h2>ChatGPT</h2></div><span className={`connection-status ${signedIn ? "connected" : ""}`}>{signedIn ? "Connected" : "Not connected"}</span></div>
         {signedIn ? <>
           <div className="account-identity"><strong>{connection.account?.email || "ChatGPT account"}</strong><span className="pill">{connection.account?.plan || "Subscription"}</span></div>
-          <p>Your tasks use this account’s Codex allowance. Models and limits depend on your plan.</p>
           <div className="button-row"><button className="primary-btn" onClick={onUseCodex}>Use in chat →</button><button className="secondary-btn" disabled={busy} onClick={() => action("reconnect")}>Reconnect</button><button className="secondary-btn" disabled={busy || !!connection.active_turns} onClick={() => action("logout")}>Sign out / switch account</button></div>
         </> : <>
-          <p>Sign in with your eligible ChatGPT account, including Plus. No OpenAI API key is needed for Codex tasks.</p>
           <div className="button-row"><button className="primary-btn" disabled={busy || !connection?.installed || !!login} onClick={() => action("login", { method: "browser" })}>{busy ? "Connecting…" : "Sign in with ChatGPT"}</button><button className="secondary-btn" disabled={busy || !connection?.installed || !!login} onClick={() => action("login", { method: "device" })}>Use a device code</button><button className="secondary-btn" disabled={busy} onClick={refresh}>Refresh status</button></div>
         </>}
-        {connection && !connection.installed && <div className="notice">Install the bundled runtime: run <code>npm install</code> in the frontend folder, then refresh.</div>}
-        {login && <div className="login-panel" role="status"><strong>Finish signing in with OpenAI</strong><p>{login.userCode ? "Open the verification page and enter this code:" : "Complete sign-in in your browser. This page updates automatically."}</p>
+        {connection && !connection.installed && <div className="notice">Codex runtime missing. Run <code>npm install</code> in frontend, then refresh.</div>}
+        {login && <div className="login-panel" role="status"><strong>Finish sign-in</strong><p>{login.userCode ? "Enter this code on the verification page:" : "Continue in your browser."}</p>
           {login.userCode && <button className="device-code" onClick={async () => { try { await navigator.clipboard.writeText(login.userCode); setCopied(true); } catch { setError("Copy the code shown here manually."); } }}>{login.userCode} <small>{copied ? "Copied" : "Copy"}</small></button>}
           <div className="button-row"><button className="secondary-btn" onClick={() => openExternal(login.authUrl || login.verificationUrl).catch(e => setError(e.message))}>Open sign-in page ↗</button><button className="secondary-btn" disabled={busy} onClick={() => action("login/cancel")}>Cancel sign-in</button></div>
         </div>}
@@ -71,9 +69,8 @@ export default function Connections({ connection, refresh, onUseCodex, onOpenMod
       <ClaudeConnection connection={claudeConnection} refresh={refreshClaude} onUse={onUseClaude} />
       <MuseConnection connection={museConnection} refresh={refreshMuse} onUse={onUseMuse} />
       <KimiConnection connection={kimiConnection} refresh={refreshKimi} onUse={onUseKimi} />
-      <section className="connection-card"><div className="connection-card-top"><div className="provider-mark">Q</div><div><h2>Qwen Code</h2><p>Account sign-in unavailable</p></div></div><p>Qwen’s official documentation says account OAuth sign-in was discontinued on April 15, 2026. Your Qwen API connection is still available in API mode.</p><div className="button-row"><button className="secondary-btn" onClick={onOpenModels}>Manage Qwen API connection →</button><button className="secondary-btn" onClick={() => openExternal("https://qwenlm.github.io/qwen-code-docs/en/users/support/troubleshooting/").catch(e => setError(e.message))}>Official sign-in notice ↗</button></div></section>
-      <section className="connection-card"><div className="connection-card-top"><div className="provider-mark muted">⌘</div><div><h2>Other model providers</h2><p>Optional API connections</p></div><span className="pill">Separate billing</span></div><p>Your existing providers are still available in API mode. Account connections use Codex, Claude Code, Kimi Code, or Muse Code. API mode uses your configured provider keys.</p><button className="secondary-btn" onClick={onOpenModels}>Manage API models →</button></section>
-      <div className="privacy-note">Sign-in and token renewal are handled by each official runtime. Asrār keeps its own local sign-in, separate from VS Code. Signing out here does not sign you out of VS Code. Subscription tasks never switch to paid API calls automatically.</div>
+      <section className="connection-card"><div className="connection-card-top"><div className="provider-mark">Q</div><div><h2>Qwen Code</h2></div></div><p>Sign-in unavailable. Use a Qwen API model instead.</p><button className="secondary-btn" onClick={onOpenModels}>Manage models →</button></section>
+      <section className="connection-card"><div className="connection-card-top"><div className="provider-mark muted">⌘</div><div><h2>API providers</h2></div><span className="pill">Optional</span></div><p>Provider billing may apply.</p><button className="secondary-btn" onClick={onOpenModels}>Manage models →</button></section>
     </div>
   </div>;
 }
