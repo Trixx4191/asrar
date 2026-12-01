@@ -94,7 +94,14 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [forceModel, setForceModel] = useState(() => localStorage.getItem("asrar_force_model") || null);
   const [localModelStarting, setLocalModelStarting] = useState(false);
+  const [localModelStatus, setLocalModelStatus] = useState(null);
+  const [localModelStopping, setLocalModelStopping] = useState(false);
   const runtime = preferences?.runtime || "codex";
+
+  const refreshLocalModelStatus = useCallback(async () => {
+    try { setLocalModelStatus(await api("/models/local/status")); }
+    catch { setLocalModelStatus(null); }
+  }, []);
 
   const refreshConnection = useCallback(async () => {
     try {
@@ -148,17 +155,21 @@ export default function App() {
       await api("/health"); setBackendOk(true);
       const settings = await api("/connections/preferences");
       setPreferences(settings); setError("");
-      await Promise.all([refreshModels(), refreshConnection(), refreshClaude(), refreshKimi(), refreshMuse()]);
+      await Promise.all([refreshModels(), refreshConnection(), refreshClaude(), refreshKimi(), refreshMuse(), refreshLocalModelStatus()]);
     } catch (e) { setBackendOk(false); setError(e.message); }
-  }, [refreshModels, refreshConnection, refreshClaude, refreshKimi, refreshMuse]);
+  }, [refreshModels, refreshConnection, refreshClaude, refreshKimi, refreshMuse, refreshLocalModelStatus]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     const timer = setInterval(async () => {
-      try { await api("/health"); setBackendOk(true); }
+      try {
+        await api("/health");
+        setBackendOk(true);
+        await refreshLocalModelStatus();
+      }
       catch { setBackendOk(false); }
     }, 15000);
     return () => clearInterval(timer);
-  }, []);
+  }, [refreshLocalModelStatus]);
   useEffect(() => {
     if (view === "models") refreshModels();
     if (view === "connections") { refreshConnection(); refreshClaude(); refreshKimi(); refreshMuse(); }
@@ -177,9 +188,14 @@ export default function App() {
       .catch(e => {
         if (active) setError(`Could not start ${selected.display_name}: ${e.message}`);
       })
-      .finally(() => { if (active) setLocalModelStarting(false); });
+      .finally(() => {
+        if (active) {
+          setLocalModelStarting(false);
+          refreshLocalModelStatus();
+        }
+      });
     return () => { active = false; };
-  }, [forceModel, models, runtime]);
+  }, [forceModel, models, runtime, refreshLocalModelStatus]);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
@@ -209,6 +225,17 @@ export default function App() {
       setView("models");
       setError("No local model found. Check Models.");
       return;
+    }
+    async function stopLocalModel() {
+      setLocalModelStopping(true);
+      try {
+        await api("/models/local/stop", { method: "POST" });
+        await refreshLocalModelStatus();
+      } catch (e) {
+        setError(`Could not stop the local model: ${e.message}`);
+      } finally {
+        setLocalModelStopping(false);
+      }
     }
     if (await changeSettings({ runtime: "api" })) {
       setForceModel(localModel.key);
@@ -282,6 +309,9 @@ export default function App() {
                     <option value="">Auto-select model</option>{models.filter(m => m.enabled !== false).map(m => <option key={m.key} value={m.key} disabled={m.provider === "local-llama" && m.local_runtime_available === false}>{m.display_name}{m.provider === "local-llama" && m.local_runtime_available === false ? " · GGUF missing" : ""}</option>)}
                   </select>
                   {localModelStarting && <span className="model-start-status" role="status">Starting…</span>}
+                  {localModelStatus?.running && <button className="local-model-stop" aria-label="Stop local model" title={`Stop ${models.find(model => model.key === localModelStatus.model_key)?.display_name || "local model"}`} disabled={localModelStopping} onClick={stopLocalModel}>
+                    <Icon name="stop" size={13} /><span>{localModelStopping ? "Stopping" : "Stop"}</span>
+                  </button>}
                 </>}
               <button className="access-chip" onClick={() => setView("settings")}>Settings</button>
             </div>

@@ -15,7 +15,7 @@ from core.registry import (
     toggle_model, lookup_and_register_model, configure_model, test_model as probe_model,
     PROVIDER_DEFAULTS,
 )
-from core.local_model import start_local_model
+from core.local_model import local_model_status, start_local_model, stop_local_model
 
 router = APIRouter()
 
@@ -71,6 +71,19 @@ class ToggleRequest(BaseModel):
 @router.get("")
 async def get_models(only_enabled: bool = False):
     return {"models": list_models(only_enabled=only_enabled)}
+
+
+@router.get("/local/status")
+async def get_local_model_status():
+    return await local_model_status()
+
+
+@router.post("/local/stop")
+async def stop_local_model_server():
+    try:
+        return await stop_local_model()
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc))
 
 
 @router.post("")

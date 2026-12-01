@@ -25,6 +25,12 @@ DISCOVERY_SCHEMA = {
     },
 }
 
+LOCAL_GENERAL_CODING_TOOLS = {
+    "read_file", "list_dir", "write_file", "edit_file",
+    "search_code", "find_files", "run_tests", "run_command",
+    "discover_tools", "use_skill",
+}
+
 PROFILES = {
     "coding": {"files", "code", "planning"},
     "document_work": {"files", "planning"},
@@ -59,6 +65,11 @@ class ToolCatalog:
             return
         for category in PROFILES.get(task_type, PROFILES["general"]):
             self.enabled.update(GROUPS[category])
+
+    def configure_local_general(self, *, reset: bool = False) -> None:
+        if reset:
+            self.enabled = {"discover_tools", "use_skill"}
+        self.enabled.update(LOCAL_GENERAL_CODING_TOOLS)
 
     @property
     def schemas(self) -> list[dict]:

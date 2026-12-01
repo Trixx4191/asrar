@@ -234,6 +234,8 @@ Base URL: `http://127.0.0.1:8000`
 | `PATCH` | `/models/{key}` | Update an existing model connection |
 | `POST` | `/models/{key}/test` | Test authentication, completion, and streamed tool results |
 | `POST` | `/models/{key}/start` | Start the managed local model server on selection |
+| `GET` | `/models/local/status` | Check whether an Asrār-managed local model is running |
+| `POST` | `/models/local/stop` | Stop the Asrār-managed local model server |
 | `DELETE` | `/models/{key}` | Remove a model from the registry |
 | `PATCH` | `/models/{key}/toggle` | Enable/disable a model |
 | `GET` | `/tasks` | Task-history endpoint |

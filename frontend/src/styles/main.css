@@ -224,6 +224,26 @@ input, textarea {
   white-space: nowrap;
 }
 
+.local-model-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 31px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--red) 40%, transparent);
+  border-radius: 7px;
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.local-model-stop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+}
+.local-model-stop:disabled { opacity: .6; cursor: wait; }
+
 /* Inline model selector in chat input area */
 .model-select-inline {
   background: rgba(243, 239, 230, 0.12);

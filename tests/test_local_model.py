@@ -17,6 +17,56 @@ from core.classifier import ClassifiedTask, TASK_TYPES
 
 
 class LocalModelWiringTest(unittest.IsolatedAsyncioTestCase):
+    async def test_stop_local_model_is_idempotent_when_no_managed_model_runs(self):
+        with (
+            patch.object(local_model, "_managed_server_key", return_value=None),
+            patch.object(local_model, "_stop_managed_server", new=AsyncMock()) as stop,
+        ):
+            result = await local_model.stop_local_model()
+
+        self.assertEqual(result, {"status": "stopped", "already_stopped": True})
+        stop.assert_not_awaited()
+
+    async def test_stop_local_model_stops_the_managed_server_and_reports_model(self):
+        key = "local-qwen25-coder-7b-abliterated"
+        with (
+            patch.object(local_model, "_managed_server_key", return_value=key),
+            patch.object(local_model, "_stop_managed_server", new=AsyncMock()) as stop,
+        ):
+            result = await local_model.stop_local_model()
+
+        self.assertEqual(result, {"status": "stopped", "model_key": key})
+        stop.assert_awaited_once()
+
+    def test_managed_server_status_ignores_unrelated_processes(self):
+        key = "local-qwen25-coder-7b-abliterated"
+        with tempfile.TemporaryDirectory() as temporary:
+            pid_file = Path(temporary) / "server.pid"
+            pid_file.write_text("43210")
+            with (
+                patch.object(local_model, "PID_FILE", pid_file),
+                patch.object(local_model, "_SERVER_PROCESS", None),
+                patch.object(
+                    Path,
+                    "read_bytes",
+                    return_value=b"/usr/bin/python\0unrelated\0",
+                ),
+            ):
+                self.assertIsNone(local_model._managed_server_key())
+
+            argv = [
+                str(local_model.CPU_RUNTIME_DIR / "llama-server"),
+                "--model",
+                str(local_model.LOCAL_MODELS[key]),
+            ]
+            cmdline = b"\0".join(os.fsencode(arg) for arg in argv) + b"\0"
+            with (
+                patch.object(local_model, "PID_FILE", pid_file),
+                patch.object(local_model, "_SERVER_PROCESS", None),
+                patch.object(Path, "read_bytes", return_value=cmdline),
+            ):
+                self.assertEqual(local_model._managed_server_key(), key)
+
     def test_default_context_size_adapts_to_memory_and_model_limit(self):
         gib = 1024**3
         model = {"context_window": 32768}

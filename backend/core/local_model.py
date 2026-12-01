@@ -120,6 +120,38 @@ async def _stop_managed_server() -> None:
     raise RuntimeError(f"The previous local model server (PID {pid}) did not stop cleanly")
 
 
+def _managed_server_key() -> str | None:
+    process = _SERVER_PROCESS
+    if process is not None and process.poll() is not None:
+        PID_FILE.unlink(missing_ok=True)
+        return None
+    try:
+        pid = process.pid if process is not None else int(PID_FILE.read_text(encoding="utf-8").strip())
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except (OSError, ValueError):
+        return None
+    if not any(b"llama-server" in arg for arg in args):
+        return None
+    for key, model_file in LOCAL_MODELS.items():
+        if os.fsencode(model_file) in args:
+            return key
+    return None
+
+
+async def local_model_status() -> dict:
+    model_key = _managed_server_key()
+    return {"running": model_key is not None, "model_key": model_key}
+
+
+async def stop_local_model() -> dict:
+    async with _START_LOCK:
+        model_key = _managed_server_key()
+        if model_key is None:
+            return {"status": "stopped", "already_stopped": True}
+        await _stop_managed_server()
+        return {"status": "stopped", "model_key": model_key}
+
+
 def _runtime_options() -> list[tuple[Path, list[str]]]:
     """Prefer Asrar's Vulkan build when a Vulkan device is visible; retain CPU fallback."""
     options: list[tuple[Path, list[str]]] = []

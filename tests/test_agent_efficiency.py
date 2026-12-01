@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from core import agent, orchestrator
 from core.progress import ToolProgressGuard
+from core.tool_catalog import ToolCatalog
 from providers.base import ProviderResponse
 
 
@@ -78,6 +79,74 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         stack.enter_context(patch.object(orchestrator, "is_available", return_value=True))
         stack.enter_context(patch.object(orchestrator, "record_success"))
         return stack
+
+    def test_local_prompt_and_general_tasks_use_coding_agent_role(self):
+        with patch.object(agent.skill_catalog, "prompt_context", return_value=("", [])):
+            prompt, _ = agent._candidate_system_prompt("local-llama", "inspect this repository", "")
+
+        normalized_prompt = " ".join(prompt.split())
+        self.assertIn("coding agent", prompt)
+        self.assertIn('Treat task labels such as "general" as routing metadata', normalized_prompt)
+        self.assertIn("Never print JSON, XML, or fenced text that imitates a tool call", prompt)
+        self.assertIn("Use diagnose_system only when asked about the computer", prompt)
+
+        state = SimpleNamespace(catalog=ToolCatalog(agent.TOOL_SCHEMAS))
+        agent._configure_task_tools(state, "general", "local-llama", reset=True)
+        enabled = {schema["function"]["name"] for schema in state.catalog.schemas}
+        self.assertTrue({
+            "read_file", "list_dir", "edit_file", "write_file",
+            "search_code", "find_files", "run_tests", "run_command",
+        } <= enabled)
+        self.assertLessEqual(len(enabled), 10)
+        self.assertNotIn("diagnose_system", enabled)
+        self.assertNotIn("pip_install", enabled)
+
+    async def test_local_fenced_tool_json_is_adapted_to_a_native_call(self):
+        tool_text = '```json\n{"name":"read_file","arguments":{"path":"/mnt/sda5/Agent\\\\ 01/asrar/README.md"}}\n```'
+
+        async def stream(**kwargs):
+            for part in ["```", "json\n", '{"name":"read_file","arguments":', '{"path":"README.md"}}\n```']:
+                yield {"type": "token", "text": part}
+            yield {
+                "type": "done",
+                "response": ProviderResponse(tool_text, "local", "local-llama"),
+            }
+
+        provider = SimpleNamespace(name="local-llama", stream_complete=stream)
+        with agent.runtime_mgr.task_scope(agent.TOOL_SCHEMAS) as state:
+            agent._configure_task_tools(state, "general", "local-llama", reset=True)
+            events = [event async for event in agent._stream_provider(
+                provider, messages=[], system="", model_id="local", max_tokens=128,
+            )]
+
+        self.assertEqual([event["type"] for event in events], ["done"])
+        response = events[0]["response"]
+        self.assertEqual(response.content, "")
+        self.assertEqual(response.tool_calls[0]["name"], "read_file")
+        self.assertEqual(
+            response.tool_calls[0]["args"],
+            {"path": "/mnt/sda5/Agent 01/asrar/README.md"},
+        )
+
+    async def test_local_text_responses_keep_streaming_and_unknown_tool_json_stays_text(self):
+        async def stream(**kwargs):
+            yield {"type": "token", "text": "Hello."}
+            yield {
+                "type": "done",
+                "response": ProviderResponse("Hello.", "local", "local-llama"),
+            }
+
+        provider = SimpleNamespace(name="local-llama", stream_complete=stream)
+        with agent.runtime_mgr.task_scope(agent.TOOL_SCHEMAS):
+            events = [event async for event in agent._stream_provider(
+                provider, messages=[], system="", model_id="local", max_tokens=128,
+            )]
+        self.assertEqual([event.get("text") for event in events if event["type"] == "token"], ["Hello."])
+
+        self.assertIsNone(agent._parse_local_text_tool_call(
+            '```json\n{"name":"unknown_tool","arguments":{}}\n```',
+            {"read_file"},
+        ))
 
     async def test_buffered_task_stops_repeated_rounds_before_ten_model_calls(self):
         count = 0

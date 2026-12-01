@@ -10,6 +10,7 @@ const ICONS = {
   minimize: <path d="M5 12h14" />,
   maximize: <><rect x="5" y="5" width="14" height="14" rx="1.5" /></>,
   close: <path d="m6 6 12 12M18 6 6 18" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>,
   moon: <path d="M20.2 15.1A8.5 8.5 0 0 1 8.9 3.8 8.6 8.6 0 1 0 20.2 15.1Z" />,
   system: <><path d="M4 5h16v11H4zM9 20h6m-3-4v4" /><path d="M12 7v6m-3-3h6" /></>,
