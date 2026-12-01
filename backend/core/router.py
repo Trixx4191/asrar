@@ -29,6 +29,7 @@ class RoutingDecision:
     sticky: bool = False
     classification_source: str = "keyword"
     confidence: float = 0.5
+    explicit_intent: bool = False
 
 
 def load_registry() -> dict:
@@ -74,6 +75,7 @@ def _build_decision(
                 reason="Manually selected by user",
                 classification_source=task.source,
                 confidence=task.confidence,
+                explicit_intent=task.explicit_intent,
             )
         raise RuntimeError(f"Selected model '{force_model}' is disabled, unknown, or missing its API key")
 
@@ -128,6 +130,7 @@ def _build_decision(
         reason=reason,
         classification_source=task.source,
         confidence=task.confidence,
+        explicit_intent=task.explicit_intent,
     )
 
 

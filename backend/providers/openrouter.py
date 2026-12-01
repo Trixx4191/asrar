@@ -26,16 +26,16 @@ class OpenRouterProvider(BaseProvider):
             "HTTP-Referer": "https://asrar.local",
             "X-Title": "Asrar Agent",
         }
-    async def complete(self, messages, model_id, system=None, max_tokens=2048, stream=False, tools=None, temperature=None) -> ProviderResponse:
+    async def complete(self, messages, model_id, system=None, max_tokens=2048, stream=False, tools=None, temperature=None, tool_choice=None) -> ProviderResponse:
         return await openai_complete(
             base_url=self.base_url, headers=self.headers(), model_id=model_id,
             messages=messages, system=system, max_tokens=max_tokens, tools=tools,
-            temperature=temperature, provider_name=self.name,
+            temperature=temperature, provider_name=self.name, tool_choice=tool_choice,
         )
-    async def stream_complete(self, messages, model_id, system=None, max_tokens=2048, tools=None, temperature=None) -> AsyncIterator[dict]:
+    async def stream_complete(self, messages, model_id, system=None, max_tokens=2048, tools=None, temperature=None, tool_choice=None) -> AsyncIterator[dict]:
         async for ev in openai_stream(
             base_url=self.base_url, headers=self.headers(), model_id=model_id,
             messages=messages, system=system, max_tokens=max_tokens, tools=tools,
-            temperature=temperature, provider_name=self.name,
+            temperature=temperature, provider_name=self.name, tool_choice=tool_choice,
         ):
             yield ev

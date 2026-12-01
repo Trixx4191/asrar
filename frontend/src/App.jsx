@@ -220,22 +220,22 @@ export default function App() {
   }
   const localModel = models.find(model => model.provider === "local-llama"
     && model.enabled !== false && model.local_runtime_available !== false);
+  async function stopLocalModel() {
+    setLocalModelStopping(true);
+    try {
+      await api("/models/local/stop", { method: "POST" });
+      await refreshLocalModelStatus();
+    } catch (e) {
+      setError(`Could not stop the local model: ${e.message}`);
+    } finally {
+      setLocalModelStopping(false);
+    }
+  }
   async function useLocalAgent() {
     if (!localModel) {
       setView("models");
       setError("No local model found. Check Models.");
       return;
-    }
-    async function stopLocalModel() {
-      setLocalModelStopping(true);
-      try {
-        await api("/models/local/stop", { method: "POST" });
-        await refreshLocalModelStatus();
-      } catch (e) {
-        setError(`Could not stop the local model: ${e.message}`);
-      } finally {
-        setLocalModelStopping(false);
-      }
     }
     if (await changeSettings({ runtime: "api" })) {
       setForceModel(localModel.key);

@@ -95,6 +95,7 @@ class AnthropicProvider(BaseProvider):
         stream=False,
         tools=None,
         temperature=None,
+        tool_choice=None,
     ) -> ProviderResponse:
         body: dict = {
             "model": model_id,
@@ -106,6 +107,8 @@ class AnthropicProvider(BaseProvider):
         anth_tools = self._to_tools(tools)
         if anth_tools:
             body["tools"] = anth_tools
+            if tool_choice == "required":
+                body["tool_choice"] = {"type": "any"}
         if temperature is not None:
             body["temperature"] = temperature
 
@@ -153,6 +156,7 @@ class AnthropicProvider(BaseProvider):
         max_tokens=2048,
         tools=None,
         temperature=None,
+        tool_choice=None,
     ) -> AsyncIterator[dict]:
         body: dict = {
             "model": model_id,
@@ -165,6 +169,8 @@ class AnthropicProvider(BaseProvider):
         anth_tools = self._to_tools(tools)
         if anth_tools:
             body["tools"] = anth_tools
+            if tool_choice == "required":
+                body["tool_choice"] = {"type": "any"}
         if temperature is not None:
             body["temperature"] = temperature
 

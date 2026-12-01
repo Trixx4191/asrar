@@ -80,6 +80,76 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         stack.enter_context(patch.object(orchestrator, "record_success"))
         return stack
 
+    def test_actionable_intents_require_tools_across_models_but_not_for_chat(self):
+        for task_type in ["coding", "document_work", "pc_diagnosis", "shell_automation", "web_research", "analysis"]:
+            with self.subTest(task_type=task_type):
+                self.assertEqual(agent._tool_choice_for_iteration(task_type, 0), "required")
+        self.assertEqual(
+            agent._tool_choice_for_iteration("general", 0, explicit_intent=True),
+            "required",
+        )
+        self.assertIsNone(agent._tool_choice_for_iteration("fast_chat", 0))
+        self.assertIsNone(agent._tool_choice_for_iteration("coding", 1))
+        self.assertIsNone(agent._tool_choice_for_iteration("coding", 0, sticky=True))
+
+    async def test_local_shell_automation_requires_tool_then_allows_a_final_answer(self):
+        model = {"id": "local-test", "provider": "local-llama", "display_name": "Local test"}
+        decision = SimpleNamespace(
+            selected_model_key="local-test", selected_model=model, fallback_chain=[],
+            reason="local test", task_type="shell_automation",
+        )
+        provider = agent.DeepSeekProvider()
+        provider.name = "local-llama"
+        provider.is_available = lambda: True
+        tool_choices = []
+
+        async def stream_complete(**kwargs):
+            tool_choices.append(kwargs.get("tool_choice"))
+            if len(tool_choices) == 1:
+                text = (
+                    '{{"name": "run_command", "arguments": {"command": "df -h"}}} '
+                    "This displays the disk space usage."
+                )
+                yield {"type": "token", "text": text}
+                response = ProviderResponse(
+                    text, model["id"], "local-llama", success=False,
+                    error="Provider error: completion stopped with length",
+                    finish_reason="length",
+                )
+            else:
+                response = ProviderResponse("Command completed.", model["id"], "local-llama")
+            yield {"type": "done", "response": response}
+
+        provider.stream_complete = stream_complete
+        patches = ExitStack()
+        patches.enter_context(patch.object(agent, "route_async", AsyncMock(return_value=decision)))
+        patches.enter_context(patch.object(agent, "load_registry", return_value={"models": {"local-test": model}}))
+        patches.enter_context(patch.object(agent, "get_provider", return_value=provider))
+        patches.enter_context(patch.object(agent.skill_catalog, "prompt_context", return_value=("", [])))
+        patches.enter_context(patch.object(agent, "_log"))
+        patches.enter_context(patch.object(orchestrator, "is_available", return_value=True))
+        patches.enter_context(patch.object(orchestrator, "record_success"))
+        execute = AsyncMock(return_value="Filesystem report")
+        patches.enter_context(patch.object(agent, "_call_tool", execute))
+
+        with patches:
+            events = [event async for event in agent.run_task_stream("run that")]
+
+        self.assertEqual(tool_choices, ["required", None])
+        execute.assert_awaited_once_with("run_command", {"command": "df -h"}, conversation_id=None)
+        self.assertEqual(events[-1]["response"], "Command completed.")
+
+    def test_embedded_local_tool_json_is_only_recovered_when_required(self):
+        response = (
+            '{{"name": "run_command", "arguments": {"command": "df -h"}}} '
+            "This displays the disk space usage."
+        )
+        tools = {"run_command"}
+        self.assertIsNone(agent._parse_local_text_tool_call(response, tools))
+        recovered = agent._parse_local_text_tool_call(response, tools, allow_embedded=True)
+        self.assertEqual(recovered["name"], "run_command")
+        self.assertEqual(recovered["args"], {"command": "df -h"})
+
     def test_local_prompt_and_general_tasks_use_coding_agent_role(self):
         with patch.object(agent.skill_catalog, "prompt_context", return_value=("", [])):
             prompt, _ = agent._candidate_system_prompt("local-llama", "inspect this repository", "")
@@ -100,6 +170,13 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(enabled), 10)
         self.assertNotIn("diagnose_system", enabled)
         self.assertNotIn("pip_install", enabled)
+
+        shell_state = SimpleNamespace(catalog=ToolCatalog(agent.TOOL_SCHEMAS))
+        agent._configure_task_tools(shell_state, "shell_automation", "local-llama", reset=True)
+        shell_enabled = {schema["function"]["name"] for schema in shell_state.catalog.schemas}
+        self.assertEqual(shell_enabled, {
+            "run_command", "pip_install", "npm_install", "discover_tools", "use_skill",
+        })
 
     async def test_local_fenced_tool_json_is_adapted_to_a_native_call(self):
         tool_text = '```json\n{"name":"read_file","arguments":{"path":"/mnt/sda5/Agent\\\\ 01/asrar/README.md"}}\n```'

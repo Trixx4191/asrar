@@ -72,6 +72,7 @@ class BaseProvider(ABC):
         stream: bool = False,
         tools: list[dict] | None = None,
         temperature: float | None = None,
+        tool_choice: str | None = None,
     ) -> ProviderResponse:
         """Non-streaming (or fully-buffered) completion."""
         ...
@@ -84,6 +85,7 @@ class BaseProvider(ABC):
         max_tokens: int = 2048,
         tools: list[dict] | None = None,
         temperature: float | None = None,
+        tool_choice: str | None = None,
     ) -> AsyncIterator[dict]:
         """
         Yield events:
@@ -101,6 +103,7 @@ class BaseProvider(ABC):
             stream=False,
             tools=tools,
             temperature=temperature,
+            tool_choice=tool_choice,
         )
         if resp.content:
             yield {"type": "token", "text": resp.content}

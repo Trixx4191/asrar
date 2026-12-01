@@ -24,6 +24,7 @@ async def openai_complete(
     tools: list[dict] | None,
     temperature: float | None,
     provider_name: str,
+    tool_choice: str | dict | None = None,
     timeout: float = 90,
 ) -> ProviderResponse:
     all_messages = []
@@ -47,7 +48,7 @@ async def openai_complete(
     }
     if tools:
         body["tools"] = tools
-        body["tool_choice"] = "auto"
+        body["tool_choice"] = tool_choice or "auto"
     if temperature is not None:
         body["temperature"] = temperature
     if provider_name == "local-llama":
@@ -104,6 +105,7 @@ async def openai_stream(
     tools: list[dict] | None,
     temperature: float | None,
     provider_name: str,
+    tool_choice: str | dict | None = None,
     timeout: float = 90,
 ) -> AsyncIterator[dict]:
     if provider_name == "local-llama":
@@ -131,7 +133,7 @@ async def openai_stream(
     }
     if tools:
         body["tools"] = tools
-        body["tool_choice"] = "auto"
+        body["tool_choice"] = tool_choice or "auto"
     if temperature is not None:
         body["temperature"] = temperature
     if provider_name == "local-llama":

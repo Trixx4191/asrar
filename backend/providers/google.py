@@ -89,6 +89,7 @@ class GoogleProvider(BaseProvider):
         stream=False,
         tools=None,
         temperature=None,
+        tool_choice=None,
     ) -> ProviderResponse:
         body: dict = {
             "contents": self._build_contents(messages, None),
@@ -99,6 +100,8 @@ class GoogleProvider(BaseProvider):
         gtools = self._to_tools(tools)
         if gtools:
             body["tools"] = gtools
+            if tool_choice == "required":
+                body["toolConfig"] = {"functionCallingConfig": {"mode": "ANY"}}
         if temperature is not None:
             body["generationConfig"]["temperature"] = temperature
 
@@ -143,6 +146,7 @@ class GoogleProvider(BaseProvider):
         max_tokens=2048,
         tools=None,
         temperature=None,
+        tool_choice=None,
     ) -> AsyncIterator[dict]:
         body: dict = {
             "contents": self._build_contents(messages, None),
@@ -153,6 +157,8 @@ class GoogleProvider(BaseProvider):
         gtools = self._to_tools(tools)
         if gtools:
             body["tools"] = gtools
+            if tool_choice == "required":
+                body["toolConfig"] = {"functionCallingConfig": {"mode": "ANY"}}
         if temperature is not None:
             body["generationConfig"]["temperature"] = temperature
 

@@ -100,6 +100,8 @@ Use native function tools to act. Never print JSON, XML, or fenced text that imi
 If the needed tool is not available, call discover_tools and then invoke the actual tool. Rely on
 tool results and never claim actions you did not perform. After a failed tool call, change approach.
 Verify code changes with a focused check.
+When asked to run or execute a command, use the available command tool and report its actual output;
+do not claim you cannot access or operate the user's local machine.
 
 Use diagnose_system only when asked about the computer or operating system. For security-related
 code requests, inspect the specific control and prefer defensive fixes; do not assume "remove
@@ -1084,6 +1086,9 @@ def _configure_task_tools(state, task_type: str, provider_name: str, *, reset: b
     """Keep simple local chat lean while exposing coding tools for general project requests."""
     if not state:
         return
+    if provider_name == "local-llama" and task_type == "shell_automation":
+        state.catalog.configure_local_shell(reset=reset)
+        return
     if provider_name == "local-llama" and task_type == "general":
         state.catalog.configure_local_general(reset=reset)
         return
@@ -1093,6 +1098,39 @@ def _configure_task_tools(state, task_type: str, provider_name: str, *, reset: b
         state.catalog.configure("summarization", reset=reset)
         return
     state.catalog.configure(task_type, reset=reset)
+
+
+_ACTIONABLE_TASK_TYPES = {
+    "coding", "document_work", "pc_diagnosis", "shell_automation", "web_research", "analysis",
+}
+_NON_ACTION_TASK_TYPES = {"fast_chat", "deep_reasoning", "summarization"}
+
+
+def _tool_choice_for_iteration(
+    task_type: str, iteration: int, *, explicit_intent: bool = False, sticky: bool = False,
+) -> str | None:
+    if iteration != 0 or task_type in _NON_ACTION_TASK_TYPES or (sticky and not explicit_intent):
+        return None
+    if explicit_intent or task_type in _ACTIONABLE_TASK_TYPES:
+        return "required"
+    return None
+
+
+def _tool_choice_kwargs(task_type: str, iteration: int, *, explicit_intent: bool = False, sticky: bool = False) -> dict:
+    choice = _tool_choice_for_iteration(
+        task_type, iteration, explicit_intent=explicit_intent, sticky=sticky,
+    )
+    return {"tool_choice": choice} if choice is not None else {}
+
+
+def _tool_choice_system(system: str, tool_choice: str | None) -> str:
+    if tool_choice != "required":
+        return system
+    return system + (
+        "\n\nThis is an actionable task. Invoke the most relevant supplied function tool now. "
+        "Do not describe how the user could do it or print a tool-call imitation. "
+        "After the tool returns, continue the task and report the observed result."
+    )
 
 
 def _candidate_system_prompt(provider_name: str, user_input: str, custom_instructions: str) -> tuple[str, list[str]]:
@@ -1116,17 +1154,36 @@ async def _ensure_local_model_ready(model_key: str, model: dict) -> str | None:
     return None
 
 
-async def _llm_call_with_tools(provider, model_id, messages, system, provider_name):
+async def _llm_call_with_tools(provider, model_id, messages, system, provider_name, *, tool_choice=None):
     """Buffered completions use the same scoped context/tool policy as streams."""
+    system = _tool_choice_system(system, tool_choice)
     state = runtime_mgr.current()
     prepared, tools = state.prepare(messages, system) if state else (messages, TOOL_SCHEMAS)
     started = time.perf_counter()
     try:
-        response = await provider.complete(
+        completion_args = dict(
             messages=_provider_messages(prepared), model_id=model_id,
             system=system, max_tokens=1024 if provider_name == "local-llama" else 4096,
             tools=tools,
         )
+        if tool_choice is not None:
+            completion_args["tool_choice"] = tool_choice
+        response = await provider.complete(**completion_args)
+        if (
+            provider_name == "local-llama" and tool_choice == "required"
+            and response.success and not response.tool_calls
+        ):
+            available_tools = {
+                item["function"]["name"] for item in tools
+                if isinstance(item, dict) and isinstance(item.get("function"), dict)
+                and isinstance(item["function"].get("name"), str)
+            }
+            pseudo_call = _parse_local_text_tool_call(
+                response.content or "", available_tools, allow_embedded=True,
+            )
+            if pseudo_call:
+                response.content = ""
+                response.tool_calls = [pseudo_call]
         if state:
             state.observe(response)
     except Exception as exc:
@@ -1158,42 +1215,68 @@ def _local_tool_call_prefix(text: str) -> bool:
     return bool(re.match(r'^\{\s*"name"\s*:', stripped))
 
 
-def _parse_local_text_tool_call(content: str, available_tools: set[str]) -> dict | None:
+def _parse_local_text_tool_call(
+    content: str, available_tools: set[str], *, allow_embedded: bool = False,
+) -> dict | None:
     stripped = content.strip()
     fenced = re.fullmatch(r"```json\s*(.*?)\s*```", stripped, re.IGNORECASE | re.DOTALL)
     payload_text = fenced.group(1) if fenced else stripped
+
+    def convert(payload: object) -> dict | None:
+        if not isinstance(payload, dict) or set(payload) not in (
+            {"name", "arguments"}, {"name", "args"},
+        ):
+            return None
+        name = payload.get("name")
+        arguments = payload.get("arguments", payload.get("args"))
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                return None
+        if not isinstance(name, str) or name not in available_tools or not isinstance(arguments, dict):
+            return None
+        for key in ("path", "base_path"):
+            if isinstance(arguments.get(key), str):
+                arguments[key] = arguments[key].replace("\\ ", " ")
+        return {"id": f"local-text-{time.time_ns()}", "name": name, "args": arguments}
+
     try:
         payload = json.loads(payload_text)
     except (json.JSONDecodeError, TypeError):
-        return None
-    if not isinstance(payload, dict) or set(payload) not in (
-        {"name", "arguments"}, {"name", "args"},
-    ):
-        return None
-    name = payload.get("name")
-    arguments = payload.get("arguments", payload.get("args"))
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments)
-        except json.JSONDecodeError:
-            return None
-    if not isinstance(name, str) or name not in available_tools or not isinstance(arguments, dict):
-        return None
-    for key in ("path", "base_path"):
-        if isinstance(arguments.get(key), str):
-            arguments[key] = arguments[key].replace("\\ ", " ")
-    return {"id": f"local-text-{time.time_ns()}", "name": name, "args": arguments}
+        payload = None
+    call = convert(payload)
+    if call or not allow_embedded:
+        return call
+
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(stripped):
+        if character == "{":
+            try:
+                payload, _ = decoder.raw_decode(stripped, index)
+            except json.JSONDecodeError:
+                continue
+            call = convert(payload)
+            if call:
+                return call
+    return None
 
 
-async def _stream_provider(provider, *, messages, system, **kwargs):
+async def _stream_provider(provider, *, messages, system, tool_choice=None, **kwargs):
+    system = _tool_choice_system(system, tool_choice)
     state = runtime_mgr.current()
     prepared, tools = state.prepare(messages, system) if state else (messages, TOOL_SCHEMAS)
     started = time.perf_counter()
-    stream = provider.stream_complete(messages=_provider_messages(prepared), system=system, tools=tools, **kwargs)
+    stream_args = dict(messages=_provider_messages(prepared), system=system, tools=tools, **kwargs)
+    if tool_choice is not None:
+        stream_args["tool_choice"] = tool_choice
+    stream = provider.stream_complete(**stream_args)
     is_local = getattr(provider, "name", "") == "local-llama"
     pending_tokens = []
-    buffering_tool_call = False
-    tool_call_prefix_pending = True
+    force_tool_call = is_local and tool_choice == "required"
+    buffering_tool_call = force_tool_call
+    tool_call_prefix_pending = not force_tool_call
+    progress_sent = False
     available_tools = {
         item["function"]["name"] for item in tools
         if isinstance(item, dict) and isinstance(item.get("function"), dict)
@@ -1214,17 +1297,43 @@ async def _stream_provider(provider, *, messages, system, **kwargs):
                 continue
             if is_local and event.get("type") == "token" and buffering_tool_call:
                 pending_tokens.append(event)
+                if force_tool_call:
+                    if not progress_sent:
+                        yield {"type": "progress"}
+                        progress_sent = True
+                    content = "".join(token.get("text", "") for token in pending_tokens)
+                    pseudo_call = _parse_local_text_tool_call(
+                        content, available_tools, allow_embedded=True,
+                    )
+                    if pseudo_call:
+                        response = ProviderResponse(
+                            content="", model_id=kwargs.get("model_id", ""),
+                            provider=getattr(provider, "name", "local-llama"),
+                            tool_calls=[pseudo_call],
+                        )
+                        if state:
+                            state.observe(response)
+                        yield {"type": "done", "response": response}
+                        return
                 continue
             if event.get("type") == "done" and event.get("response") is not None:
                 response = event["response"]
-                if is_local and response.success and not response.tool_calls:
+                truncated_forced_call = (
+                    force_tool_call and not response.success
+                    and response.error == "Provider error: completion stopped with length"
+                )
+                if is_local and not response.tool_calls and (response.success or truncated_forced_call):
                     content = response.content or "".join(
                         token.get("text", "") for token in pending_tokens
                     )
-                    pseudo_call = _parse_local_text_tool_call(content, available_tools)
+                    pseudo_call = _parse_local_text_tool_call(
+                        content, available_tools, allow_embedded=force_tool_call,
+                    )
                     if pseudo_call:
                         response.content = ""
                         response.tool_calls = [pseudo_call]
+                        response.success = True
+                        response.error = None
                         pending_tokens.clear()
                     else:
                         for token in pending_tokens:
@@ -1446,6 +1555,11 @@ async def _run_task(
                         messages=attempt_messages,
                         system=candidate_system_prompt,
                         provider_name=model["provider"],
+                        **_tool_choice_kwargs(
+                            decision.task_type, iteration,
+                            explicit_intent=getattr(decision, "explicit_intent", False),
+                            sticky=getattr(decision, "sticky", False),
+                        ),
                     ),
                     on_retry=lambda attempt, delay, err: _log({
                         "retry": True, "model": model["display_name"],
@@ -1772,13 +1886,22 @@ async def _run_task_stream(
                     # True streaming for any provider with stream_complete
                     def native_stream(**kwargs):
                         return _stream_provider(provider, **kwargs)
-                    request_stream = orchestrator.stream_with_retry(native_stream,
-                        first_event_timeout=120 if provider_name == "local-llama" else 15,
-                        idle_timeout=90 if provider_name == "local-llama" else 45,
+                    tool_choice_kwargs = _tool_choice_kwargs(
+                        decision.task_type, iteration,
+                        explicit_intent=getattr(decision, "explicit_intent", False),
+                        sticky=getattr(decision, "sticky", False),
+                    )
+                    stream_kwargs = dict(
                         messages=messages,
                         model_id=model_id,
                         system=candidate_system_prompt,
                         max_tokens=1024 if provider_name == "local-llama" else 4096,
+                    )
+                    stream_kwargs.update(tool_choice_kwargs)
+                    request_stream = orchestrator.stream_with_retry(native_stream,
+                        first_event_timeout=120 if provider_name == "local-llama" else 15,
+                        idle_timeout=90 if provider_name == "local-llama" else 45,
+                        **stream_kwargs,
                     )
                     async with aclosing(request_stream) as provider_events:
                         async for event in provider_events:
@@ -1813,6 +1936,11 @@ async def _run_task_stream(
                             messages=messages,
                             system=candidate_system_prompt,
                             provider_name=provider_name,
+                            **_tool_choice_kwargs(
+                                decision.task_type, iteration,
+                                explicit_intent=getattr(decision, "explicit_intent", False),
+                                sticky=getattr(decision, "sticky", False),
+                            ),
                         )
 
                     text, tool_calls = await orchestrator.call_with_retry(

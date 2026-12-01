@@ -150,6 +150,76 @@ class ProviderTransportTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result.input_tokens, result.output_tokens), (91, 7))
         self.assertNotIn('stream_options', json.loads(self.requests[0].content))
 
+    async def test_required_tool_choice_is_sent_for_buffered_and_streaming_calls(self):
+        tool = {
+            'type': 'function',
+            'function': {'name': 'run_command', 'parameters': {'type': 'object'}},
+        }
+        args = self.arguments()
+        args.update(provider_name='local-llama', tools=[tool], tool_choice='required')
+        await openai_complete(**args)
+        self.assertEqual(json.loads(self.requests[-1].content)['tool_choice'], 'required')
+
+        self.response = lambda request: httpx.Response(200, text=sse([
+            {'choices': [{'delta': {'content': 'done'}, 'finish_reason': 'stop'}]},
+            '[DONE]',
+        ]))
+        args = self.arguments()
+        args.update(provider_name='local-llama', tools=[tool], tool_choice='required')
+        events = [event async for event in openai_stream(**args)]
+        self.assertTrue(events[-1]['response'].success)
+        self.assertEqual(json.loads(self.requests[-1].content)['tool_choice'], 'required')
+
+    async def test_anthropic_required_tool_choice_uses_any_mode(self):
+        provider = AnthropicProvider()
+        provider.api_key = 'anthropic-test'
+        provider.base_url = 'https://provider.invalid'
+        tools = [{
+            'type': 'function',
+            'function': {'name': 'run_command', 'parameters': {'type': 'object'}},
+        }]
+        self.response = lambda request: httpx.Response(200, json={'content': []})
+        await provider.complete([Message('user', 'run it')], 'test', tools=tools, tool_choice='required')
+        self.assertEqual(json.loads(self.requests[-1].content)['tool_choice'], {'type': 'any'})
+
+        self.response = lambda request: httpx.Response(200, text=sse([
+            {'type': 'message_start', 'message': {'usage': {'input_tokens': 1, 'output_tokens': 0}}},
+            {'type': 'message_stop'},
+        ]))
+        events = [event async for event in provider.stream_complete(
+            [Message('user', 'run it')], 'test', tools=tools, tool_choice='required',
+        )]
+        self.assertTrue(events[-1]['response'].success)
+        self.assertEqual(json.loads(self.requests[-1].content)['tool_choice'], {'type': 'any'})
+
+    async def test_google_required_tool_choice_uses_any_mode(self):
+        provider = GoogleProvider()
+        provider.api_key = 'google-test'
+        provider.base_url = 'https://provider.invalid'
+        tools = [{
+            'type': 'function',
+            'function': {'name': 'run_command', 'parameters': {'type': 'object'}},
+        }]
+        self.response = lambda request: httpx.Response(200, json={'candidates': []})
+        await provider.complete([Message('user', 'run it')], 'test', tools=tools, tool_choice='required')
+        self.assertEqual(
+            json.loads(self.requests[-1].content)['toolConfig'],
+            {'functionCallingConfig': {'mode': 'ANY'}},
+        )
+
+        self.response = lambda request: httpx.Response(200, text=sse([
+            {'candidates': [{'content': {'parts': []}, 'finishReason': 'STOP'}]},
+            '[DONE]',
+        ]))
+        events = [event async for event in provider.stream_complete(
+            [Message('user', 'run it')], 'test', tools=tools, tool_choice='required',
+        )]
+        self.assertTrue(events[-1]['response'].success)
+        self.assertEqual(
+            json.loads(self.requests[-1].content)['toolConfig'],
+            {'functionCallingConfig': {'mode': 'ANY'}},
+        )
+
     async def test_groq_usage_metadata_is_preserved(self):
         self.response = lambda request: httpx.Response(200, text=sse([
             {'choices': [{'delta': {'content': 'hello'}, 'finish_reason': 'stop'}],

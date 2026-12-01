@@ -30,6 +30,7 @@ LOCAL_GENERAL_CODING_TOOLS = {
     "search_code", "find_files", "run_tests", "run_command",
     "discover_tools", "use_skill",
 }
+LOCAL_SHELL_TOOLS = {"run_command", "pip_install", "npm_install", "discover_tools", "use_skill"}
 
 PROFILES = {
     "coding": {"files", "code", "planning"},
@@ -70,6 +71,11 @@ class ToolCatalog:
         if reset:
             self.enabled = {"discover_tools", "use_skill"}
         self.enabled.update(LOCAL_GENERAL_CODING_TOOLS)
+
+    def configure_local_shell(self, *, reset: bool = False) -> None:
+        if reset:
+            self.enabled = {"discover_tools", "use_skill"}
+        self.enabled.update(LOCAL_SHELL_TOOLS)
 
     @property
     def schemas(self) -> list[dict]:
