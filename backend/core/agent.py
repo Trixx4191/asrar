@@ -99,7 +99,7 @@ internal reasoning, routing, loading, or getting oriented. Do not invent actions
 delays; if timing evidence is missing, say you do not know the exact cause. If the user flags a
 slow response, acknowledge it plainly and explain local inference can be slower without making up
 a specific cause. For free disk-space questions use diagnose_system mode disk_space; use storage
-mode only to find large directories."""
+mode only to find large directories.""" + "\n\n" + EFFICIENCY_INSTRUCTIONS
 
 # ─────────────────────────────────────────────────────────────
 # Tool schemas  (OpenAI function-calling format)
@@ -1090,7 +1090,7 @@ def _configure_task_tools(state, task_type: str, provider_name: str, *, reset: b
 def _candidate_system_prompt(provider_name: str, user_input: str, custom_instructions: str) -> tuple[str, list[str]]:
     is_local = provider_name == "local-llama"
     skill_context, requested_skills = skill_catalog.prompt_context(
-        user_input, max_chars=160 if is_local else None,
+        user_input, max_chars=160 if is_local else 8000,
     )
     prompt = (LOCAL_SYSTEM_PROMPT if is_local else SYSTEM_PROMPT) + "\n\n" + skill_context
     if custom_instructions:
@@ -1317,6 +1317,10 @@ async def _run_task(
         model = registry["models"].get(model_key)
         if not model:
             continue
+        candidate_system_prompt, _ = _candidate_system_prompt(
+            model.get("provider", ""), user_input, custom_instructions,
+        )
+        _configure_task_tools(state, decision.task_type, model.get("provider", ""), reset=True)
         try:
             provider = get_provider(model["provider"], model=model)
         except Exception:
@@ -1331,7 +1335,10 @@ async def _run_task(
             last_error = f"{model['display_name']}: {local_error}"
             continue
 
-        attempt_messages = list(compact_messages)
+        attempt_messages = (
+            _local_context_history(compact_messages)
+            if model.get("provider") == "local-llama" else list(compact_messages)
+        )
         attempt_messages.append({"role": "user", "content": user_input})
         attempt_tool_calls: list[dict] = []
         attempt_text = ""
@@ -1348,7 +1355,7 @@ async def _run_task(
                         provider=provider,
                         model_id=model["id"],
                         messages=attempt_messages,
-                        system=system_prompt,
+                        system=candidate_system_prompt,
                         provider_name=model["provider"],
                     ),
                     on_retry=lambda attempt, delay, err: _log({
@@ -1556,8 +1563,8 @@ async def _run_task_stream(
     """
     started_at = time.perf_counter()
     first_token_ms = None
-    skill_context, requested_skills = skill_catalog.prompt_context(user_input)
-    system_prompt = SYSTEM_PROMPT + "\n\n" + skill_context
+    custom_instructions = load_preferences().instructions.strip()
+    system_prompt, requested_skills = _candidate_system_prompt("", user_input, custom_instructions)
     if conversation_id:
         for skill_name in requested_skills:
             memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
@@ -1592,14 +1599,11 @@ async def _run_task_stream(
     _configure_task_tools(
         state, decision.task_type, decision.selected_model.get("provider", ""),
     )
-    if decision.selected_model.get("provider") == "local-llama":
-        skill_context, requested_skills = skill_catalog.prompt_context(user_input, max_chars=160)
-        system_prompt = LOCAL_SYSTEM_PROMPT + "\n\n" + skill_context
-    if decision.selected_model.get("provider") == "local-llama":
-        compact_messages = _local_context_history(history)
-    else:
-        compact = await context_mgr.compact_history(history, conversation_id=conversation_id)
-        compact_messages = list(compact.messages)
+    system_prompt, requested_skills = _candidate_system_prompt(
+        decision.selected_model.get("provider", ""), user_input, custom_instructions,
+    )
+    compact = await context_mgr.compact_history(history, conversation_id=conversation_id)
+    compact_messages = list(compact.messages)
     registry = load_registry()
     candidate_keys = [decision.selected_model_key] + list(decision.fallback_chain or [])
     all_tool_calls: list[dict] = []
@@ -1630,13 +1634,20 @@ async def _run_task_stream(
             last_error = f"{model['display_name']}: {local_error}"
             continue
 
+        candidate_system_prompt, candidate_requested_skills = _candidate_system_prompt(
+            model.get("provider", ""), user_input, custom_instructions,
+        )
+        _configure_task_tools(state, decision.task_type, model.get("provider", ""), reset=True)
         provider = candidate_provider
         chosen_model = model
         chosen_model_key = model_key
         provider_name = model["provider"]
         model_id = model["id"]
 
-        messages: list[dict] = list(compact_messages)
+        messages: list[dict] = (
+            _local_context_history(compact_messages)
+            if provider_name == "local-llama" else list(compact_messages)
+        )
         messages.append({"role": "user", "content": user_input})
         attempt_tool_calls: list[dict] = []
         attempt_text = ""
@@ -1653,7 +1664,7 @@ async def _run_task_stream(
             "reason": decision.reason,
             "sticky": getattr(decision, "sticky", False),
             "classification_source": getattr(decision, "classification_source", "keyword"),
-            "skills_loaded": requested_skills,
+            "skills_loaded": candidate_requested_skills,
             "routing_ms": routing_ms,
             "confidence": getattr(decision, "confidence", None),
         }
@@ -1677,7 +1688,7 @@ async def _run_task_stream(
                         idle_timeout=90 if provider_name == "local-llama" else 45,
                         messages=messages,
                         model_id=model_id,
-                        system=system_prompt,
+                        system=candidate_system_prompt,
                         max_tokens=1024 if provider_name == "local-llama" else 4096,
                     )
                     async with aclosing(request_stream) as provider_events:
@@ -1711,7 +1722,7 @@ async def _run_task_stream(
                             provider=provider,
                             model_id=model_id,
                             messages=messages,
-                            system=system_prompt,
+                            system=candidate_system_prompt,
                             provider_name=provider_name,
                         )
 

@@ -166,7 +166,7 @@ export default function App() {
   useEffect(() => { localStorage.setItem("asrar_force_model", forceModel || ""); }, [forceModel]);
   useEffect(() => {
     const selected = models.find(model => model.key === forceModel);
-    if (runtime !== "api" || selected?.provider !== "local-llama") {
+    if (runtime !== "api" || selected?.provider !== "local-llama" || selected.local_runtime_available !== true) {
       setLocalModelStarting(false);
       return;
     }
@@ -203,7 +203,7 @@ export default function App() {
     if (await changeSettings({ runtime: value })) setView("chat");
   }
   const localModel = models.find(model => model.provider === "local-llama"
-    && model.enabled !== false && model.local_runtime_available === true);
+    && model.enabled !== false && model.local_runtime_available !== false);
   async function useLocalAgent() {
     if (!localModel) {
       setView("models");
@@ -298,9 +298,9 @@ export default function App() {
         {view === "models" && <ModelRegistry />}
         {view === "skills" && <Skills />}
         {view === "history" && <TaskHistory />}
-        {view === "settings" && <Settings resolvedTheme={resolvedTheme} appearance={appearance} onAppearanceChange={changes => setAppearance(old => ({ ...old, ...changes }))} onAppearanceReset={() => { setAppearance(DEFAULT_APPEARANCE); setWallpaper("lilies"); }} wallpaperStorageError={wallpaperStorageError} onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpapers={wallpapers} wallpaper={wallpaper} onWallpaperChange={setWallpaper} preferences={preferences} onSave={saveSettings} models={codexModels} claudeModels={claudeModels} museModels={museModels} />}
+        {view === "settings" && <Settings resolvedTheme={resolvedTheme} appearance={appearance} onAppearanceChange={changes => setAppearance(old => ({ ...old, ...changes }))} onAppearanceReset={() => { setAppearance(DEFAULT_APPEARANCE); setWallpaper("lilies"); }} wallpaperStorageError={wallpaperStorageError} onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpapers={wallpapers} wallpaper={wallpaper} onWallpaperChange={setWallpaper} preferences={preferences} onSave={saveSettings} models={codexModels} claudeModels={claudeModels} museModels={museModels} kimiModels={kimiModels} />}
       </main>
     </div>
-    <div className="status-bar"><span className="status-dot" style={{ background: backendOk === false ? "var(--red)" : backendOk ? "var(--green)" : "var(--yellow)" }} /><span>{backendOk === false ? "Backend offline" : backendOk ? "Connected locally" : "Connecting…"}</span><span className="status-runtime">{runtime !== "api" ? `${subscriptionName} subscription · no API fallback` : "API mode · provider billing applies"}</span></div>
+    <div className="status-bar"><span className="status-dot" style={{ background: backendOk === false ? "var(--red)" : backendOk ? "var(--green)" : "var(--yellow)" }} /><span>{backendOk === false ? "Backend offline" : backendOk ? "Connected locally" : "Connecting…"}</span><span className="status-runtime">{runtime !== "api" ? `${subscriptionName} subscription · no API fallback` : forceModel === localModel?.key ? "Local inference · no provider key" : "Local + API models · API provider billing may apply"}</span></div>
   </div>;
 }

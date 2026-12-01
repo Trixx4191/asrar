@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import Icon from "./Icon";
 
 const API = "http://127.0.0.1:8000";
 
@@ -13,13 +14,18 @@ export default function ModelRegistry() {
   const [protocol, setProtocol] = useState("openai_compatible");
   const [testing, setTesting] = useState(null);
   const [providerOptions, setProviderOptions] = useState({});
+  const localModels = models.filter(model => model.provider === "local-llama");
+  const apiModels = models.filter(model => model.provider !== "local-llama");
 
   async function fetchModels() {
     try {
       const r = await fetch(`${API}/models`);
+      if (!r.ok) throw new Error(`Could not load models (${r.status})`);
       const d = await r.json();
       setModels(d.models || []);
-    } catch { setModels([]); }
+    } catch (error) {
+      setLookupStatus(`Error: ${error.message}`);
+    }
   }
 
   useEffect(() => { fetchModels(); }, []);
@@ -33,24 +39,31 @@ export default function ModelRegistry() {
       const r = await fetch(`${API}/models/${encodeURIComponent(key)}/test`, { method: "POST" });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || "Connection test failed");
+      setLookupStatus(`Test passed: ${d.message || key}`);
       await fetchModels();
     } catch (e) { setLookupStatus(`Error: ${e.message}`); }
     finally { setTesting(null); }
   }
 
   async function toggleModel(key, current) {
-    await fetch(`${API}/models/${key}/toggle`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: !current }),
-    });
-    fetchModels();
+    try {
+      const response = await fetch(`${API}/models/${encodeURIComponent(key)}/toggle`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !current }),
+      });
+      if (!response.ok) throw new Error(`Could not update model (${response.status})`);
+      await fetchModels();
+    } catch (error) { setLookupStatus(`Error: ${error.message}`); }
   }
 
   async function removeModel(key) {
     if (!confirm(`Remove model "${key}"?`)) return;
-    await fetch(`${API}/models/${key}`, { method: "DELETE" });
-    fetchModels();
+    try {
+      const response = await fetch(`${API}/models/${encodeURIComponent(key)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(`Could not remove model (${response.status})`);
+      await fetchModels();
+    } catch (error) { setLookupStatus(`Error: ${error.message}`); }
   }
 
   async function lookupModel() {
@@ -84,6 +97,31 @@ export default function ModelRegistry() {
     }
   }
 
+  function renderModel(m) {
+    const localStatus = m.local_runtime_available === false
+      ? "Bundled GGUF missing"
+      : m.local_runtime_available === null ? "External local endpoint" : "Available locally";
+    return (
+      <div key={m.key} className={`model-card ${m.enabled === false || m.local_runtime_available === false ? "disabled" : ""}`}>
+        <Icon name={m.provider === "local-llama" ? "models" : "connections"} size={21} className="model-provider-icon" />
+        <div className="model-card-info">
+          <div className="model-card-name">{m.display_name}</div>
+          <div className="model-card-meta">{m.provider} · {(m.context_window / 1000).toFixed(0)}k ctx · {m.provider === "local-llama" ? localStatus : m.validation?.status || "untested"}</div>
+          <div className="model-card-meta">{m.provider === "local-llama" ? "Runs on this device · no provider key" : m.configured ? "Credential configured" : `Set ${m.api_key_env || "provider credentials"} in .env`}</div>
+          {m.validation?.message && <div className="model-card-meta">{m.validation.message}</div>}
+          <div className="model-card-tags">
+            {(m.strengths || []).slice(0, 3).map(s => <span key={s} className="tag">{s.replace("_", " ")}</span>)}
+          </div>
+        </div>
+        <div className="model-card-actions">
+          <button className="primary-btn" disabled={testing !== null || m.local_runtime_available === false} onClick={() => testModel(m.key)}>{testing === m.key ? "Testing…" : "Test"}</button>
+          <button className={`toggle-btn ${m.enabled !== false ? "active" : ""}`} onClick={() => toggleModel(m.key, m.enabled !== false)}>{m.enabled !== false ? "on" : "off"}</button>
+          <button className="remove-btn" onClick={() => removeModel(m.key)} aria-label={`Remove ${m.display_name}`}><Icon name="close" size={15} /></button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="panel">
       <div className="panel-header">
@@ -94,8 +132,18 @@ export default function ModelRegistry() {
       </div>
 
       <div className="panel-body">
-        {/* Add model */}
-        <div className="add-model-box">
+        {lookupStatus && <div className={lookupStatus.startsWith("Error:") ? "error-banner" : "model-registry-status"} role={lookupStatus.startsWith("Error:") ? "alert" : "status"}>{lookupStatus}</div>}
+        <details className="registry-group" open>
+          <summary><span><strong>Local models</strong><small>Private inference on this device · no API key</small></span><span className="registry-count">{localModels.length}</span><Icon name="chevron" size={16} /></summary>
+          {localModels.length ? localModels.map(renderModel) : <p className="empty-state">No local models are registered. Add a supported GGUF model to enable offline agent tasks.</p>}
+        </details>
+        <details className="registry-group">
+          <summary><span><strong>API models</strong><small>Remote providers may require credentials or billing</small></span><span className="registry-count">{apiModels.length}</span><Icon name="chevron" size={16} /></summary>
+          {apiModels.length ? apiModels.map(renderModel) : <p className="empty-state">No API models are registered.</p>}
+        </details>
+        <details className="registry-group">
+          <summary><span><strong>Add a model</strong><small>Optional · configure a provider or local endpoint</small></span><Icon name="chevron" size={16} /></summary>
+          <div className="add-model-box">
           <h4>Add a new model</h4>
           <input
             className="add-model-input"
@@ -122,42 +170,8 @@ export default function ModelRegistry() {
           <button className="primary-btn" onClick={lookupModel} disabled={loading || !lookupVal.trim()}>
             {loading ? "Looking up..." : "Look up & add"}
           </button>
-          {lookupStatus && (
-            <div style={{ fontSize: 12, color: lookupStatus.startsWith("✓") ? "var(--green)" : "var(--red)" }}>
-              {lookupStatus}
-            </div>
-          )}
         </div>
-
-        {/* Model list */}
-        {models.map(m => (
-          <div key={m.key} className={`model-card ${m.enabled === false ? "disabled" : ""}`}>
-            <div style={{ fontSize: 20 }}>
-              {{ anthropic: "🟣", google: "🔵", groq: "🟡", deepseek: "🔴", openrouter: "⚪", mistral: "🟠" }[m.provider] || "⚫"}
-            </div>
-            <div className="model-card-info">
-              <div className="model-card-name">{m.display_name}</div>
-              <div className="model-card-meta">{m.provider} · {(m.context_window / 1000).toFixed(0)}k ctx · {m.validation?.status || "untested"}</div>
-              <div className="model-card-meta">{m.configured ? "Credential configured" : `Set ${m.api_key_env || "provider credentials"} in .env`}</div>
-              {m.validation?.message && <div className="model-card-meta">{m.validation.message}</div>}
-              <div className="model-card-tags">
-                {(m.strengths || []).slice(0, 3).map(s => (
-                  <span key={s} className="tag">{s.replace("_", " ")}</span>
-                ))}
-              </div>
-            </div>
-            <div className="model-card-actions">
-              <button className="primary-btn" disabled={testing !== null} onClick={() => testModel(m.key)}>{testing === m.key ? "Testing…" : "Test"}</button>
-              <button
-                className={`toggle-btn ${m.enabled !== false ? "active" : ""}`}
-                onClick={() => toggleModel(m.key, m.enabled !== false)}
-              >
-                {m.enabled !== false ? "on" : "off"}
-              </button>
-              <button className="remove-btn" onClick={() => removeModel(m.key)}>✕</button>
-            </div>
-          </div>
-        ))}
+        </details>
       </div>
     </div>
   );

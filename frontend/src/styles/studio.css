@@ -3,11 +3,11 @@
 }
 
 .app-shell {
-  --studio-base: #121319;
-  --studio-sidebar: #17191f;
-  --studio-content: #191b21;
-  --studio-card: #20232b;
-  --studio-card-raised: #252831;
+  --studio-base: transparent;
+  --studio-sidebar: rgba(23, 25, 31, var(--surface-alpha, .28));
+  --studio-content: transparent;
+  --studio-card: rgba(32, 35, 43, var(--surface-alpha, .28));
+  --studio-card-raised: rgba(37, 40, 49, var(--strong-alpha, .42));
   --studio-line: #30343e;
   --studio-hover: #292d36;
   --studio-text: #f0eee9;
@@ -26,16 +26,16 @@
   --text-muted: var(--studio-muted);
   --sidebar-w: 226px;
   padding: 0 18px;
-  background: var(--studio-base);
+  background: transparent;
   color: var(--studio-text);
 }
 
 :root[data-theme="light"] .app-shell {
-  --studio-base: #e9e7e1;
-  --studio-sidebar: #f5f3ed;
-  --studio-content: #f8f7f2;
-  --studio-card: #fffefa;
-  --studio-card-raised: #f0eee7;
+  --studio-base: transparent;
+  --studio-sidebar: rgba(245, 243, 237, var(--surface-alpha, .28));
+  --studio-content: transparent;
+  --studio-card: rgba(255, 254, 250, var(--surface-alpha, .28));
+  --studio-card-raised: rgba(240, 238, 231, var(--strong-alpha, .42));
   --studio-line: #d8d5cc;
   --studio-hover: #e9e6de;
   --studio-text: #252722;
@@ -47,17 +47,13 @@
 
 .app-shell .workspace-wallpaper {
   background:
-    radial-gradient(ellipse at 86% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 48%),
-    linear-gradient(120deg, #101116b8, #111218a6),
-    linear-gradient(#00000070, #00000070),
+    linear-gradient(rgba(0, 0, 0, var(--wallpaper-dim, .24)), rgba(0, 0, 0, var(--wallpaper-dim, .24))),
     var(--wallpaper) center 48% / cover no-repeat;
 }
 
 :root[data-theme="light"] .app-shell .workspace-wallpaper {
   background:
-    radial-gradient(ellipse at 86% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 48%),
-    linear-gradient(120deg, #f3f0e9c9, #eeece5c9),
-    linear-gradient(#fffefa99, #fffefa99),
+    linear-gradient(rgba(0, 0, 0, var(--wallpaper-dim, .24)), rgba(0, 0, 0, var(--wallpaper-dim, .24))),
     var(--wallpaper) center 48% / cover no-repeat;
 }
 
@@ -228,7 +224,7 @@
 }
 
 .app-shell .app-body .main-content {
-  background: color-mix(in srgb, var(--studio-content) 98%, transparent);
+  background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -515,6 +511,70 @@
 .app-shell .settings-page .connection-card { max-width: 880px; }
 .app-shell .appearance-settings { background: var(--studio-card); }
 
+.app-shell :is(.sidebar, .sidebar-account, .status-bar, .access-chip, .secondary-btn,
+  .connection-card, .model-card, .settings-group, .registry-group, .add-model-box,
+  .appearance-group, .appearance-mode, .theme-preview, .appearance-wallpaper,
+  .onboarding-strip, .chat-input-row, .starter-grid button, .toolbar-controls select,
+  .field-label input, .field-label select, .field-label textarea, .model-select,
+  .add-model-input, .context-input input, .conversation-search) {
+  -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(155%);
+  backdrop-filter: blur(var(--glass-blur, 24px)) saturate(155%);
+}
+
+.app-shell .nav-group { min-width: 0; }
+.app-shell .nav-group > summary { list-style: none; }
+.app-shell .nav-group > summary::-webkit-details-marker { display: none; }
+.app-shell .nav-group-toggle .nav-chevron { margin-left: auto; color: var(--text-muted); transition: transform .16s ease; }
+.app-shell .nav-group[open] .nav-chevron { transform: rotate(180deg); }
+.app-shell .nav-submenu { display: grid; gap: 3px; margin: 3px 0 4px 17px; padding-left: 8px; border-left: 1px solid var(--border-soft); }
+.app-shell .nav-nested { min-height: 36px; padding-block: 7px; font-size: 11px; }
+.app-shell .ui-icon { flex: 0 0 auto; display: block; }
+.app-shell .nav-icon { width: 19px; height: 19px; }
+.app-shell .model-provider-icon { color: var(--studio-accent); margin: 2px 0 0 2px; }
+.app-shell .onboarding-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.app-shell :is(.settings-group, .registry-group, .appearance-group) {
+  padding: 0;
+  overflow: hidden;
+}
+.app-shell :is(.settings-group-summary, .registry-group > summary, .appearance-group > summary) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 13px 17px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-primary);
+}
+.app-shell :is(.settings-group-summary, .registry-group > summary, .appearance-group > summary)::-webkit-details-marker { display: none; }
+.app-shell :is(.settings-group-summary, .registry-group > summary, .appearance-group > summary) > span:first-child {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+}
+.app-shell :is(.settings-group-summary, .registry-group > summary, .appearance-group > summary) strong { font-size: 12px; font-weight: 600; }
+.app-shell :is(.settings-group-summary, .registry-group > summary, .appearance-group > summary) small { color: var(--text-muted); font-size: 10px; }
+.app-shell :is(.settings-group-summary, .registry-group > summary, .appearance-group > summary) > .ui-icon { color: var(--text-muted); transition: transform .16s ease; }
+.app-shell :is(.settings-group, .registry-group, .appearance-group)[open] > summary > .ui-icon { transform: rotate(180deg); }
+.app-shell .settings-group-body { padding: 0 17px 17px; }
+.app-shell .settings-group-body > :first-child { margin-top: 0; }
+.app-shell .registry-group { padding: 0 12px 12px; }
+.app-shell .registry-group > summary { margin: 0 -12px 10px; }
+.app-shell .registry-count { flex: 0 0 auto; padding: 3px 8px; border: 1px solid var(--border-soft); border-radius: 999px; color: var(--text-secondary); font-size: 10px; }
+.app-shell .registry-group .model-card { margin-bottom: 8px; }
+.app-shell .registry-group .model-card:last-child { margin-bottom: 0; }
+.app-shell .model-registry-status { margin: 0 0 10px; color: var(--text-secondary); font-size: 12px; }
+.app-shell .empty-state { padding: 8px 4px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.app-shell .appearance-group { margin-top: 10px; }
+.app-shell .appearance-group > :not(summary) { margin-inline: 16px; }
+.app-shell .appearance-group > .chat-theme-grid,
+.app-shell .appearance-group > .appearance-wallpapers { margin-bottom: 14px; }
+.app-shell .appearance-group > .wallpaper-upload-row { margin-bottom: 14px; }
+.app-shell .appearance-group .appearance-control-grid { padding-bottom: 12px; }
+.app-shell .appearance-group .appearance-range { margin-top: 14px; }
+.app-shell .appearance-advanced { border-top: 0; padding-top: 0; }
+
 .app-shell :is(button, select, input, textarea, summary) { transition-duration: .16s; }
 .app-shell :is(button, select, input, textarea, summary):focus-visible {
   outline: 2px solid var(--accent);
@@ -540,6 +600,8 @@
   .app-shell .version-tag,
   .app-shell .nav-item > span:last-child,
   .app-shell .sidebar-footer { display: none; }
+  .app-shell .nav-group-toggle .nav-label { display: none; }
+  .app-shell .nav-group-toggle .nav-chevron { display: none; }
   .app-shell .sidebar-nav { padding: 12px 2px; }
   .app-shell .nav-item { justify-content: center; padding: 10px 4px; }
   .app-shell .nav-item.active::before { left: -2px; }
@@ -582,6 +644,26 @@
     font-size: 9px;
   }
   .app-shell .nav-item > span:last-child { display: block; font-size: 9px; }
+  .app-shell .nav-group { position: relative; }
+  .app-shell .nav-group-toggle .nav-label { display: block; font-size: 9px; }
+  .app-shell .nav-group-toggle .nav-chevron { display: none; }
+  .app-shell .nav-submenu {
+    position: absolute;
+    z-index: 20;
+    right: 0;
+    bottom: calc(100% + 8px);
+    width: 150px;
+    margin: 0;
+    padding: 8px;
+    border: 1px solid var(--border-soft);
+    border-radius: 14px;
+    background: var(--glass-strong);
+    box-shadow: var(--glass-shadow);
+    -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(155%);
+    backdrop-filter: blur(var(--glass-blur, 24px)) saturate(155%);
+  }
+  .app-shell .nav-submenu .nav-item { flex-direction: row; justify-content: flex-start; font-size: 11px; }
+  .app-shell .nav-submenu .nav-item > span:last-child { font-size: 11px; }
   .app-shell .nav-icon { width: auto; font-size: 14px; line-height: 1; }
   .app-shell .nav-item.active::before { left: 8px; right: 8px; top: auto; bottom: -1px; width: auto; height: 2px; }
   .app-shell .workspace-toolbar { align-items: flex-start; gap: 10px; padding: 12px; }

@@ -41,6 +41,7 @@ class LocalModelWiringTest(unittest.IsolatedAsyncioTestCase):
         key = "local-qwen25-coder-7b-abliterated"
         model = {
             "id": "Qwen2.5-Coder-7B",
+            "display_name": "Local Qwen",
             "provider": "local-llama",
             "api_base": "http://127.0.0.1:9931/v1",
             "api_key_env": "LOCAL_LLAMA_API_KEY",

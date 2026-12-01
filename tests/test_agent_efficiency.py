@@ -132,24 +132,33 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
                 patches.enter_context(patch.object(agent, "load_registry", return_value={"models": {key: model}}))
                 patches.enter_context(patch.object(agent, "get_provider", return_value=provider))
                 patches.enter_context(patch.object(agent, "start_local_model", start))
+                patches.enter_context(patch.object(
+                    agent, "load_preferences",
+                    return_value=SimpleNamespace(instructions="Always run the focused test."),
+                ))
                 patches.enter_context(patch.object(agent, "_log"))
                 patches.enter_context(patch.object(orchestrator, "is_available", return_value=True))
                 patches.enter_context(patch.object(orchestrator, "record_success"))
                 if streamed:
+                    stream_calls = []
                     async def stream(**kwargs):
+                        stream_calls.append(kwargs)
                         yield {"type": "done", "response": ProviderResponse("done", model["id"], model["provider"])}
                     patches.enter_context(patch.object(provider, "stream_complete", stream, create=True))
                 else:
+                    call_model = AsyncMock(return_value=("done", []))
                     patches.enter_context(patch.object(
-                        agent, "_llm_call_with_tools", AsyncMock(return_value=("done", [])),
+                        agent, "_llm_call_with_tools", call_model,
                     ))
                 with patches:
                     if streamed:
                         events = [event async for event in agent.run_task_stream("do work")]
                         self.assertTrue(events[-1]["done"])
+                        self.assertIn("Always run the focused test.", stream_calls[0]["system"])
                     else:
                         result = await agent.run_task("do work")
                         self.assertEqual(result["response"], "done")
+                        self.assertIn("Always run the focused test.", call_model.await_args.kwargs["system"])
                 start.assert_awaited_once_with(key, model)
 
     async def test_identical_queries_with_changing_results_can_finish_normally(self):
