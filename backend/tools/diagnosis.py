@@ -28,6 +28,23 @@ class DiagnosisResult:
 OS = platform.system()  # "Windows" | "Linux" | "Darwin"
 
 
+async def disk_space() -> DiagnosisResult:
+    """Return total, used, and available bytes for the root filesystem without scanning files."""
+    try:
+        usage = shutil.disk_usage(os.path.abspath(os.sep))
+        used_percent = (usage.used / usage.total * 100) if usage.total else 0
+        gib = 1024 ** 3
+        report = (
+            f"Root filesystem: {usage.total / gib:.1f} GiB total, "
+            f"{usage.used / gib:.1f} GiB used, {usage.free / gib:.1f} GiB available "
+            f"({used_percent:.1f}% used)."
+        )
+        issues = [f"Low disk space: {usage.free / gib:.1f} GiB available"] if used_percent >= 90 else []
+        return DiagnosisResult(success=True, report=report, issues=issues)
+    except OSError as exc:
+        return DiagnosisResult(success=False, error=f"Could not read root filesystem space: {exc}")
+
+
 async def system_overview() -> DiagnosisResult:
     """Quick system snapshot — OS, CPU, RAM, disk."""
     try:

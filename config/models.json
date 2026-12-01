@@ -218,6 +218,27 @@
         "message": "Authentication, model completion, and streamed tool-result round trip passed",
         "tested_at": "2026-11-26T04:12:44.380121"
       }
+    },
+    "local-qwen25-coder-7b-abliterated": {
+      "id": "Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M",
+      "provider": "local-llama",
+      "display_name": "Qwen2.5 Coder 7B Instruct Abliterated Q4_K_M (Local)",
+      "strengths": [
+        "coding",
+        "analysis",
+        "general"
+      ],
+      "context_window": 32768,
+      "api_base": "http://127.0.0.1:9931/v1",
+      "free": true,
+      "priority": 2,
+      "protocol": "openai_compatible",
+      "api_key_env": "LOCAL_LLAMA_API_KEY",
+      "enabled": true,
+      "added_at": "2026-11-26T13:25:00.000000",
+      "validation": {
+        "status": "untested"
+      }
     }
   },
   "task_model_map": {

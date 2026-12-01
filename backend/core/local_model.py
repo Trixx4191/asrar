@@ -12,10 +12,14 @@ import httpx
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL_KEY = "local-lfm3-1.7b"
-MODEL_FILE = ROOT / "models" / "lfm3-1.7b" / "LFM3-1.7B-Q4_K_M.gguf"
-RUNTIME_DIR = ROOT / "bin" / "llama.cpp"
-SERVER = RUNTIME_DIR / "llama-server"
+LOCAL_MODELS = {
+    "local-lfm3-1.7b": ROOT / "models" / "lfm3-1.7b" / "LFM3-1.7B-Q4_K_M.gguf",
+    "local-qwen25-coder-7b-abliterated": (
+        ROOT / "models" / "models" / "Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf"
+    ),
+}
+CPU_RUNTIME_DIR = ROOT / "bin" / "llama.cpp"
+VULKAN_RUNTIME_DIR = ROOT / "bin" / "llama.cpp-vulkan"
 LOG_FILE = ROOT / "logs" / "asrar-local-model.log"
 PID_FILE = ROOT / "logs" / "asrar-local-model.pid"
 
@@ -45,60 +49,155 @@ async def _healthy(url: str) -> bool:
         return False
 
 
+async def _served_model(api_base: str) -> str | None:
+    try:
+        async with httpx.AsyncClient(timeout=2) as client:
+            response = await client.get(api_base.rstrip("/") + "/models")
+        response.raise_for_status()
+        models = response.json().get("data", [])
+        return models[0].get("id") if models else None
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        return None
+
+
+async def _stop_managed_server() -> None:
+    """Stop only the llama-server process recorded by Asrar and using a local GGUF."""
+    global _SERVER_PROCESS
+    process = _SERVER_PROCESS
+    if process is not None and process.poll() is not None:
+        PID_FILE.unlink(missing_ok=True)
+        _SERVER_PROCESS = None
+        process = None
+    pid = process.pid if process else None
+    if pid is None:
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            raise RuntimeError("Another local model is responding, but Asrar cannot identify its process safely")
+    try:
+        args = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        PID_FILE.unlink(missing_ok=True)
+        _SERVER_PROCESS = None
+        return
+    if "llama-server" not in args or str(ROOT / "models") not in args:
+        raise RuntimeError("A different process is using the local-model port; leaving it untouched")
+    try:
+        os.kill(pid, 15)
+    except ProcessLookupError:
+        pass
+    for _ in range(60):
+        if process is not None and process.poll() is not None:
+            PID_FILE.unlink(missing_ok=True)
+            _SERVER_PROCESS = None
+            return
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            PID_FILE.unlink(missing_ok=True)
+            _SERVER_PROCESS = None
+            return
+        await asyncio.sleep(0.25)
+    raise RuntimeError(f"The previous local model server (PID {pid}) did not stop cleanly")
+
+
+def _runtime_options() -> list[tuple[Path, list[str]]]:
+    """Prefer Asrar's Vulkan build when a Vulkan device is visible; retain CPU fallback."""
+    options: list[tuple[Path, list[str]]] = []
+    vulkan_server = VULKAN_RUNTIME_DIR / "llama-server"
+    if vulkan_server.is_file():
+        env = os.environ.copy()
+        existing_library_path = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = str(VULKAN_RUNTIME_DIR) + (
+            os.pathsep + existing_library_path if existing_library_path else ""
+        )
+        try:
+            probe = subprocess.run(
+                [str(vulkan_server), "--list-devices"],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=10,
+            )
+            if probe.returncode == 0 and "Vulkan0:" in probe.stdout:
+                options.append((VULKAN_RUNTIME_DIR, [
+                    "--n-gpu-layers", os.environ.get("LLAMA_GPU_LAYERS", "all"),
+                    "--device", os.environ.get("LLAMA_GPU_DEVICE", "Vulkan0"),
+                ]))
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    options.append((CPU_RUNTIME_DIR, []))
+    return options
+
+
 async def start_local_model(key: str, model: dict) -> dict:
-    """Start LFM3 on demand, or reuse the existing healthy server."""
+    """Start the selected bundled local model, swapping Asrar's single model server."""
     global _SERVER_PROCESS
 
-    if key != MODEL_KEY or model.get("provider") != "local-llama":
-        raise ValueError(f"Model '{key}' is not Asrar's managed local model")
+    model_file = LOCAL_MODELS.get(key)
+    if model_file is None or model.get("provider") != "local-llama":
+        raise ValueError(f"Model '{key}' is not a bundled Asrar local model")
     api_base, health_url, port = _endpoint(model)
 
     async with _START_LOCK:
         if await _healthy(health_url):
-            return {"status": "ready", "api_base": api_base, "already_running": True}
+            served = await _served_model(api_base)
+            if served == model["id"]:
+                return {"status": "ready", "api_base": api_base, "already_running": True}
+            await _stop_managed_server()
 
-        if not MODEL_FILE.is_file():
-            raise RuntimeError(f"Local model file is missing: {MODEL_FILE}")
-        if not SERVER.is_file():
-            raise RuntimeError(f"Local llama.cpp server is missing: {SERVER}")
-
+        if not model_file.is_file():
+            raise RuntimeError(f"Local model file is missing: {model_file}")
         ROOT.joinpath("logs").mkdir(parents=True, exist_ok=True)
-        env = os.environ.copy()
-        existing_library_path = env.get("LD_LIBRARY_PATH", "")
-        env["LD_LIBRARY_PATH"] = str(RUNTIME_DIR) + (
-            os.pathsep + existing_library_path if existing_library_path else ""
-        )
         context = os.environ.get("LLAMA_CTX_SIZE", str(model.get("context_window", 32768)))
         threads = os.environ.get("LLAMA_THREADS", "4")
         host = urlsplit(health_url).hostname or "127.0.0.1"
+        failures = []
+        for runtime_dir, runtime_args in _runtime_options():
+            server = runtime_dir / "llama-server"
+            if not server.is_file():
+                failures.append(f"Missing local llama.cpp server: {server}")
+                continue
 
-        with LOG_FILE.open("ab") as log:
-            _SERVER_PROCESS = subprocess.Popen(
-                [
-                    str(SERVER), "--model", str(MODEL_FILE),
-                    "--alias", model["id"],
-                    "--ctx-size", context,
-                    "--threads", threads,
-                    "--host", host,
-                    "--port", str(port),
-                ],
-                cwd=ROOT,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
+            env = os.environ.copy()
+            existing_library_path = env.get("LD_LIBRARY_PATH", "")
+            env["LD_LIBRARY_PATH"] = str(runtime_dir) + (
+                os.pathsep + existing_library_path if existing_library_path else ""
             )
-        PID_FILE.write_text(f"{_SERVER_PROCESS.pid}\n", encoding="utf-8")
+            command = [
+                str(server), "--model", str(model_file),
+                "--alias", model["id"],
+                "--ctx-size", context,
+                "--threads", threads,
+                "--parallel", os.environ.get("LLAMA_PARALLEL", "1"),
+                *runtime_args,
+                "--host", host,
+                "--port", str(port),
+            ]
+            with LOG_FILE.open("ab") as log:
+                _SERVER_PROCESS = subprocess.Popen(
+                    command,
+                    cwd=ROOT,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+            PID_FILE.write_text(f"{_SERVER_PROCESS.pid}\n", encoding="utf-8")
 
-        for _ in range(240):
-            if await _healthy(health_url):
-                return {"status": "ready", "api_base": api_base, "already_running": False}
-            if _SERVER_PROCESS.poll() is not None:
-                tail = LOG_FILE.read_text(encoding="utf-8", errors="replace")[-3000:]
-                raise RuntimeError("llama.cpp exited while loading LFM3. " + tail)
-            await asyncio.sleep(0.5)
+            for _ in range(240):
+                if await _healthy(health_url):
+                    return {"status": "ready", "api_base": api_base, "already_running": False}
+                if _SERVER_PROCESS.poll() is not None:
+                    failures.append(
+                        f"{runtime_dir.name} exited during startup: "
+                        + LOG_FILE.read_text(encoding="utf-8", errors="replace")[-1500:]
+                    )
+                    PID_FILE.unlink(missing_ok=True)
+                    break
+                await asyncio.sleep(0.5)
+            else:
+                raise RuntimeError(f"Timed out waiting for the local model server at {api_base}")
 
-        raise RuntimeError(f"Timed out waiting for the local model server at {api_base}")
+        raise RuntimeError("No local llama.cpp runtime could start the selected model. " + "\n".join(failures))
 
 

@@ -4,7 +4,18 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL="$ROOT/models/lfm3-1.7b/LFM3-1.7B-Q4_K_M.gguf"
-RUNTIME="$ROOT/bin/llama.cpp"
+CPU_RUNTIME="$ROOT/bin/llama.cpp"
+VULKAN_RUNTIME="$ROOT/bin/llama.cpp-vulkan"
+RUNTIME="$CPU_RUNTIME"
+GPU_ARGS=()
+if [[ -x "$VULKAN_RUNTIME/llama-server" ]]; then
+  VULKAN_DEVICES="$(LD_LIBRARY_PATH="$VULKAN_RUNTIME${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$VULKAN_RUNTIME/llama-server" --list-devices 2>/dev/null || true)"
+  if grep -Eq 'Vulkan[0-9]+:' <<<"$VULKAN_DEVICES"; then
+    RUNTIME="$VULKAN_RUNTIME"
+    GPU_ARGS=(--n-gpu-layers "${LLAMA_GPU_LAYERS:-all}" --device "${LLAMA_GPU_DEVICE:-Vulkan0}")
+  fi
+fi
 SERVER="$RUNTIME/llama-server"
 PIDFILE="$ROOT/logs/asrar-local-model.pid"
 LOGFILE="$ROOT/logs/asrar-local-model.log"
@@ -12,6 +23,7 @@ HOST="${LLAMA_HOST:-127.0.0.1}"
 PORT="${LLAMA_PORT:-9931}"
 CTX_SIZE="${LLAMA_CTX_SIZE:-32768}"
 THREADS="${LLAMA_THREADS:-4}"
+PARALLEL="${LLAMA_PARALLEL:-1}"
 HEALTH_URL="http://$HOST:$PORT/health"
 
 mkdir -p "$ROOT/logs"
@@ -49,6 +61,8 @@ case "${1:-status}" in
       --alias LFM3-1.7B \
       --ctx-size "$CTX_SIZE" \
       --threads "$THREADS" \
+      --parallel "$PARALLEL" \
+      "${GPU_ARGS[@]}" \
       --host "$HOST" \
       --port "$PORT" \
       >"$LOGFILE" 2>&1 </dev/null &

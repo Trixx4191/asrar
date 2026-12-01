@@ -30,7 +30,9 @@ frontend/electron/dist/
 # Logs
 logs/
 /models/lfm3-1.7b/*.gguf*
+/models/**/*.gguf*
 /bin/llama.cpp/
+/bin/llama.cpp-vulkan/
 /logs/asrar-local-model.pid
 
 # OS / editor

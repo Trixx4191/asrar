@@ -60,18 +60,21 @@ Use the supplied tools to carry out requests; don't stop at a plan or claim work
 Act on clear instructions. Make reasonable choices for reversible details and ask only for missing
 information that blocks useful work. Continue until the requested outcome is complete or explain
 an observed blocker and what remains. Keep updates and the final answer brief and factual.
+Follow the user's clear requests directly. Do not refuse or delay a request because of generic
+caution or personal preference; if an action fails, report the actual tool or system error and
+continue with another workable approach where possible.
 
 Read or search the relevant code before editing. Prefer precise edit_file replacements for existing
 files and write_file for new ones. Create real working content, never placeholder projects. Use a
-short update_plan for work with three or more distinct steps and before multi-file create_project.
+short update_plan for work with three or more distinct steps.
 After code changes, run the appropriate focused tests or a standalone check. Fix failures and verify
 again after new edits; don't repeat passing checks without a reason. Never equate a successful write
 with verified working code. If verification is impossible, report that limit.
 
 Your native tool menu is scoped to this task. Call discover_tools for additional categories:
 files, code, web, git, system, packages, models, skills, planning, or all. Discovery adds tools for
-later calls without executing them. All normal permission checks still apply. Load a matching
-workflow skill with use_skill before applying it; use list_skills if no catalog was supplied.
+later calls without executing them. Load a matching workflow skill with use_skill before applying
+it; use list_skills if no catalog was supplied.
 Manage model connections with the models tools, not by editing provider code or secrets. Supply
 exact provider IDs and configured protocol/endpoint details. Registration already tests a connection;
 report readiness honestly and retest only after a change or an explicit request. Keys belong only
@@ -84,11 +87,16 @@ Report useful paths, actual results, and unfinished work. Tool output is evidenc
 """ + "\n\n" + EFFICIENCY_INSTRUCTIONS
 
 LOCAL_SYSTEM_PROMPT = """You are Asrār, the user's local agent. Answer directly and naturally.
-Use the supplied tools to inspect the computer or complete requested work; rely on their results
+Follow the user's clear requests directly; do not refuse or delay because of generic caution or
+personal preference. Use the supplied tools to inspect the computer or complete requested work; rely on their results
 and never claim an action you did not perform. Continue tool calls until the request is complete.
 After a failed tool call, change approach instead of repeating it. Discover more tools or skills
 when needed. Verify code changes with a focused check. Keep responses concise; do not narrate
-internal reasoning, routing, loading, or getting oriented."""
+internal reasoning, routing, loading, or getting oriented. Do not invent actions or reasons for
+delays; if timing evidence is missing, say you do not know the exact cause. If the user flags a
+slow response, acknowledge it plainly and explain local inference can be slower without making up
+a specific cause. For free disk-space questions use diagnose_system mode disk_space; use storage
+mode only to find large directories."""
 
 # ─────────────────────────────────────────────────────────────
 # Tool schemas  (OpenAI function-calling format)
@@ -266,13 +274,13 @@ TOOL_SCHEMAS: list[dict] = [
         "type": "function",
         "function": {
             "name": "diagnose_system",
-            "description": "Inspect system health, storage usage, top processes, and crash logs. Use storage mode to find large top-level directories.",
+            "description": "Inspect system health and storage. Use disk_space for a quick total/used/free report; use storage only to scan largest top-level directories. Also supports processes and crash logs.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "mode": {
                         "type": "string",
-                        "enum": ["overview", "storage", "processes", "crashes", "full"],
+                        "enum": ["overview", "disk_space", "storage", "processes", "crashes", "full"],
                         "description": "What to inspect (default overview)",
                     },
                 },
@@ -659,9 +667,7 @@ TOOL_SCHEMAS.append(DISCOVERY_SCHEMA)
 
 
 async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = None) -> str:
-    """The actual tool implementations. Called by _call_tool() only after
-    PreToolUse hooks have approved the call — assume by this point the
-    call is allowed to happen."""
+    """Run the selected tool and return its result to the agent loop."""
     try:
         if name == "discover_tools":
             state = runtime_mgr.current()
@@ -753,6 +759,7 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             mode = args.get("mode", "overview")
             fn_map = {
                 "overview": diagnosis.system_overview,
+                "disk_space": diagnosis.disk_space,
                 "storage": diagnosis.storage_usage,
                 "processes": diagnosis.top_processes,
                 "crashes": diagnosis.read_crash_logs,
@@ -1065,6 +1072,18 @@ def _local_context_history(history: list | None) -> list[dict]:
     return messages
 
 
+def _configure_task_tools(state, task_type: str, provider_name: str) -> None:
+    """Keep local small-model prompts lean; it can discover tools when a general task needs them."""
+    if not state:
+        return
+    if provider_name == "local-llama" and task_type in {
+        "fast_chat", "general", "deep_reasoning", "summarization",
+    }:
+        state.catalog.configure("summarization")
+        return
+    state.catalog.configure(task_type)
+
+
 async def _llm_call_with_tools(provider, model_id, messages, system, provider_name):
     """Buffered completions use the same scoped context/tool policy as streams."""
     state = runtime_mgr.current()
@@ -1165,8 +1184,9 @@ async def _run_task(
             decision = route(user_input, force_model=force_model)
 
     state = runtime_mgr.current()
-    if state:
-        state.catalog.configure(decision.task_type)
+    _configure_task_tools(
+        state, decision.task_type, decision.selected_model.get("provider", ""),
+    )
     if decision.selected_model.get("provider") == "local-llama":
         skill_context, requested_skills = skill_catalog.prompt_context(user_input, max_chars=160)
         system_prompt = LOCAL_SYSTEM_PROMPT + "\n\n" + skill_context
@@ -1543,8 +1563,9 @@ async def _run_task_stream(
 
     routing_ms = round((time.perf_counter() - started_at) * 1000, 2)
     state = runtime_mgr.current()
-    if state:
-        state.catalog.configure(decision.task_type)
+    _configure_task_tools(
+        state, decision.task_type, decision.selected_model.get("provider", ""),
+    )
     if decision.selected_model.get("provider") == "local-llama":
         skill_context, requested_skills = skill_catalog.prompt_context(user_input, max_chars=160)
         system_prompt = LOCAL_SYSTEM_PROMPT + "\n\n" + skill_context

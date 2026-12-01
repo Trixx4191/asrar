@@ -59,18 +59,15 @@ Per-model connection fields are stored in `config/models.json`:
 }
 ```
 
-## Local LFM3 model
+## Local models
 
-Asrar includes an enabled local model entry named **LFM3-1.7B (Local)**. Start
-it from the Workspace model picker after choosing **API providers**, or use
-`bash scripts/local_model.sh start` manually. Selecting it starts the
-project-local llama.cpp server at `http://127.0.0.1:9931/v1` using the
-OpenAI-compatible protocol; the local connection needs no credential value.
-Manual chat selection sends conversation messages directly to the model,
-without Asrār's agent prompt or tool schemas.
-The model is also included in its configured routing strengths. The model file
-and runtime are kept under `models/lfm3-1.7b/` and `bin/llama.cpp/`; both are
-ignored by Git.
+Asrar includes **LFM3-1.7B (Local)** and **Qwen2.5 Coder 7B Instruct
+Abliterated Q4_K_M (Local)** as selectable models. Selecting one starts it automatically through
+the project-local llama.cpp server at `http://127.0.0.1:9931/v1`; switching
+models replaces the active server so both large models are not held in memory.
+Manual selection uses Asrār's shared agent loop, including its normal tool
+discovery and execution flow. The local connection needs no credential value.
+GGUF files and runtimes under `models/` and `bin/` are ignored by Git.
 
 The credential value stays out of the registry, model tool arguments, and
 model-list responses. Missing credential variables get an empty `.env`

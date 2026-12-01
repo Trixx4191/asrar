@@ -55,15 +55,14 @@ npm install
 
 ### Local offline model
 
-Asrar can run Liquid AI's LFM3-1.7B locally through llama.cpp. The model and
-llama.cpp runtime are kept in this project; the model download is about 1.1 GB.
-In the Workspace connection selector, choose **API providers**, then choose
-**LFM3-1.7B (Local)**; Asrar starts its server as part of selecting the model.
-Manual chat selection runs through Asrār's shared agent loop. LFM gets the same
-task routing, conversation context, tool discovery, multi-step tool execution,
-and verification flow as other selected models. Asrār starts its local server
-when the model is selected; no separate model command is needed.
-To inspect, follow logs, or manually start/stop the local API server:
+Asrar can run LFM3-1.7B and Qwen2.5 Coder 7B Instruct Abliterated Q4_K_M
+locally through llama.cpp. In the Workspace model picker, choose either local model; Asrar
+starts it automatically and swaps the single local server when you switch.
+Both selections use Asrār's shared agent loop, conversation context, tool
+discovery, multi-step tool execution, and verification flow. The GGUF files
+are stored under `models/` and are ignored by Git.
+For manual LFM3 maintenance only (normal switching is done in the Workspace
+picker):
 
 ```bash
 bash scripts/local_model.sh start
@@ -72,12 +71,17 @@ bash scripts/local_model.sh logs
 bash scripts/local_model.sh stop
 ```
 
-The server listens on `127.0.0.1:9931`; the enabled `LFM3-1.7B (Local)` entry
-connects at `http://127.0.0.1:9931/v1` using the OpenAI-compatible protocol.
-No credential value is needed. The default context is 32K tokens and four CPU
-threads; set `LLAMA_CTX_SIZE` or `LLAMA_THREADS` when starting the script to
-adjust them. If you change `LLAMA_HOST` or `LLAMA_PORT`, update the model's API
-base in Asrar's Models settings to match.
+The local server listens on `127.0.0.1:9931`; both enabled local model entries
+connect at `http://127.0.0.1:9931/v1` using the OpenAI-compatible protocol.
+No credential value is needed. By default, Asrar uses four CPU threads. On Linux
+x64 with a Vulkan-capable GPU, install the optional accelerated runtime with
+`bash scripts/install_llama_vulkan.sh`; Asrar detects it and offloads model layers
+automatically, while retaining the CPU runtime as a fallback. Set
+`LLAMA_CTX_SIZE`, `LLAMA_THREADS`, or `LLAMA_PARALLEL` when starting the script
+to adjust context, CPU threads, or simultaneous requests. The default is one
+parallel slot to preserve memory for Asrar and other desktop tasks. If you
+change `LLAMA_HOST` or `LLAMA_PORT`, update the model API bases in Asrar's Models
+settings to match.
 
 The frontend dependencies include the official Codex CLI. After starting Asrār,
 open **Accounts → Sign in with ChatGPT**, finish sign-in in your browser, then
