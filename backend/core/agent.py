@@ -38,10 +38,13 @@ from core.router import route, route_async, load_registry
 from core import supervisor, memory, hooks, orchestrator, skills as skill_catalog
 from core import context as context_mgr
 from core import runtime as runtime_mgr
+from core.local_model import LOCAL_MODELS
 from core.tool_catalog import DISCOVERY_SCHEMA
 from core import registry as model_registry
+from core.preferences import load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
+from core.local_model import start_local_model
 from providers import get_provider
 from providers.base import Message
 from tools import web, files, shell, diagnosis, testing, codesearch
@@ -1072,16 +1075,37 @@ def _local_context_history(history: list | None) -> list[dict]:
     return messages
 
 
-def _configure_task_tools(state, task_type: str, provider_name: str) -> None:
+def _configure_task_tools(state, task_type: str, provider_name: str, *, reset: bool = False) -> None:
     """Keep local small-model prompts lean; it can discover tools when a general task needs them."""
     if not state:
         return
     if provider_name == "local-llama" and task_type in {
         "fast_chat", "general", "deep_reasoning", "summarization",
     }:
-        state.catalog.configure("summarization")
+        state.catalog.configure("summarization", reset=reset)
         return
-    state.catalog.configure(task_type)
+    state.catalog.configure(task_type, reset=reset)
+
+
+def _candidate_system_prompt(provider_name: str, user_input: str, custom_instructions: str) -> tuple[str, list[str]]:
+    is_local = provider_name == "local-llama"
+    skill_context, requested_skills = skill_catalog.prompt_context(
+        user_input, max_chars=160 if is_local else None,
+    )
+    prompt = (LOCAL_SYSTEM_PROMPT if is_local else SYSTEM_PROMPT) + "\n\n" + skill_context
+    if custom_instructions:
+        prompt += "\n\nUser custom instructions:\n" + custom_instructions
+    return prompt, requested_skills
+
+
+async def _ensure_local_model_ready(model_key: str, model: dict) -> str | None:
+    if model.get("provider") != "local-llama" or model_key not in LOCAL_MODELS:
+        return None
+    try:
+        await start_local_model(model_key, model)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return str(exc)
+    return None
 
 
 async def _llm_call_with_tools(provider, model_id, messages, system, provider_name):
@@ -1155,8 +1179,8 @@ async def _run_task(
     classification otherwise. Without a conversation_id, this falls back
     to plain per-call routing (e.g. for standalone/CLI use).
     """
-    skill_context, requested_skills = skill_catalog.prompt_context(user_input)
-    system_prompt = SYSTEM_PROMPT + "\n\n" + skill_context
+    custom_instructions = load_preferences().instructions.strip()
+    system_prompt, requested_skills = _candidate_system_prompt("", user_input, custom_instructions)
     if conversation_id:
         for skill_name in requested_skills:
             memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
@@ -1187,14 +1211,11 @@ async def _run_task(
     _configure_task_tools(
         state, decision.task_type, decision.selected_model.get("provider", ""),
     )
-    if decision.selected_model.get("provider") == "local-llama":
-        skill_context, requested_skills = skill_catalog.prompt_context(user_input, max_chars=160)
-        system_prompt = LOCAL_SYSTEM_PROMPT + "\n\n" + skill_context
-    if decision.selected_model.get("provider") == "local-llama":
-        compact_messages = _local_context_history(history)
-    else:
-        compact = await context_mgr.compact_history(history, conversation_id=conversation_id)
-        compact_messages = list(compact.messages)
+    system_prompt, requested_skills = _candidate_system_prompt(
+        decision.selected_model.get("provider", ""), user_input, custom_instructions,
+    )
+    compact = await context_mgr.compact_history(history, conversation_id=conversation_id)
+    compact_messages = list(compact.messages)
     registry = load_registry()
     candidate_keys = [decision.selected_model_key] + decision.fallback_chain
     final_text = ""
@@ -1210,6 +1231,7 @@ async def _run_task(
         os.getenv("ASRAR_SPECULATIVE_RACE", "0") == "1"
         and decision.task_type in ("fast_chat", "summarization")
         and not force_model
+        and decision.selected_model.get("provider") != "local-llama"
         and len(candidate_keys) >= 2
         and conversation_id is None  # keep streaming path sequential for event ordering
     ):
@@ -1218,7 +1240,7 @@ async def _run_task(
         race_meta = []
         for mk in race_keys:
             model = registry["models"].get(mk)
-            if not model:
+            if not model or model.get("provider") == "local-llama":
                 continue
             try:
                 prov = get_provider(model["provider"], model=model)
@@ -1303,6 +1325,10 @@ async def _run_task(
             continue
         if model_key not in raced_results and not orchestrator.is_available(model["provider"]):
             last_error = f"{model['display_name']}: provider circuit open (too many recent failures)"
+            continue
+        local_error = await _ensure_local_model_ready(model_key, model)
+        if local_error:
+            last_error = f"{model['display_name']}: {local_error}"
             continue
 
         attempt_messages = list(compact_messages)
@@ -1598,6 +1624,10 @@ async def _run_task_stream(
             continue
         if not orchestrator.is_available(model.get("provider", "")):
             last_error = f"{model['display_name']}: provider circuit open"
+            continue
+        local_error = await _ensure_local_model_ready(model_key, model)
+        if local_error:
+            last_error = f"{model['display_name']}: {local_error}"
             continue
 
         provider = candidate_provider

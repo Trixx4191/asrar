@@ -1,6 +1,7 @@
 """Local model registrations must launch their matching GGUF and API alias."""
 
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from core import local_model
+from core import router
+from core.classifier import ClassifiedTask, TASK_TYPES
 
 
 class LocalModelWiringTest(unittest.IsolatedAsyncioTestCase):
@@ -26,6 +29,119 @@ class LocalModelWiringTest(unittest.IsolatedAsyncioTestCase):
             ROOT / "models" / "models" / "Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf",
         )
         self.assertTrue(local_model.LOCAL_MODELS[key].is_file())
+
+    def test_installed_qwen_is_available_for_local_coding_routes(self):
+        registry = json.loads((ROOT / "config" / "models.json").read_text(encoding="utf-8"))
+        self.assertIn(
+            "local-qwen25-coder-7b-abliterated",
+            registry["task_model_map"]["coding"],
+        )
+
+    def test_installed_local_model_is_routable_without_credentials_for_every_task(self):
+        key = "local-qwen25-coder-7b-abliterated"
+        model = {
+            "id": "Qwen2.5-Coder-7B",
+            "provider": "local-llama",
+            "api_base": "http://127.0.0.1:9931/v1",
+            "api_key_env": "LOCAL_LLAMA_API_KEY",
+            "protocol": "openai_compatible",
+            "enabled": True,
+            "priority": 2,
+            "validation": {"status": "untested"},
+        }
+        registry_data = {"models": {key: model}, "task_model_map": {}}
+        with patch.dict(os.environ, {}, clear=True):
+            available = router.get_available_models(registry_data)
+        self.assertEqual(available, {key})
+
+        for task_type in TASK_TYPES:
+            with self.subTest(task_type=task_type):
+                task = ClassifiedTask(raw_input="task", task_type=task_type, confidence=1.0)
+                decision = router._build_decision(task, registry_data, available)
+                self.assertEqual(decision.selected_model_key, key)
+
+    def test_vulkan_defaults_are_adaptive_and_avoid_flash_attention(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            (runtime / "llama-server").touch()
+            probe = type("Probe", (), {"returncode": 0, "stdout": "Vulkan0: test GPU"})()
+            with (
+                patch.object(local_model, "VULKAN_RUNTIME_DIR", runtime),
+                patch.object(local_model, "CPU_RUNTIME_DIR", runtime / "cpu"),
+                patch.object(local_model.subprocess, "run", return_value=probe),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                options = local_model._runtime_options()
+
+        self.assertEqual(options[0][1], [
+            "--n-gpu-layers", "auto",
+            "--device", "Vulkan0",
+            "--fit", "on",
+            "--flash-attn", "off",
+        ])
+
+    async def test_vulkan_startup_crash_falls_back_to_cpu_runtime(self):
+        key = "local-qwen25-coder-7b-abliterated"
+        registry = json.loads((ROOT / "config" / "models.json").read_text(encoding="utf-8"))
+        model = registry["models"][key]
+        previous_process = local_model._SERVER_PROCESS
+
+        class FakeProcess:
+            def __init__(self, pid, polls):
+                self.pid = pid
+                self.polls = iter(polls)
+
+            def poll(self):
+                return next(self.polls)
+
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                temp = Path(temporary)
+                vulkan = temp / "vulkan"
+                cpu = temp / "cpu"
+                vulkan.mkdir()
+                cpu.mkdir()
+                (vulkan / "llama-server").touch()
+                (cpu / "llama-server").touch()
+                with (
+                    patch.object(local_model, "LOG_FILE", temp / "server.log"),
+                    patch.object(local_model, "PID_FILE", temp / "server.pid"),
+                    patch.object(local_model, "_runtime_options", return_value=[
+                        (vulkan, ["--n-gpu-layers", "auto", "--flash-attn", "off"]),
+                        (cpu, []),
+                    ]),
+                    patch.object(local_model, "_healthy", new=AsyncMock(side_effect=[False, False, True])),
+                    patch.object(local_model.asyncio, "sleep", new=AsyncMock()),
+                    patch.object(local_model.subprocess, "Popen", side_effect=[
+                        FakeProcess(43210, [1]),
+                        FakeProcess(43211, [None]),
+                    ]) as popen,
+                ):
+                    result = await local_model.start_local_model(key, model)
+
+            self.assertEqual(result["status"], "ready")
+            self.assertEqual(len(popen.call_args_list), 2)
+            self.assertEqual(popen.call_args_list[1].args[0][0], str(cpu / "llama-server"))
+        finally:
+            local_model._SERVER_PROCESS = previous_process
+
+    async def test_missing_model_does_not_stop_another_running_local_model(self):
+        registry = json.loads((ROOT / "config" / "models.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as temporary:
+            missing = Path(temporary) / "missing.gguf"
+            with (
+                patch.dict(local_model.LOCAL_MODELS, {"local-lfm3-1.7b": missing}),
+                patch.object(local_model, "_healthy", new=AsyncMock(return_value=True)) as healthy,
+                patch.object(local_model, "_stop_managed_server", new=AsyncMock()) as stop,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "Local model file is missing"):
+                    await local_model.start_local_model(
+                        "local-lfm3-1.7b",
+                        registry["models"]["local-lfm3-1.7b"],
+                    )
+
+        healthy.assert_not_awaited()
+        stop.assert_not_awaited()
 
     async def test_start_uses_qwen_gguf_and_registry_alias(self):
         key = "local-qwen25-coder-7b-abliterated"

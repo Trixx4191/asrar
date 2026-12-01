@@ -186,6 +186,7 @@ def update_task_strengths(key: str, strengths: list[str]):
 
 def list_models(only_enabled: bool = False) -> list[dict]:
     from providers.configuration import setting
+    from core.local_model import LOCAL_MODELS
     registry = load_registry()
     models = []
     for key, model in registry["models"].items():
@@ -197,6 +198,11 @@ def list_models(only_enabled: bool = False) -> list[dict]:
                 "configured": config["local"] or bool(setting(config["api_key_env"]).strip()),
                 "api_key_env": config["api_key_env"], "protocol": config["protocol"],
             }
+            if model["provider"] == "local-llama":
+                model_file = LOCAL_MODELS.get(key)
+                readiness["local_runtime_available"] = (
+                    model_file.is_file() if model_file is not None else None
+                )
         except ValueError as exc:
             readiness = {"configured": False, "configuration_error": str(exc)}
         item = {"key": key, **model, **readiness}

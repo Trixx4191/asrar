@@ -13,6 +13,7 @@ from pathlib import Path
 from dataclasses import dataclass
 
 from core.classifier import classify_task, classify_task_async, ClassifiedTask
+from core.local_model import LOCAL_MODELS
 
 
 CONFIG_PATH = Path(__file__).parent.parent.parent / "config" / "models.json"
@@ -45,7 +46,12 @@ def get_available_models(registry: dict) -> set[str]:
             config = connection_config(model.get("provider", ""), model)
         except ValueError:
             continue
-        if config["local"] or setting(config["api_key_env"]).strip():
+        if config["local"]:
+            model_file = LOCAL_MODELS.get(key)
+            if model_file is not None and not model_file.is_file():
+                continue
+            available.add(key)
+        elif setting(config["api_key_env"]).strip():
             available.add(key)
 
     return available
@@ -75,8 +81,12 @@ def _build_decision(
     # routing candidate merely because a key is nonempty. Manual selection
     # remains possible for diagnosing a repaired connection.
     configured = available
-    available = {key for key in available if registry["models"][key].get("validation", {}).get("status")
-                 not in {"failed", "timeout", "tool_calling_unverified"}}
+    available = {
+        key for key in available
+        if registry["models"][key].get("provider") == "local-llama"
+        or registry["models"][key].get("validation", {}).get("status")
+        not in {"failed", "timeout", "tool_calling_unverified"}
+    }
     if configured and not available:
         raise RuntimeError("Configured models failed validation. Use Models → Test after fixing the connection")
 

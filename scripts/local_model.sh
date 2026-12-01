@@ -1,9 +1,24 @@
 #!/usr/bin/env bash
-# Start/stop/status for Asrar's project-local LFM3 llama.cpp server.
+# Start/stop/status for Asrar's project-local llama.cpp server.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODEL="$ROOT/models/lfm3-1.7b/LFM3-1.7B-Q4_K_M.gguf"
+MODEL_KEY="${2:-local-lfm3-1.7b}"
+case "$MODEL_KEY" in
+  local-lfm3-1.7b)
+    MODEL="$ROOT/models/lfm3-1.7b/LFM3-1.7B-Q4_K_M.gguf"
+    MODEL_ALIAS="LFM3-1.7B"
+    ;;
+  local-qwen25-coder-7b-abliterated)
+    MODEL="$ROOT/models/models/Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M.gguf"
+    MODEL_ALIAS="Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M"
+    ;;
+  *)
+    echo "Unknown local model key: $MODEL_KEY" >&2
+    echo "Supported keys: local-lfm3-1.7b, local-qwen25-coder-7b-abliterated" >&2
+    exit 2
+    ;;
+esac
 CPU_RUNTIME="$ROOT/bin/llama.cpp"
 VULKAN_RUNTIME="$ROOT/bin/llama.cpp-vulkan"
 RUNTIME="$CPU_RUNTIME"
@@ -13,7 +28,12 @@ if [[ -x "$VULKAN_RUNTIME/llama-server" ]]; then
     "$VULKAN_RUNTIME/llama-server" --list-devices 2>/dev/null || true)"
   if grep -Eq 'Vulkan[0-9]+:' <<<"$VULKAN_DEVICES"; then
     RUNTIME="$VULKAN_RUNTIME"
-    GPU_ARGS=(--n-gpu-layers "${LLAMA_GPU_LAYERS:-all}" --device "${LLAMA_GPU_DEVICE:-Vulkan0}")
+    GPU_ARGS=(
+      --n-gpu-layers "${LLAMA_GPU_LAYERS:-auto}"
+      --device "${LLAMA_GPU_DEVICE:-Vulkan0}"
+      --fit on
+      --flash-attn "${LLAMA_FLASH_ATTN:-off}"
+    )
   fi
 fi
 SERVER="$RUNTIME/llama-server"
@@ -47,8 +67,15 @@ case "${1:-status}" in
       exit 1
     fi
     if curl -fsS --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
-      echo "LFM3 is already serving at http://$HOST:$PORT/v1"
-      exit 0
+      SERVED_MODEL="$(curl -fsS --max-time 2 "http://$HOST:$PORT/v1/models" |
+        python3 -c 'import json, sys; models = json.load(sys.stdin).get("data", []); print(models[0].get("id", "") if models else "")')"
+      if [[ "$SERVED_MODEL" == "$MODEL_ALIAS" ]]; then
+        echo "$MODEL_ALIAS is already serving at http://$HOST:$PORT/v1"
+        exit 0
+      fi
+      echo "A different local model is already serving (reported model: ${SERVED_MODEL:-unknown})." >&2
+      echo "Switch local models through the Workspace picker, or stop the running server first." >&2
+      exit 1
     fi
     if is_running; then
       echo "Saved server process is running (PID $(cat "$PIDFILE")), but its health endpoint is not responding." >&2
@@ -58,7 +85,7 @@ case "${1:-status}" in
     rm -f "$PIDFILE"
     nohup "$SERVER" \
       --model "$MODEL" \
-      --alias LFM3-1.7B \
+      --alias "$MODEL_ALIAS" \
       --ctx-size "$CTX_SIZE" \
       --threads "$THREADS" \
       --parallel "$PARALLEL" \
@@ -69,7 +96,7 @@ case "${1:-status}" in
     echo "$!" > "$PIDFILE"
     for _ in $(seq 1 120); do
       if curl -fsS --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
-        echo "LFM3 is ready at http://$HOST:$PORT/v1 (PID $(cat "$PIDFILE"))"
+        echo "$MODEL_ALIAS is ready at http://$HOST:$PORT/v1 (PID $(cat "$PIDFILE"))"
         exit 0
       fi
       if ! is_running; then
@@ -87,7 +114,7 @@ case "${1:-status}" in
   stop)
     if ! is_running; then
       rm -f "$PIDFILE"
-      echo "LFM3 is not running."
+      echo "$MODEL_ALIAS is not running."
       exit 0
     fi
     pid="$(cat "$PIDFILE")"
@@ -99,7 +126,7 @@ case "${1:-status}" in
     for _ in $(seq 1 15); do
       if ! kill -0 "$pid" 2>/dev/null; then
         rm -f "$PIDFILE"
-        echo "LFM3 stopped."
+        echo "$MODEL_ALIAS stopped."
         exit 0
       fi
       sleep 1
@@ -108,7 +135,7 @@ case "${1:-status}" in
     ;;
   status)
     if curl -fsS --max-time 2 "$HEALTH_URL" >/dev/null 2>&1; then
-      echo "LFM3 is ready at http://$HOST:$PORT/v1"
+      echo "A local model is ready at http://$HOST:$PORT/v1"
     elif is_running; then
       echo "llama-server process is running (PID $(cat "$PIDFILE")); health endpoint is not ready."
       exit 1
@@ -121,7 +148,7 @@ case "${1:-status}" in
     tail -n 80 -f "$LOGFILE"
     ;;
   *)
-    echo "Usage: $0 {start|stop|status|logs}" >&2
+    echo "Usage: $0 {start|stop|status|logs} [local-model-key]" >&2
     exit 2
     ;;
 esac

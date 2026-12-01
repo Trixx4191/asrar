@@ -48,7 +48,9 @@ class ToolCatalog:
         self._by_name = {item["function"]["name"]: item for item in schemas}
         self.enabled = {"discover_tools", "use_skill"}
 
-    def configure(self, task_type: str) -> None:
+    def configure(self, task_type: str, *, reset: bool = False) -> None:
+        if reset:
+            self.enabled = {"discover_tools", "use_skill"}
         if task_type == "pc_diagnosis":
             # The system diagnostic tool already covers CPU, RAM, disk,
             # processes, and crash modes. Load process-control and shell tools

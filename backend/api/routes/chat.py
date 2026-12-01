@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from core.agent import run_task, run_task_stream
 from core import memory
-from core.local_model import start_local_model
+from core.local_model import LOCAL_MODELS, start_local_model
 from core.registry import load_registry
 from tools import shell
 
@@ -55,7 +55,7 @@ async def start_selected_local_model(req: ChatRequest):
     if req.runtime != "api" or not req.force_model:
         return None
     model = load_registry()["models"].get(req.force_model)
-    if model and model.get("provider") == "local-llama":
+    if model and model.get("provider") == "local-llama" and req.force_model in LOCAL_MODELS:
         try:
             await start_local_model(req.force_model, model)
         except (ValueError, RuntimeError) as exc:

@@ -118,8 +118,10 @@ def _runtime_options() -> list[tuple[Path, list[str]]]:
             )
             if probe.returncode == 0 and "Vulkan0:" in probe.stdout:
                 options.append((VULKAN_RUNTIME_DIR, [
-                    "--n-gpu-layers", os.environ.get("LLAMA_GPU_LAYERS", "all"),
+                    "--n-gpu-layers", os.environ.get("LLAMA_GPU_LAYERS", "auto"),
                     "--device", os.environ.get("LLAMA_GPU_DEVICE", "Vulkan0"),
+                    "--fit", "on",
+                    "--flash-attn", os.environ.get("LLAMA_FLASH_ATTN", "off"),
                 ]))
         except (OSError, subprocess.SubprocessError):
             pass
@@ -136,6 +138,8 @@ async def start_local_model(key: str, model: dict) -> dict:
     if model_file is None or model.get("provider") != "local-llama":
         raise ValueError(f"Model '{key}' is not a bundled Asrar local model")
     api_base, health_url, port = _endpoint(model)
+    if not model_file.is_file():
+        raise RuntimeError(f"Local model file is missing: {model_file}")
 
     async with _START_LOCK:
         if await _healthy(health_url):
@@ -144,8 +148,6 @@ async def start_local_model(key: str, model: dict) -> dict:
                 return {"status": "ready", "api_base": api_base, "already_running": True}
             await _stop_managed_server()
 
-        if not model_file.is_file():
-            raise RuntimeError(f"Local model file is missing: {model_file}")
         ROOT.joinpath("logs").mkdir(parents=True, exist_ok=True)
         context = os.environ.get("LLAMA_CTX_SIZE", str(model.get("context_window", 32768)))
         threads = os.environ.get("LLAMA_THREADS", "4")

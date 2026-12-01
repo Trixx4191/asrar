@@ -252,6 +252,7 @@
       "groq-code",
       "deepseek-coder",
       "openai-gpt-4.1",
+      "local-qwen25-coder-7b-abliterated",
       "local-lfm3-1.7b"
     ],
     "document_work": [
@@ -277,6 +278,7 @@
       "deepseek-r1",
       "claude-haiku",
       "openai-gpt-4.1",
+      "local-qwen25-coder-7b-abliterated",
       "local-lfm3-1.7b"
     ],
     "summarization": [
@@ -292,6 +294,7 @@
       "groq-fast",
       "gemini-flash",
       "openai-gpt-4.1",
+      "local-qwen25-coder-7b-abliterated",
       "local-lfm3-1.7b"
     ]
   }

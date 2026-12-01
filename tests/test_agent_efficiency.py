@@ -115,6 +115,43 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(events[-1]["done"])
         self.assertTrue(events[-1]["incomplete"])
 
+    async def test_local_model_is_started_for_buffered_and_streamed_agent_routes(self):
+        key = "local-qwen25-coder-7b-abliterated"
+        model = {"id": "local-qwen", "provider": "local-llama", "display_name": "Local Qwen"}
+        decision = SimpleNamespace(
+            selected_model_key=key, selected_model=model, fallback_chain=[],
+            reason="local test", task_type="coding",
+        )
+        provider = SimpleNamespace(is_available=lambda: True)
+
+        for streamed in (False, True):
+            with self.subTest(streamed=streamed):
+                start = AsyncMock(return_value={"status": "ready"})
+                patches = ExitStack()
+                patches.enter_context(patch.object(agent, "route_async", AsyncMock(return_value=decision)))
+                patches.enter_context(patch.object(agent, "load_registry", return_value={"models": {key: model}}))
+                patches.enter_context(patch.object(agent, "get_provider", return_value=provider))
+                patches.enter_context(patch.object(agent, "start_local_model", start))
+                patches.enter_context(patch.object(agent, "_log"))
+                patches.enter_context(patch.object(orchestrator, "is_available", return_value=True))
+                patches.enter_context(patch.object(orchestrator, "record_success"))
+                if streamed:
+                    async def stream(**kwargs):
+                        yield {"type": "done", "response": ProviderResponse("done", model["id"], model["provider"])}
+                    patches.enter_context(patch.object(provider, "stream_complete", stream, create=True))
+                else:
+                    patches.enter_context(patch.object(
+                        agent, "_llm_call_with_tools", AsyncMock(return_value=("done", [])),
+                    ))
+                with patches:
+                    if streamed:
+                        events = [event async for event in agent.run_task_stream("do work")]
+                        self.assertTrue(events[-1]["done"])
+                    else:
+                        result = await agent.run_task("do work")
+                        self.assertEqual(result["response"], "done")
+                start.assert_awaited_once_with(key, model)
+
     async def test_identical_queries_with_changing_results_can_finish_normally(self):
         repeated = ("", [{"id": "call", "name": "read_file", "args": {"path": "app.py"}}])
         completion = AsyncMock(side_effect=[repeated, repeated, repeated, ("Completed", [])])
