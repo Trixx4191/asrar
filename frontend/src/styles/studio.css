@@ -373,21 +373,24 @@
 
 .app-shell .starter-grid {
   width: 100%;
-  max-width: 700px;
-  gap: 9px;
-  margin-top: 24px;
+  max-width: 640px;
+  gap: 8px;
+  margin-top: 18px;
 }
 
 .app-shell .starter-grid button {
-  min-height: 92px;
-  padding: 14px;
-  border: 1px solid var(--studio-line);
-  border-radius: 12px;
+  min-height: 54px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--studio-line) 70%, transparent);
+  border-radius: 11px;
   background: var(--studio-card);
   color: var(--text-secondary);
   box-shadow: none;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: 12px;
+  line-height: 1.35;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -686,8 +689,10 @@
     scroll-snap-type: x mandatory;
   }
   .app-shell .starter-grid button {
-    flex: 0 0 min(78vw, 260px);
-    min-height: 62px;
+    flex: 0 0 min(72vw, 220px);
+    min-height: 52px;
+    padding: 10px 12px;
+    font-size: 11px;
     scroll-snap-align: start;
   }
   .app-shell .chat-input-area { padding: 9px 10px; }

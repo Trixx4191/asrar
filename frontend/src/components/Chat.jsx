@@ -657,7 +657,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
           {messages.length > 0 && <button className="chat-export-button" disabled={loading} onClick={exportConversation}>Export ↓</button>}
         </div>
         <PlanPanel items={plan} />
-        {runtimeMismatch && <div className="notice">This chat uses {chatRuntime === "codex" ? "your ChatGPT subscription" : chatRuntime === "muse" ? "your Meta account" : chatRuntime === "kimi" ? "your Kimi account" : chatRuntime === "claude" ? "your Claude subscription" : "an API provider"}. Switch back to that connection or start a new chat.</div>}
+        {runtimeMismatch && <div className="notice">This chat uses another runtime. Start a new chat to switch.</div>}
         <div className="chat-messages" onScroll={event => {
           const element = event.currentTarget;
           const near = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
@@ -668,13 +668,9 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
               <div className="chat-empty-symbol"><img src={nalaynSymbol} alt="Nalayn symbol" /></div>
               <div className="welcome-invocation">
                 <div className="welcome-bismillah" lang="ar" dir="rtl">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
-                <div className="eyebrow">In the name of Allah, the Most Gracious, the Most Merciful</div>
               </div>
-              <div className="chat-empty-title">Where shall we begin?</div>
-              <div className="chat-empty-hint">
-                {runtime !== "api" ? "Explore your project, understand a problem, or build something together." : "Work with your configured API providers."}
-              </div>
-              <div className="starter-grid">{["Explain this codebase and how its pieces fit together", "Review this project for bugs and suggest improvements", "Help me plan and build a new feature"].map(prompt => <button key={prompt} onClick={() => setInput(prompt)}>{prompt}<span>↗</span></button>)}</div>
+              <div className="chat-empty-title">How can I help?</div>
+              <div className="starter-grid">{["Explore this project", "Find a bug", "Build a feature"].map(prompt => <button key={prompt} onClick={() => setInput(prompt)}>{prompt}<span>↗</span></button>)}</div>
             </div>
           ) : (
             messages.map((m, i) => <Message key={i} msg={m} showActivity={preferences?.show_activity !== false} />)
@@ -693,7 +689,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
             <textarea
               className="chat-textarea"
               aria-label="Message Asrār"
-              placeholder={runtimeMismatch ? "Start a new chat to change connections…" : "Ask, plan, build…"}
+              placeholder={runtimeMismatch ? "Start a new chat to switch…" : "Message Asrār…"}
               disabled={runtimeMismatch}
               value={input}
               onChange={e => { setInput(e.target.value); autoResize(e); }}
@@ -709,8 +705,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
           </div>
           <div className="input-hint">
             {runtime !== "api" && <button className="attach-button" disabled={loading || contextFiles.length >= 8 || runtimeMismatch} onClick={addContext}>+ Add workspace file</button>}
-            {preferences?.enter_to_send ? "Enter to send · Shift+Enter for new line" : "Ctrl/Cmd+Enter to send"}{loading ? " · Stop cancels the running task" : ""}
-            <span>{runtime === "codex" ? "Codex · subscription" : runtime === "muse" ? "Muse Code · account" : runtime === "kimi" ? "Kimi Code · account" : runtime === "claude" ? "Claude Code · subscription" : "API · provider billing"}</span>
+            {preferences?.enter_to_send ? "Enter to send" : "Ctrl/Cmd+Enter to send"}
           </div>
         </div>
       </div>

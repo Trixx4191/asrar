@@ -102,17 +102,14 @@ export default function ModelRegistry() {
       ? "Bundled GGUF missing"
       : m.local_runtime_available === null ? "External local endpoint"
         : m.local_runtime_available === true ? "Available locally" : "Availability unknown";
-    const localDescription = m.local_runtime_available === true
-      ? "Bundled inference on this device · no provider key"
-      : m.local_runtime_available === null ? "External local endpoint · no provider key"
-        : "Local endpoint status needs checking";
+    const context = `${(m.context_window / 1000).toFixed(0)}k`;
     return (
       <div key={m.key} className={`model-card ${m.enabled === false || m.local_runtime_available === false ? "disabled" : ""}`}>
         <Icon name={m.provider === "local-llama" ? "models" : "connections"} size={21} className="model-provider-icon" />
         <div className="model-card-info">
           <div className="model-card-name">{m.display_name}</div>
-          <div className="model-card-meta">{m.provider} · {(m.context_window / 1000).toFixed(0)}k ctx · {m.provider === "local-llama" ? localStatus : m.validation?.status || "untested"}</div>
-          <div className="model-card-meta">{m.provider === "local-llama" ? localDescription : m.configured ? "Credential configured" : `Set ${m.api_key_env || "provider credentials"} in .env`}</div>
+          <div className="model-card-meta">{m.provider === "local-llama" ? `Local · ${context} · ${localStatus}` : `${m.provider} · ${context} · ${m.validation?.status || "untested"}`}</div>
+          {m.provider !== "local-llama" && <div className="model-card-meta">{m.configured ? "Key set" : `Set ${m.api_key_env || "provider key"} in .env`}</div>}
           {m.validation?.message && <div className="model-card-meta">{m.validation.message}</div>}
           <div className="model-card-tags">
             {(m.strengths || []).slice(0, 3).map(s => <span key={s} className="tag">{s.replace("_", " ")}</span>)}

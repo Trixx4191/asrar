@@ -68,7 +68,7 @@ export default function Appearance({ appearance, onAppearanceChange, onAppearanc
     <details className="appearance-group">
       <summary><strong>Messages</strong><Icon name="chevron" size={16} /></summary>
       <div className="appearance-control-grid">
-        <Range label="Bubble opacity" value={appearance.bubbleOpacity} min={65} max={100} unit="%" onChange={update('bubbleOpacity')} help="Lower for lighter bubbles; higher for stronger contrast." />
+        <Range label="Bubble opacity" value={appearance.bubbleOpacity} min={65} max={100} unit="%" onChange={update('bubbleOpacity')} />
         <Range label="Bubble corners" value={appearance.radius} min={8} max={26} unit="px" onChange={update('radius')} />
         <Range label="Message text size" value={appearance.fontSize} min={12} max={18} unit="px" onChange={update('fontSize')} />
       </div>

@@ -27,15 +27,13 @@ export default function KimiConnection({ connection, refresh, onUse }) {
     finally { setBusy(false); }
   }
   return <section className="connection-card featured">
-    <div className="connection-card-top"><div className="provider-mark">K</div><div><h2>Kimi Code</h2><p>Sign in with your Kimi account through the official CLI</p></div><span className={`connection-status ${connection?.connected ? "connected" : ""}`}>{connection?.connected ? "Connected" : "Not connected"}</span></div>
-    <p>Use an eligible Kimi Code account. Your plan’s allowance applies; no API key is required.</p>
+    <div className="connection-card-top"><div className="provider-mark">K</div><div><h2>Kimi</h2></div><span className={`connection-status ${connection?.connected ? "connected" : ""}`}>{connection?.connected ? "Connected" : "Not connected"}</span></div>
     <div className="button-row">
-      {connection?.connected && !login ? <><button className="primary-btn" onClick={onUse}>Use Kimi in chat →</button><button className="secondary-btn" disabled={busy || !!connection.active_turns} onClick={() => action("logout")}>Sign out / switch account</button></> : <button className="primary-btn" disabled={busy || !connection?.installed || !!login} onClick={() => action("login")}>Sign in with Kimi</button>}
-      <button className="secondary-btn" disabled={busy} onClick={refresh}>Refresh status</button>
+      {connection?.connected && !login ? <><button className="primary-btn" onClick={onUse}>Use in chat →</button><button className="secondary-btn" disabled={busy || !!connection.active_turns} onClick={() => action("logout")}>Sign out</button></> : <button className="primary-btn" disabled={busy || !connection?.installed || !!login} onClick={() => action("login")}>Sign in with Kimi</button>}
+      <button className="secondary-btn" disabled={busy} onClick={refresh}>Refresh</button>
     </div>
-    {connection && !connection.installed && <div className="notice">Install the Python Kimi Code CLI with <code>uv tool install kimi-cli</code>, then refresh. A custom executable can be set with <code>ASRAR_KIMI_BIN</code>.</div>}
-    {login && <div className="login-panel" role="status"><strong>Finish signing in with Kimi</strong><p>{login.authUrl ? "Complete account authorization in your browser. This page updates automatically." : "Kimi is preparing your sign-in link…"}</p><div className="button-row">{login.authUrl && <button className="secondary-btn" onClick={() => openExternal(login.authUrl).catch(e => setError(e.message))}>Open Kimi sign-in ↗</button>}<button className="secondary-btn" disabled={busy} onClick={() => action("login/cancel")}>Cancel sign-in</button></div></div>}
+    {connection && !connection.installed && <div className="notice">Kimi CLI missing. Install with <code>uv tool install kimi-cli</code>.</div>}
+    {login && <div className="login-panel" role="status"><strong>Finish sign-in</strong><p>{login.authUrl ? "Continue in your browser." : "Preparing sign-in…"}</p><div className="button-row">{login.authUrl && <button className="secondary-btn" onClick={() => openExternal(login.authUrl).catch(e => setError(e.message))}>Open Kimi sign-in ↗</button>}<button className="secondary-btn" disabled={busy} onClick={() => action("login/cancel")}>Cancel</button></div></div>}
     {(error || connection?.message) && <div className="error-banner" role="alert">{error || connection.message}</div>}
-    <p className="field-help">Kimi owns sign-in and token renewal. Asrār keeps this account separate from your terminal login. Task permissions use Kimi’s approval system; an operating system sandbox is not provided. API connections remain available separately.</p>
   </section>;
 }

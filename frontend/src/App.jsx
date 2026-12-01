@@ -207,7 +207,7 @@ export default function App() {
   async function useLocalAgent() {
     if (!localModel) {
       setView("models");
-      setError("No installed local model is available. Add its GGUF file and refresh Models.");
+      setError("No local model found. Check Models.");
       return;
     }
     if (await changeSettings({ runtime: "api" })) {
@@ -286,7 +286,7 @@ export default function App() {
               <button className="access-chip" onClick={() => setView("settings")}>Settings</button>
             </div>
           </div>
-          {runtime !== "api" && !selectedConnection?.connected && <div className="onboarding-strip"><div className="onboarding-actions"><button className="secondary-btn" onClick={() => setView("connections")}>Connect account</button><button className="primary-btn" disabled={!localModel} onClick={useLocalAgent}>Use local</button></div></div>}
+          {runtime !== "api" && !selectedConnection?.connected && <div className="onboarding-strip"><span>Choose how to work</span><div className="onboarding-actions"><button className="secondary-btn" onClick={() => setView("connections")}>Connect</button><button className="primary-btn" disabled={!localModel} onClick={useLocalAgent}>Use local</button></div></div>}
           <Chat forceModel={forceModel} models={models} onForceModelChange={setForceModel} onModelsChanged={refreshModels} preferences={preferences} connection={selectedConnection} onConnect={() => setView("connections")} onBusyChange={setBusy} />
         </div>
         {view === "connections" && <Connections connection={connection} refresh={refreshConnection} onUseCodex={() => useRuntime("codex")} onOpenModels={() => setView("models")} claudeConnection={claudeConnection} refreshClaude={refreshClaude} onUseClaude={() => useRuntime("claude")} kimiConnection={kimiConnection} refreshKimi={refreshKimi} onUseKimi={() => useRuntime("kimi")} museConnection={museConnection} refreshMuse={refreshMuse} onUseMuse={async () => {
