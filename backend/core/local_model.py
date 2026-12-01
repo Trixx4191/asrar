@@ -136,6 +136,7 @@ def _runtime_options() -> list[tuple[Path, list[str]]]:
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=10,
             )
             if probe.returncode == 0 and "Vulkan0:" in probe.stdout:
+                # Explicit layer counts conflict with fitting; Vega 8 reports shared RAM as VRAM.
                 gpu_layers = os.environ.get("LLAMA_GPU_LAYERS")
                 if gpu_layers:
                     layer_args = ["--n-gpu-layers", gpu_layers, "--fit", "off"]
