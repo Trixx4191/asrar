@@ -47,7 +47,7 @@ from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
 from core.local_model import start_local_model
 from providers import get_provider
-from providers.base import Message
+from providers.base import Message, ProviderResponse
 from tools import web, files, shell, diagnosis, testing, codesearch
 try:
     from tools import git_ops, process_mgr, packages, semantic

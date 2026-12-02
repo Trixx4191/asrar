@@ -155,7 +155,7 @@ class RunTaskVerificationNudgeTest(unittest.TestCase):
 
         call_count = {"n": 0}
 
-        async def fake_llm_call_with_tools(provider, model_id, messages, system, provider_name):
+        async def fake_llm_call_with_tools(provider, model_id, messages, system, provider_name, tool_choice=None):
             call_count["n"] += 1
             if call_count["n"] == 1:
                 # First turn: "edit" a code file (tool call marks state dirty

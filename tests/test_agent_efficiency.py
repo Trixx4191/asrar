@@ -98,7 +98,9 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
             selected_model_key="local-test", selected_model=model, fallback_chain=[],
             reason="local test", task_type="shell_automation",
         )
-        provider = agent.DeepSeekProvider()
+        from providers.compatible import CompatibleProvider
+
+        provider = CompatibleProvider()
         provider.name = "local-llama"
         provider.is_available = lambda: True
         tool_choices = []

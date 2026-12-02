@@ -24,7 +24,10 @@ class ProviderFallbackTest(unittest.TestCase):
         orchestrator.reset_circuit("google")
 
     def test_run_task_fallbacks_on_provider_error(self):
-        async def fake_llm_call_with_tools(provider, model_id, messages, system, provider_name):
+        tool_choices = []
+
+        async def fake_llm_call_with_tools(provider, model_id, messages, system, provider_name, tool_choice=None):
+            tool_choices.append((provider_name, tool_choice))
             if provider_name == 'groq':
                 return 'Provider HTTP 429: rate limited', []
             return 'fallback success', []
@@ -38,6 +41,9 @@ class ProviderFallbackTest(unittest.TestCase):
         self.assertEqual(response['response'], 'fallback success')
         self.assertEqual(response['tool_calls'], [])
         self.assertIn('Fallbacked', response['routing_reason'])
+        self.assertGreaterEqual(len(tool_choices), 2)
+        self.assertGreaterEqual(len({provider for provider, _ in tool_choices}), 2)
+        self.assertTrue(all(choice == 'required' for _, choice in tool_choices))
 
 
 if __name__ == '__main__':
