@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "example": {
+      "command": "node",
+      "args": ["/absolute/path/to/your-mcp-server.js"],
+      "env": {
+        "SERVICE_TOKEN": "${SERVICE_TOKEN}"
+      }
+    }
+  }
+}

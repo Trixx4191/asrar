@@ -120,6 +120,20 @@ call. Otherwise the model chooses whether to call `use_skill`.
 All 13 bundled skills are adapted for Asrār’s tools. GitHub workflows use an
 installed authenticated `gh` CLI; they do not assume Codex or Copilot APIs.
 
+**MCP tools** — Asrār can connect local stdio Model Context Protocol servers
+from the shared API/local-model agent loop. Copy
+`config/mcp_servers.json.example` to `config/mcp_servers.json`, then set each
+server's executable, argument list, and optional environment. Environment
+values written as `${NAME}` are read from Asrār's process environment; keep
+the real configuration local (it is git-ignored). Start Asrār after editing
+the configuration, then ask it to discover the `mcp` tools category when an
+external integration is useful. Connections are opened on demand for the
+current task and closed afterward.
+
+MCP server processes run as the current user with that user's local
+permissions. Only configure servers you trust. Asrār supports stdio servers
+here; remote HTTP transports and MCP resources/prompts are not included.
+
 **Optional API mode** — create a `.env` file in the project root:
 ```bash
 ANTHROPIC_API_KEY=...

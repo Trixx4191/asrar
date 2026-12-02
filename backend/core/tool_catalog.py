@@ -10,6 +10,7 @@ GROUPS = {
     "packages": {"pip_install", "npm_install"},
     "models": {"list_models", "register_model", "configure_model", "test_model"},
     "skills": {"list_skills", "use_skill"},
+    "mcp": set(),
     "planning": {"update_plan", "rollback_plan"},
 }
 DISCOVERY_SCHEMA = {
@@ -53,6 +54,8 @@ class ToolCatalog:
     def __init__(self, schemas: list[dict]):
         self._schemas = schemas
         self._by_name = {item["function"]["name"]: item for item in schemas}
+        self._dynamic_schemas: list[dict] = []
+        self._dynamic_groups: dict[str, set[str]] = {}
         self.enabled = {"discover_tools", "use_skill"}
 
     def configure(self, task_type: str, *, reset: bool = False) -> None:
@@ -80,12 +83,29 @@ class ToolCatalog:
     @property
     def schemas(self) -> list[dict]:
         # Retain catalog order so unchanged menus have a stable cache prefix.
-        return [schema for schema in self._schemas if schema["function"]["name"] in self.enabled]
+        return [
+            schema for schema in [*self._schemas, *self._dynamic_schemas]
+            if schema["function"]["name"] in self.enabled
+        ]
+
+    def add_dynamic_tools(self, category: str, schemas: list[dict]) -> None:
+        if category not in GROUPS:
+            raise ValueError(f"unknown dynamic tool category: {category}")
+        names = self._dynamic_groups.setdefault(category, set())
+        for schema in schemas:
+            name = schema["function"]["name"]
+            if name in self._by_name:
+                raise ValueError(f"duplicate tool name: {name}")
+            self._dynamic_schemas.append(schema)
+            self._by_name[name] = schema
+            names.add(name)
 
     def discover(self, category: str) -> str:
         if category != "all" and category not in GROUPS:
             return "Error: unknown tool category. Choose: " + ", ".join([*GROUPS, "all"])
-        names = set(self._by_name) if category == "all" else GROUPS[category]
+        names = set(self._by_name) if category == "all" else (
+            GROUPS[category] | self._dynamic_groups.get(category, set())
+        )
         self.enabled.update(names)
         lines = ["These tools are now available for native calls:"]
         for schema in self.schemas:

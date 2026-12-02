@@ -47,6 +47,7 @@ logs/
 # Secrets / config (keep if you want committed examples)
 config/*.local
 config/*.secret
+/config/mcp_servers.json
 
 # Misc
 .env.local

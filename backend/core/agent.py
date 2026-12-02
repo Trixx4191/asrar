@@ -76,7 +76,8 @@ again after new edits; don't repeat passing checks without a reason. Never equat
 with verified working code. If verification is impossible, report that limit.
 
 Your native tool menu is scoped to this task. Call discover_tools for additional categories:
-files, code, web, git, system, packages, models, skills, planning, or all. Discovery adds tools for
+files, code, web, git, system, packages, models, skills, mcp, planning, or all. Discover mcp to
+connect configured Model Context Protocol servers and expose their tools. Discovery adds tools for
 later calls without executing them. Load a matching workflow skill with use_skill before applying
 it; use list_skills if no catalog was supplied.
 Manage model connections with the models tools, not by editing provider code or secrets. Supply
@@ -683,7 +684,23 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             state = runtime_mgr.current()
             if state is None:
                 return "Error: tool discovery requires an active task."
-            return state.catalog.discover(args.get("category", ""))
+            category = args.get("category", "")
+            if category == "mcp":
+                await state.discover_mcp_tools()
+                connected = [item for item in state.mcp_status if item.get("status") == "connected"]
+                unavailable = [item for item in state.mcp_status if item.get("status") == "unavailable"]
+                summary = state.catalog.discover("mcp")
+                if not connected and not unavailable:
+                    return "No MCP servers are configured. See the MCP setup instructions in README.md."
+                if unavailable:
+                    summary += "\nUnavailable: " + ", ".join(
+                        f"{item['server']} ({item['reason']})" for item in unavailable
+                    )
+                return summary
+            return state.catalog.discover(category)
+        elif (state := runtime_mgr.current()) is not None and name in state.external_tools:
+            from core.mcp_tools import call_tool
+            return await call_tool(state.external_tools[name], args)
         elif name == "list_models":
             return json.dumps({"models": model_registry.list_models(), "providers": model_registry.PROVIDER_DEFAULTS})
         elif name == "register_model":
@@ -2162,11 +2179,14 @@ async def _run_task_stream(
 async def run_task(user_input, history=None, force_model=None, conversation_id=None) -> dict:
     """Run a buffered task with isolated tool discovery and usage accounting."""
     with runtime_mgr.task_scope(TOOL_SCHEMAS) as state:
-        result = await _run_task(user_input, history, force_model, conversation_id)
-        result["usage"] = state.summary()
-        if conversation_id:
-            memory.log_event(conversation_id, "runtime_usage", result["usage"])
-        return result
+        try:
+            result = await _run_task(user_input, history, force_model, conversation_id)
+            result["usage"] = state.summary()
+            if conversation_id:
+                memory.log_event(conversation_id, "runtime_usage", result["usage"])
+            return result
+        finally:
+            await state.close()
 
 
 async def run_task_stream(user_input, history=None, force_model=None, conversation_id=None):
@@ -2182,3 +2202,4 @@ async def run_task_stream(user_input, history=None, force_model=None, conversati
                 yield event
         finally:
             await stream.aclose()
+            await state.close()
