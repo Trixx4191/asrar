@@ -10,11 +10,16 @@ import logging
 import os
 from pathlib import Path
 import re
+import tempfile
+from types import SimpleNamespace
+
+from core.tool_catalog import ToolCatalog
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "config" / "mcp_servers.json"
 _SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$")
 _ENV_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _logger = logging.getLogger("asrar.mcp")
 
 
@@ -29,12 +34,12 @@ class ActiveTool:
     tool_name: str
 
 
-def _read_servers(path: Path | None = None) -> dict[str, dict]:
+def _read_config_document(path: Path | None = None) -> dict:
     path = path or CONFIG_PATH
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return {}
+        return {"mcpServers": {}}
     except OSError as exc:
         raise MCPConfigurationError(f"Cannot read {path}: {exc}") from exc
     if len(raw) > 65536:
@@ -48,6 +53,99 @@ def _read_servers(path: Path | None = None) -> dict[str, dict]:
     servers = config["mcpServers"]
     if not isinstance(servers, dict):
         raise MCPConfigurationError('"mcpServers" must be an object')
+    return config
+
+
+def _write_config_document(config: dict, path: Path | None = None) -> None:
+    path = path or CONFIG_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def list_server_configs() -> list[dict]:
+    """Return display-safe summaries without exposing command arguments or env values."""
+    servers = _read_config_document()["mcpServers"]
+    result = []
+    for name, item in sorted(servers.items()):
+        if not isinstance(name, str) or not _SERVER_NAME.fullmatch(name) or not isinstance(item, dict):
+            raise MCPConfigurationError("MCP configuration contains an invalid server entry")
+        env = item.get("env", {})
+        if not isinstance(env, dict) or not all(isinstance(key, str) for key in env):
+            raise MCPConfigurationError(f"MCP server {name!r} has an invalid env object")
+        result.append({"name": name, "environment_keys": sorted(env)})
+    return result
+
+
+def add_server(
+    name: str, command: str, args: list[str], environment_keys: list[str], cwd: str | None = None,
+) -> None:
+    if not isinstance(name, str) or not _SERVER_NAME.fullmatch(name):
+        raise MCPConfigurationError("Server name must use letters, numbers, underscores, or hyphens.")
+    if not isinstance(command, str) or not command.strip():
+        raise MCPConfigurationError("Server command cannot be empty.")
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        raise MCPConfigurationError("Server arguments must be a list of strings.")
+    if not isinstance(environment_keys, list) or not all(
+        isinstance(key, str) and _ENV_NAME.fullmatch(key) for key in environment_keys
+    ):
+        raise MCPConfigurationError("Environment entries must be valid variable names.")
+    if len(set(environment_keys)) != len(environment_keys):
+        raise MCPConfigurationError("Environment variable names must be unique.")
+    if cwd is not None and not isinstance(cwd, str):
+        raise MCPConfigurationError("Working directory must be a path string.")
+    if cwd and not Path(cwd).expanduser().is_dir():
+        raise MCPConfigurationError("Working directory must be an existing folder.")
+
+    config = _read_config_document()
+    servers = config["mcpServers"]
+    if name in servers:
+        raise FileExistsError(f"MCP server {name!r} already exists.")
+    item = {
+        "command": command.strip(),
+        "args": args,
+        "env": {key: f"${{{key}}}" for key in environment_keys},
+    }
+    if cwd:
+        item["cwd"] = str(Path(cwd).expanduser().resolve())
+    servers[name] = item
+    _write_config_document(config)
+
+
+def remove_server(name: str) -> None:
+    config = _read_config_document()
+    if name not in config["mcpServers"]:
+        raise FileNotFoundError(f"MCP server {name!r} was not found.")
+    del config["mcpServers"][name]
+    _write_config_document(config)
+
+
+async def test_server(name: str) -> dict:
+    state = SimpleNamespace(catalog=ToolCatalog([]), external_tools={}, mcp_status=[])
+    async with AsyncExitStack() as stack:
+        await connect_tools(state, stack, server_name=name)
+    status = next((item for item in state.mcp_status if item.get("server") == name), None)
+    if status is None:
+        raise FileNotFoundError(f"MCP server {name!r} was not found.")
+    return {
+        "status": status["status"],
+        "reason": status.get("reason"),
+        "tools": sorted(tool.tool_name for tool in state.external_tools.values()),
+    }
+
+
+def _read_servers(path: Path | None = None) -> dict[str, dict]:
+    servers = _read_config_document(path)["mcpServers"]
 
     validated = {}
     for name, item in servers.items():
@@ -124,9 +222,15 @@ def _tool_schema(server_name: str, tool) -> dict | None:
     }
 
 
-async def connect_tools(state, stack: AsyncExitStack) -> None:
+async def connect_tools(
+    state, stack: AsyncExitStack, *, server_name: str | None = None,
+) -> None:
     """Connect configured servers, register their schemas, and retain sessions for this task."""
     servers = _read_servers()
+    if server_name is not None:
+        if server_name not in servers:
+            raise MCPConfigurationError(f"MCP server {server_name!r} was not found.")
+        servers = {server_name: servers[server_name]}
     if not servers:
         state.mcp_status.append({"server": None, "status": "not_configured"})
         return

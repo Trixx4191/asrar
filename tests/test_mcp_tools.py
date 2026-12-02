@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from core import agent, mcp_tools, runtime
+from core import agent, mcp_tools, orchestrator, runtime
 
 
 class MCPConfigurationTests(unittest.TestCase):
@@ -50,17 +50,20 @@ class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
                 with runtime.task_scope(agent.TOOL_SCHEMAS) as state:
                     try:
                         self.assertNotIn("mcp_demo_echo", {tool["function"]["name"] for tool in state.catalog.schemas})
-                        result = await agent._dispatch_tool("discover_tools", {"category": "mcp"})
-                        self.assertIn("mcp_demo_echo", result)
+                        calls = [
+                            {"name": "discover_tools", "args": {"category": "mcp"}},
+                            {"name": "mcp_demo_echo", "args": {"value": "hello"}},
+                        ]
+                        results = await orchestrator.run_tool_calls(
+                            calls,
+                            lambda name, args, _index: agent._dispatch_tool(name, args),
+                        )
+                        self.assertIn("mcp_demo_echo", results[0])
+                        self.assertEqual(results[1], "echo: hello")
                         self.assertIn(
                             "mcp_demo_echo",
                             {tool["function"]["name"] for tool in state.catalog.schemas},
                         )
-
-                        output = await agent._dispatch_tool(
-                            "mcp_demo_echo", {"value": "hello"},
-                        )
-                        self.assertEqual(output, "echo: hello")
                         self.assertEqual(state.summary()["active_mcp_tools"], 1)
                     finally:
                         await state.close()

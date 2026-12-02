@@ -1,8 +1,9 @@
 """Local desktop account controls; never accepts or returns OAuth tokens."""
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Depends, Header
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from core import mcp_tools
 from core.codex_bridge import bridge, CodexError
 from core.claude_bridge import bridge as claude_bridge, ClaudeError
 from core.kimi_bridge import bridge as kimi_bridge, KimiError
@@ -46,6 +47,15 @@ class AnswerRequest(BaseModel):
 class ClaudeLoginCode(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: str
+
+
+class MCPServerCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$")
+    command: str = Field(min_length=1, max_length=512)
+    args: list[str] = Field(default_factory=list, max_length=64)
+    environment_keys: list[str] = Field(default_factory=list, max_length=32)
+    cwd: str | None = Field(default=None, max_length=1024)
 
 
 async def call(operation):
@@ -189,6 +199,48 @@ async def update_preferences(changes: dict):
     try:
         return save_preferences(changes).model_dump()
     except (ValidationError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/mcp")
+async def mcp_servers():
+    try:
+        return {"servers": mcp_tools.list_server_configs()}
+    except mcp_tools.MCPConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/mcp")
+async def add_mcp_server(req: MCPServerCreate):
+    try:
+        mcp_tools.add_server(
+            req.name, req.command, req.args, req.environment_keys, req.cwd,
+        )
+        return {"servers": mcp_tools.list_server_configs()}
+    except FileExistsError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except mcp_tools.MCPConfigurationError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete("/mcp/{name}")
+async def remove_mcp_server(name: str):
+    try:
+        mcp_tools.remove_server(name)
+        return {"servers": mcp_tools.list_server_configs()}
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except mcp_tools.MCPConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/mcp/{name}/test")
+async def test_mcp_server(name: str):
+    try:
+        return await mcp_tools.test_server(name)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except mcp_tools.MCPConfigurationError as exc:
         raise HTTPException(422, str(exc)) from exc
 
 

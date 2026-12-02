@@ -5,6 +5,7 @@ import TaskHistory from "./components/TaskHistory";
 import Settings from "./components/Settings";
 import Skills from "./components/Skills";
 import Connections from "./components/Connections";
+import MCPServers from "./components/MCPServers";
 import Icon from "./components/Icon";
 import { api } from "./api";
 import { readWallpapers, importWallpaper, deleteWallpaper } from "./wallpaperStore";
@@ -267,12 +268,12 @@ export default function App() {
         <nav className="sidebar-nav" aria-label="Main navigation">
           {NAV.slice(0, 1).map(n => <button key={n.id} title={n.label} aria-current={view === n.id ? "page" : undefined} className={`nav-item ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}><Icon name={n.icon} className="nav-icon" /><span className="nav-label">{n.label}</span></button>)}
           <details className="nav-group" open={setupExpanded} onToggle={event => setSetupExpanded(event.currentTarget.open)}>
-            <summary className={`nav-item nav-group-toggle ${["connections", "models"].includes(view) ? "active" : ""}`}>
-              <Icon name="connections" className="nav-icon" /><span className="nav-label">Models & accounts</span>
+            <summary className={`nav-item nav-group-toggle ${["connections", "models", "mcp"].includes(view) ? "active" : ""}`}>
+            <Icon name="connections" className="nav-icon" /><span className="nav-label">Models & accounts</span>
               <Icon name="chevron" size={14} className="nav-chevron" />
             </summary>
             <div className="nav-submenu">
-              {[{ id: "connections", icon: "connections", label: "Accounts" }, { id: "models", icon: "models", label: "Models" }].map(n => (
+              {[{ id: "connections", icon: "connections", label: "Accounts" }, { id: "models", icon: "models", label: "Models" }, { id: "mcp", icon: "connections", label: "MCP servers" }].map(n => (
                 <button key={n.id} title={n.label} aria-current={view === n.id ? "page" : undefined} className={`nav-item nav-nested ${view === n.id ? "active" : ""}`} onClick={() => { setView(n.id); setSetupExpanded(false); }}>
                   <Icon name={n.icon} className="nav-icon" /><span className="nav-label">{n.label}</span>
                 </button>
@@ -324,6 +325,7 @@ export default function App() {
           if (await changeSettings({ runtime: "muse", muse_model: wonder?.id || null,
             muse_effort: wonder?.supportedReasoningEfforts?.some(e => e.reasoningEffort === "max") ? "max" : null })) setView("chat");
         }} />}
+        {view === "mcp" && <MCPServers />}
         {view === "models" && <ModelRegistry />}
         {view === "skills" && <Skills />}
         {view === "history" && <TaskHistory />}
