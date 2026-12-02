@@ -637,7 +637,8 @@
   color: var(--text-secondary);
   font-size: 12px;
 }
-.app-shell .mcp-empty span, .app-shell .mcp-test-success { color: var(--green); }
+.app-shell .mcp-empty span { color: var(--text-muted); }
+.app-shell .mcp-test-success { color: var(--green); }
 .app-shell .mcp-test-error { color: var(--red) !important; }
 .app-shell .mcp-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
 .app-shell .mcp-env-field { grid-column: 1 / -1; }
