@@ -131,6 +131,8 @@ def remove_server(name: str) -> None:
 
 
 async def test_server(name: str) -> dict:
+    if name not in _read_servers():
+        raise FileNotFoundError(f"MCP server {name!r} was not found.")
     state = SimpleNamespace(catalog=ToolCatalog([]), external_tools={}, mcp_status=[])
     async with AsyncExitStack() as stack:
         await connect_tools(state, stack, server_name=name)

@@ -113,7 +113,7 @@ export default function MCPServers() {
       <section className="connection-card mcp-notice">
         <h2>How connections work</h2>
         <p>Configured servers start only when you test them here or ask Asrar to discover MCP tools in a chat. They run as your operating-system user.</p>
-        <p>Environment values stay local. Add their variable names below, then set the values in Asrar's environment or local <code>.env</code> file.</p>
+        <p>Environment values stay local. Add their variable names below, then set the values in Asrar's environment or local <code>.env</code> file and restart Asrar.</p>
       </section>
 
       {error && <div className="error-banner" role="alert">{error}</div>}

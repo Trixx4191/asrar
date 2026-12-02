@@ -613,6 +613,44 @@
   .app-shell .starter-grid button { min-height: 58px; flex-direction: row; align-items: center; gap: 12px; }
 }
 
+.app-shell .mcp-page .panel-body { max-width: 1040px; }
+.app-shell .mcp-notice { border-left: 2px solid var(--accent); }
+.app-shell .mcp-server-list { margin-top: 20px; }
+.app-shell .mcp-server-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 18px 0;
+  border-top: 1px solid var(--border-soft);
+}
+.app-shell .mcp-server-info { min-width: 0; }
+.app-shell .mcp-server-heading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.app-shell .mcp-server-heading h3 { margin: 0; font-size: 13px; font-weight: 550; }
+.app-shell .mcp-server-info p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.app-shell .mcp-server-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.app-shell .mcp-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 0 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.app-shell .mcp-empty span, .app-shell .mcp-test-success { color: var(--green); }
+.app-shell .mcp-test-error { color: var(--red) !important; }
+.app-shell .mcp-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; }
+.app-shell .mcp-env-field { grid-column: 1 / -1; }
+.app-shell .mcp-form-footer { display: flex; justify-content: flex-end; margin-top: 22px; }
+.app-shell .mcp-success { max-width: 880px; color: var(--green); }
+
+@media (max-width: 680px) {
+  .app-shell .mcp-form-grid { grid-template-columns: 1fr; }
+  .app-shell .mcp-env-field { grid-column: auto; }
+  .app-shell .mcp-server-row { flex-direction: column; gap: 12px; }
+  .app-shell .mcp-server-actions { width: 100%; }
+}
+
 @media (max-width: 620px) {
   .app-shell { padding: 0 8px 6px; }
   .app-shell .titlebar { min-height: 40px; height: 40px; }
