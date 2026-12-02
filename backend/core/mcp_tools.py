@@ -138,7 +138,7 @@ async def connect_tools(state, stack: AsyncExitStack) -> None:
 
     schemas = []
     active_tools = {}
-    seen_names = set(state.catalog._by_name)
+    seen_names = state.catalog.known_tool_names
     for server_name, config in servers.items():
         try:
             params = StdioServerParameters(

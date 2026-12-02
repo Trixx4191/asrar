@@ -100,6 +100,10 @@ class ToolCatalog:
             self._by_name[name] = schema
             names.add(name)
 
+    @property
+    def known_tool_names(self) -> set[str]:
+        return set(self._by_name)
+
     def discover(self, category: str) -> str:
         if category != "all" and category not in GROUPS:
             return "Error: unknown tool category. Choose: " + ", ".join([*GROUPS, "all"])

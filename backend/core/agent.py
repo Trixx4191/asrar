@@ -2201,5 +2201,7 @@ async def run_task_stream(user_input, history=None, force_model=None, conversati
                         memory.log_event(conversation_id, "runtime_usage", event["usage"])
                 yield event
         finally:
-            await stream.aclose()
-            await state.close()
+            try:
+                await stream.aclose()
+            finally:
+                await state.close()
