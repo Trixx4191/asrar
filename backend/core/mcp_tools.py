@@ -29,7 +29,8 @@ class ActiveTool:
     tool_name: str
 
 
-def _read_servers(path: Path = CONFIG_PATH) -> dict[str, dict]:
+def _read_servers(path: Path | None = None) -> dict[str, dict]:
+    path = path or CONFIG_PATH
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -194,7 +195,7 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
             kind = getattr(item, "type", "content")
             parts.append(f"[MCP {kind} content omitted]")
     structured = getattr(result, "structuredContent", None)
-    if structured is not None:
+    if structured is not None and not parts:
         parts.append(json.dumps(structured, ensure_ascii=False, default=str))
     output = "\n".join(parts) or "(MCP tool returned no content)"
     if getattr(result, "isError", False):
