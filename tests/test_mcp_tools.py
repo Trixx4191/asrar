@@ -77,7 +77,8 @@ class MCPConfigurationTests(unittest.TestCase):
                 "os.environ", {"ASRAR_MCP_TOKEN": "do-not-return-this"},
             ):
                 mcp_tools.add_server(
-                    "remote", transport="streamable_http", url="https://mcp.example/mcp",
+                    "remote", transport="streamable_http",
+                    url="https://mcp.example/mcp?token=do-not-return-this",
                     auth="bearer_env", token_env="ASRAR_MCP_TOKEN",
                 )
                 server = mcp_tools._read_servers()["remote"]
@@ -86,6 +87,7 @@ class MCPConfigurationTests(unittest.TestCase):
                     mcp_tools.add_server("unsafe", transport="streamable_http", url="http://example.test/mcp")
 
         self.assertEqual(server["headers"], {"Authorization": "Bearer do-not-return-this"})
+        self.assertEqual(summary[0]["url"], "https://mcp.example/mcp")
         self.assertEqual(summary[0]["environment_keys"], ["ASRAR_MCP_TOKEN"])
         self.assertNotIn("do-not-return-this", json.dumps(summary))
 
@@ -206,13 +208,34 @@ class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
 
         names = {item["function"]["name"] for item in state.catalog._dynamic_schemas}
         self.assertEqual(state.mcp_status[0]["status"], "connected")
+        self.assertTrue(state.mcp_status[0]["resources_available"])
+        self.assertTrue(state.mcp_status[0]["prompts_available"])
         self.assertTrue({
             "mcp_remote_remote_echo",
             "mcp_remote_list_resources",
             "mcp_remote_read_resource",
+            "mcp_remote_list_resource_templates",
             "mcp_remote_list_prompts",
             "mcp_remote_get_prompt",
         }.issubset(names))
+
+    async def test_mcp_discovery_reports_when_oauth_authorization_is_required(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "mcp.json"
+            config.write_text(json.dumps({"mcpServers": {
+                "remote": {
+                    "transport": "streamable_http",
+                    "url": "https://mcp.example/mcp",
+                    "auth": "oauth",
+                },
+            }}))
+            with patch.object(mcp_tools, "CONFIG_PATH", config), \
+                 patch.object(mcp_tools, "AUTH_PATH", Path(directory) / "auth"):
+                with runtime.task_scope(agent.TOOL_SCHEMAS) as state:
+                    result = await agent._dispatch_tool("discover_tools", {"category": "mcp"})
+                    self.assertIn("Authorization required on the MCP servers page", result)
+                    self.assertEqual(state.mcp_status[0]["status"], "authorization_required")
+                    await state.close()
 
     async def test_resource_and_prompt_operations_dispatch(self):
         from types import SimpleNamespace
@@ -221,6 +244,11 @@ class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
             async def list_resources(self, cursor=None):
                 return SimpleNamespace(resources=[SimpleNamespace(
                     name="notes", uri="file:///notes", description="Notes", mimeType="text/plain",
+                )], nextCursor=None)
+
+            async def list_resource_templates(self, cursor=None):
+                return SimpleNamespace(resourceTemplates=[SimpleNamespace(
+                    name="note", uriTemplate="file:///notes/{id}", description="Note", mimeType="text/plain",
                 )], nextCursor=None)
 
             async def read_resource(self, uri):
@@ -248,6 +276,12 @@ class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(
             '"name": "brief"',
             await mcp_tools.call_tool(mcp_tools.ActiveTool(session, "remote", "list_prompts", "list_prompts"), {}),
+        )
+        self.assertIn(
+            '"uriTemplate": "file:///notes/{id}"',
+            await mcp_tools.call_tool(
+                mcp_tools.ActiveTool(session, "remote", "list_resource_templates", "list_resource_templates"), {},
+            ),
         )
         self.assertEqual(
             await mcp_tools.call_tool(mcp_tools.ActiveTool(session, "remote", "get_prompt", "get_prompt"),

@@ -628,7 +628,7 @@
 .app-shell .mcp-server-heading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .app-shell .mcp-server-heading h3 { margin: 0; font-size: 13px; font-weight: 550; }
 .app-shell .mcp-server-info p { margin: 8px 0 0; overflow-wrap: anywhere; }
-.app-shell .mcp-server-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.app-shell .mcp-server-actions { display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
 .app-shell .mcp-empty {
   display: flex;
   flex-direction: column;

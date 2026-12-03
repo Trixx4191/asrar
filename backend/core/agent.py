@@ -689,12 +689,20 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
                 await state.discover_mcp_tools()
                 connected = [item for item in state.mcp_status if item.get("status") == "connected"]
                 unavailable = [item for item in state.mcp_status if item.get("status") == "unavailable"]
+                authorization_required = [
+                    item for item in state.mcp_status
+                    if item.get("status") == "authorization_required"
+                ]
                 summary = state.catalog.discover("mcp")
-                if not connected and not unavailable:
+                if not connected and not unavailable and not authorization_required:
                     return "No MCP servers are configured. See the MCP setup instructions in README.md."
                 if unavailable:
                     summary += "\nUnavailable: " + ", ".join(
                         f"{item['server']} ({item['reason']})" for item in unavailable
+                    )
+                if authorization_required:
+                    summary += "\nAuthorization required on the MCP servers page: " + ", ".join(
+                        item["server"] for item in authorization_required
                     )
                 return summary
             return state.catalog.discover(category)

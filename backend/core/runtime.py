@@ -52,11 +52,13 @@ class TaskRuntime:
         prepared = context_mgr.prepare_messages(messages)
         unavailable = [
             f"{item['server']}: {item['reason']}"
-            for item in self.mcp_status if item.get("status") == "unavailable"
+            for item in self.mcp_status
+            if item.get("status") in {"unavailable", "authorization_required"}
         ]
         if unavailable:
             system += (
-                "\n\nSome configured MCP servers are unavailable: " + "; ".join(unavailable)
+                "\n\nSome configured MCP servers are unavailable or require authorization: "
+                + "; ".join(unavailable)
                 + ". Continue with other tools and report this limitation when relevant."
             )
         schemas = self.catalog.schemas

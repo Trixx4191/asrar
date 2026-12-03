@@ -26,7 +26,10 @@ jobs:
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt
       - name: Run MCP and prompt efficiency tests
-        run: python -m unittest tests.test_mcp_tools tests.test_agent_efficiency
+        run: |
+          python -m unittest discover -s tests -p "test_mcp_tools.py"
+          python -m unittest discover -s tests -p "test_agent_efficiency.py"
+          python -m unittest discover -s tests -p "test_task_runtime.py"
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
       - name: Build web UI

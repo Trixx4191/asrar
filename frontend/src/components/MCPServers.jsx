@@ -141,6 +141,15 @@ export default function MCPServers() {
     }
   }
 
+  async function cancelAuthorization(name) {
+    try {
+      const result = await api(`/connections/mcp/${encodeURIComponent(name)}/authorization/cancel`, { method: "POST" });
+      setAuthStatus(old => ({ ...old, [name]: result }));
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
   async function removeServer(name) {
     if (!window.confirm(`Remove "${name}" and its saved MCP authorization from Asrar? This will not uninstall the server.`)) return;
     setWorkingServer(name);
@@ -213,7 +222,7 @@ export default function MCPServers() {
                     </p>}
                     {test?.status === "testing" && <p role="status">Connecting and checking MCP capabilities…</p>}
                     {test?.status === "connected" && <p className="mcp-test-success" role="status">
-                      Tools: {test.tools.length ? test.tools.join(", ") : "none"} · Resources: {test.resources} · Prompts: {test.prompts}
+                      Tools: {test.tools.length ? test.tools.join(", ") : "none"} · Resources: {test.resources_available ? "available" : "not supported"} · Prompts: {test.prompts_available ? "available" : "not supported"}
                     </p>}
                     {test?.status === "authorization_required" &&
                       <p className="mcp-test-error" role="alert">Authorize this server before testing or using its tools.</p>}
@@ -221,13 +230,14 @@ export default function MCPServers() {
                       <p className="mcp-test-error" role="alert">Test failed: {test.reason || "The server could not be reached."}</p>}
                   </div>
                   <div className="mcp-server-actions">
-                    {server.auth === "oauth" && (authorization?.status !== "authorized"
-                      ? <button type="button" className="secondary-btn" disabled={!!workingServer}
-                        onClick={() => authorizeServer(server.name)}>
-                        {workingServer === server.name && ["pending", "awaiting_authorization"].includes(authorization?.status) ? "Authorizing…" : "Authorize"}
-                      </button>
-                      : <button type="button" className="secondary-btn" disabled={!!workingServer}
-                        onClick={() => revokeAuthorization(server.name)}>Forget authorization</button>)}
+                    {server.auth === "oauth" && (authorization?.status === "pending" || authorization?.status === "awaiting_authorization"
+                      ? <button type="button" className="secondary-btn"
+                        onClick={() => cancelAuthorization(server.name)}>Cancel authorization</button>
+                      : authorization?.status !== "authorized"
+                        ? <button type="button" className="secondary-btn" disabled={!!workingServer}
+                          onClick={() => authorizeServer(server.name)}>Authorize</button>
+                        : <button type="button" className="secondary-btn" disabled={!!workingServer}
+                          onClick={() => revokeAuthorization(server.name)}>Forget authorization</button>)}
                     <button type="button" className="secondary-btn" disabled={!!workingServer}
                       onClick={() => testServer(server.name)}>Test</button>
                     <button type="button" className="secondary-btn" disabled={!!workingServer}

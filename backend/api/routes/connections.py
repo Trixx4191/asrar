@@ -271,8 +271,15 @@ async def mcp_authorization_status(name: str):
 
 @router.post("/mcp/{name}/authorization/cancel")
 async def cancel_mcp_authorization(name: str):
-    mcp_tools.cancel_authorization(name)
-    return {"status": "cancelled"}
+    try:
+        if name not in {item["name"] for item in mcp_tools.list_server_configs()}:
+            raise FileNotFoundError(f"MCP server {name!r} was not found.")
+        mcp_tools.cancel_authorization(name)
+        return {"status": "cancelled"}
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except mcp_tools.MCPConfigurationError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.delete("/mcp/{name}/authorization")

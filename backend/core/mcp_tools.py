@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import tempfile
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from core.tool_catalog import ToolCatalog
 
@@ -153,7 +153,7 @@ def list_server_configs() -> list[dict]:
         result.append({
             "name": name,
             "transport": item.get("transport", "stdio"),
-            "url": item.get("url"),
+            "url": _display_remote_url(item.get("url")),
             "auth": item.get("auth", "none"),
             "environment_keys": sorted(
                 key for key in (item.get("env", {}) if isinstance(item.get("env", {}), dict) else {})
@@ -163,18 +163,40 @@ def list_server_configs() -> list[dict]:
     return result
 
 
+def _display_remote_url(url: str | None) -> str | None:
+    if not url:
+        return None
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise MCPConfigurationError("MCP configuration contains an invalid remote URL.") from exc
+    if not hostname:
+        raise MCPConfigurationError("MCP configuration contains an invalid remote URL.")
+    authority = f"[{hostname}]" if ":" in hostname else hostname
+    if port is not None:
+        authority += f":{port}"
+    return urlunsplit((parsed.scheme, authority, parsed.path, "", ""))
+
+
 def _validate_remote_url(url: str) -> str:
     if not isinstance(url, str) or len(url) > 2048:
         raise MCPConfigurationError("Remote MCP URL must be a valid HTTP(S) URL.")
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        parsed.port
+    except ValueError as exc:
+        raise MCPConfigurationError("Remote MCP URL contains an invalid port.") from exc
     local_hosts = {"localhost", "127.0.0.1", "::1"}
     if (
         parsed.scheme not in {"https", "http"}
-        or not parsed.hostname
+        or not hostname
         or parsed.username is not None
         or parsed.password is not None
         or parsed.fragment
-        or (parsed.scheme != "https" and parsed.hostname not in local_hosts)
+        or (parsed.scheme != "https" and hostname not in local_hosts)
     ):
         raise MCPConfigurationError("Remote MCP servers must use HTTPS (HTTP is allowed for localhost only).")
     return url
@@ -353,12 +375,14 @@ def _tool_schema(server_name: str, tool) -> dict | None:
 def _utility_schema(server_name: str, operation: str) -> dict:
     descriptions = {
         "list_resources": "List resources available from this MCP server.",
+        "list_resource_templates": "List URI templates for resources available from this MCP server.",
         "read_resource": "Read an MCP resource by its URI. Use a URI returned by list_resources.",
         "list_prompts": "List prompt templates available from this MCP server.",
         "get_prompt": "Render an MCP prompt template by name and string arguments.",
     }
     schemas = {
         "list_resources": {"type": "object", "properties": {"cursor": {"type": "string"}}},
+        "list_resource_templates": {"type": "object", "properties": {"cursor": {"type": "string"}}},
         "read_resource": {
             "type": "object", "properties": {"uri": {"type": "string"}},
             "required": ["uri"],
@@ -381,6 +405,12 @@ def _utility_schema(server_name: str, operation: str) -> dict:
             "parameters": schemas[operation],
         },
     }
+
+
+def _bounded(value: str, maximum: int = 100_000) -> str:
+    if len(value) <= maximum:
+        return value
+    return value[:maximum] + "\n[Output truncated]"
 
 
 async def _open_session(
@@ -414,7 +444,6 @@ async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
     storage = _token_storage(server_name)
     client_info = await storage.get_client_info()
     callback_server = None
-    authorization_url = asyncio.get_running_loop().create_future()
     callback_result = asyncio.get_running_loop().create_future()
     if client_info and client_info.redirect_uris:
         redirect_uri = str(client_info.redirect_uris[0])
@@ -471,9 +500,6 @@ async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
             flow["status"] = "awaiting_authorization"
             if not flow["url_ready"].done():
                 flow["url_ready"].set_result(url)
-        if not authorization_url.done():
-            authorization_url.set_result(url)
-
     async def callback_handler():
         if not interactive:
             raise MCPAuthorizationError("OAuth authorization is required; use the Authorize button in Settings.")
@@ -492,7 +518,7 @@ async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
         callback_handler=callback_handler,
         timeout=300,
     )
-    return provider, callback_server, authorization_url
+    return provider, callback_server
 
 
 async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None = None) -> None:
@@ -518,14 +544,14 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
             if config["auth"] == "oauth":
                 if not await _token_storage(current_name).get_tokens():
                     raise MCPAuthorizationError("Authorize this MCP server in Settings before using it.")
-                auth, callback_server, _ = await _oauth_provider(current_name, config)
+                auth, callback_server = await _oauth_provider(current_name, config)
             elif config["auth"] == "bearer_env":
                 if not config["headers"]:
                     raise MCPAuthorizationError("Set the configured bearer-token environment variable.")
             session = await _open_session(stack, config, auth=auth)
             await asyncio.wait_for(session.initialize(), timeout=20)
             capabilities = session.get_server_capabilities()
-            tool_count = resource_count = prompt_count = 0
+            tool_count = 0
             if capabilities and capabilities.tools is not None:
                 listed = await asyncio.wait_for(session.list_tools(), timeout=20)
                 for tool in listed.tools:
@@ -539,11 +565,16 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
                     schemas.append(schema)
                     active_tools[exposed_name] = ActiveTool(session, current_name, tool.name)
                     tool_count += 1
-            for capability, operation in ((getattr(capabilities, "resources", None), "list_resources"),
-                                          (getattr(capabilities, "prompts", None), "list_prompts")):
+            resources_available = bool(capabilities and capabilities.resources is not None)
+            prompts_available = bool(capabilities and capabilities.prompts is not None)
+            for capability, operations in (
+                (getattr(capabilities, "resources", None),
+                 ("list_resources", "read_resource", "list_resource_templates")),
+                (getattr(capabilities, "prompts", None), ("list_prompts", "get_prompt")),
+            ):
                 if capability is None:
                     continue
-                for name in (operation, "read_resource" if operation == "list_resources" else "get_prompt"):
+                for name in operations:
                     schema = _utility_schema(current_name, name)
                     exposed_name = schema["function"]["name"]
                     if exposed_name in seen_names:
@@ -551,13 +582,10 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
                     seen_names.add(exposed_name)
                     schemas.append(schema)
                     active_tools[exposed_name] = ActiveTool(session, current_name, name, name)
-                if operation == "list_resources":
-                    resource_count = 1
-                else:
-                    prompt_count = 1
             state.mcp_status.append({
                 "server": current_name, "status": "connected", "tools": tool_count,
-                "resources": resource_count, "prompts": prompt_count,
+                "resources_available": resources_available,
+                "prompts_available": prompts_available,
             })
         except MCPAuthorizationError as exc:
             state.mcp_status.append({
@@ -602,14 +630,25 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
         output = output or "(MCP tool returned no content)"
         if getattr(result, "isError", False):
             output = f"Error: MCP tool {active.server_name}/{active.tool_name} failed:\n{output}"
-        return output[:100_000] + ("\n[Output truncated]" if len(output) > 100_000 else "")
+        return _bounded(output)
     if active.operation == "list_resources":
         result = await active.session.list_resources(cursor=arguments.get("cursor"))
         resources = [{
             "name": item.name, "uri": str(item.uri), "description": item.description,
             "mimeType": item.mimeType,
         } for item in result.resources]
-        return json.dumps({"resources": resources, "nextCursor": result.nextCursor}, ensure_ascii=False)
+        return _bounded(json.dumps(
+            {"resources": resources, "nextCursor": result.nextCursor}, ensure_ascii=False,
+        ))
+    if active.operation == "list_resource_templates":
+        result = await active.session.list_resource_templates(cursor=arguments.get("cursor"))
+        templates = [{
+            "name": item.name, "uriTemplate": item.uriTemplate,
+            "description": item.description, "mimeType": item.mimeType,
+        } for item in result.resourceTemplates]
+        return _bounded(json.dumps(
+            {"resourceTemplates": templates, "nextCursor": result.nextCursor}, ensure_ascii=False,
+        ))
     if active.operation == "read_resource":
         from pydantic import AnyUrl
         result = await active.session.read_resource(AnyUrl(arguments["uri"]))
@@ -620,7 +659,7 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
                 rendered.append(text)
             else:
                 rendered.append(f"[Binary resource omitted; MIME type: {getattr(item, 'mimeType', 'unknown')}]")
-        return "\n".join(rendered)[:100_000]
+        return _bounded("\n".join(rendered))
     if active.operation == "list_prompts":
         result = await active.session.list_prompts(cursor=arguments.get("cursor"))
         prompts = [{
@@ -630,12 +669,14 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
                 for arg in item.arguments or []
             ],
         } for item in result.prompts]
-        return json.dumps({"prompts": prompts, "nextCursor": result.nextCursor}, ensure_ascii=False)
+        return _bounded(json.dumps(
+            {"prompts": prompts, "nextCursor": result.nextCursor}, ensure_ascii=False,
+        ))
     if active.operation == "get_prompt":
         result = await active.session.get_prompt(arguments["name"], arguments.get("arguments"))
-        return "\n".join(
+        return _bounded("\n".join(
             _format_content(message.content) for message in result.messages
-        )[:100_000]
+        ))
     raise ValueError(f"Unknown MCP operation: {active.operation}")
 
 
@@ -655,8 +696,8 @@ async def test_server(name: str) -> dict:
             tool.tool_name for tool in state.external_tools.values()
             if tool.operation == "tool"
         ),
-        "resources": status.get("resources", 0),
-        "prompts": status.get("prompts", 0),
+        "resources_available": status.get("resources_available", False),
+        "prompts_available": status.get("prompts_available", False),
     }
 
 
@@ -688,14 +729,18 @@ async def authorize_server(name: str) -> dict:
 async def _run_authorization(name: str, config: dict, flow: dict) -> None:
     callback_server = None
     try:
-        auth, callback_server, _ = await _oauth_provider(name, config, interactive=True)
+        auth, callback_server = await _oauth_provider(name, config, interactive=True)
         async with AsyncExitStack() as stack:
             session = await _open_session(stack, config, auth=auth)
             await asyncio.wait_for(session.initialize(), timeout=300)
             capabilities = session.get_server_capabilities()
             if capabilities and capabilities.tools is not None:
                 await asyncio.wait_for(session.list_tools(), timeout=20)
-        flow["status"] = "authorized"
+        if await _token_storage(name).get_tokens():
+            flow["status"] = "authorized"
+        else:
+            flow["status"] = "not_authorized"
+            flow["reason"] = "The MCP server did not issue OAuth credentials."
     except asyncio.CancelledError:
         flow["status"] = "cancelled"
         raise
