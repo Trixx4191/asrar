@@ -120,19 +120,25 @@ call. Otherwise the model chooses whether to call `use_skill`.
 All 13 bundled skills are adapted for Asrār’s tools. GitHub workflows use an
 installed authenticated `gh` CLI; they do not assume Codex or Copilot APIs.
 
-**MCP tools** — Asrār can connect local stdio Model Context Protocol servers
-from the shared API/local-model agent loop. Copy
-`config/mcp_servers.json.example` to `config/mcp_servers.json`, then set each
-server's executable, argument list, and optional environment. Environment
-values written as `${NAME}` are read from Asrār's process environment; keep
-the real configuration local (it is git-ignored). Start Asrār after editing
-the configuration, then ask it to discover the `mcp` tools category when an
-external integration is useful. Connections are opened on demand for the
-current task and closed afterward.
+**MCP integrations** — Asrār connects stdio, Streamable HTTP, and legacy SSE
+MCP servers from the shared API/local-model agent loop. Use the MCP servers
+page or copy `config/mcp_servers.json.example` to
+`config/mcp_servers.json`. Stdio arguments are passed directly (not through a
+shell). Local environment references use `${NAME}`; remote bearer auth uses a
+`token_env` name. Secret values remain in Asrār's process environment.
 
-MCP server processes run as the current user with that user's local
-permissions. Only configure servers you trust. Asrār supports stdio servers
-here; remote HTTP transports and MCP resources/prompts are not included.
+Remote OAuth is started explicitly from the MCP servers page. The SDK performs
+OAuth discovery, PKCE, and token refresh; the browser returns to a temporary
+loopback listener. Tokens and OAuth client metadata are stored locally under
+`data/mcp_auth` with owner-only permissions on Unix-like systems and are never
+returned by the local API. Remove a server or choose **Forget authorization**
+to delete its saved credentials. Use only servers you trust: MCP tools can
+perform actions as the authenticated user. MCP resources and prompts are made
+available to the agent as task-scoped tools when the server advertises them.
+Connections are opened on demand and closed when the task ends.
+
+**Platform checks** — GitHub Actions runs the MCP/prompt regression tests and
+builds the web UI on Linux, macOS, and Windows for pushes and pull requests.
 
 **Optional API mode** — create a `.env` file in the project root:
 ```bash

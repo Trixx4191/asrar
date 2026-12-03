@@ -19,7 +19,7 @@ asrar/
 │   │   ├── registry.py             ← Add/remove models ✅
 │   │   ├── agent.py                ← Main agent loop (Phase 2)
 │   │   ├── orchestrator.py         ← Circuit breaker, retry/backoff, concurrent tools (v0.11) ✅
-│   │   ├── mcp_tools.py            ← On-demand MCP stdio clients
+│   │   ├── mcp_tools.py            ← On-demand MCP transports, OAuth, resources & prompts
 │   │   └── memory.py               ← Conversation history (Phase 4)
 │   │
 │   ├── tools/

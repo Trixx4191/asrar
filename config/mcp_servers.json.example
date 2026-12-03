@@ -1,11 +1,23 @@
 {
   "mcpServers": {
-    "example": {
+    "local-example": {
+      "transport": "stdio",
       "command": "node",
       "args": ["/absolute/path/to/your-mcp-server.js"],
       "env": {
         "SERVICE_TOKEN": "${SERVICE_TOKEN}"
       }
+    },
+    "remote-oauth-example": {
+      "transport": "streamable_http",
+      "url": "https://mcp.example.com/mcp",
+      "auth": "oauth"
+    },
+    "remote-bearer-example": {
+      "transport": "sse",
+      "url": "https://legacy-mcp.example.com/sse",
+      "auth": "bearer_env",
+      "token_env": "MCP_ACCESS_TOKEN"
     }
   }
 }

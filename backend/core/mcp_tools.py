@@ -382,15 +382,6 @@ def _utility_schema(server_name: str, operation: str) -> dict:
     }
 
 
-def _append_text(value: str, text: str, maximum: int = 100_000) -> str:
-    remaining = maximum - len(value)
-    if remaining <= 0:
-        return value
-    if len(text) > remaining:
-        return value + text[:remaining] + "\n[Output truncated]"
-    return value + text
-
-
 async def _open_session(
     state, stack: AsyncExitStack, server_name: str, config: dict, *, auth=None,
 ):
@@ -477,6 +468,8 @@ async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
         if flow is not None:
             flow["authorization_url"] = url
             flow["status"] = "awaiting_authorization"
+            if not flow["url_ready"].done():
+                flow["url_ready"].set_result(url)
         if not authorization_url.done():
             authorization_url.set_result(url)
 
@@ -523,6 +516,8 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
         try:
             auth = None
             if config["auth"] == "oauth":
+                if not await _token_storage(current_name).get_tokens():
+                    raise MCPAuthorizationError("Authorize this MCP server in Settings before using it.")
                 auth, callback_server, _ = await _oauth_provider(current_name, config)
             elif config["auth"] == "bearer_env":
                 if not config["headers"]:
@@ -638,7 +633,9 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
         return json.dumps({"prompts": prompts, "nextCursor": result.nextCursor}, ensure_ascii=False)
     if active.operation == "get_prompt":
         result = await active.session.get_prompt(arguments["name"], arguments.get("arguments"))
-        return _format_content([message.content for message in result.messages])[:100_000]
+        return "\n".join(
+            _format_content([message.content]) for message in result.messages
+        )[:100_000]
     raise ValueError(f"Unknown MCP operation: {active.operation}")
 
 
@@ -672,22 +669,33 @@ async def authorize_server(name: str) -> dict:
     current = _auth_flows.get(name)
     if current and current["status"] in {"pending", "awaiting_authorization"}:
         return {"status": current["status"]}
-    flow = {"status": "pending", "authorization_url": None, "reason": None}
+    flow = {
+        "status": "pending", "authorization_url": None, "reason": None,
+        "url_ready": asyncio.get_running_loop().create_future(),
+    }
     _auth_flows[name] = flow
     flow["task"] = asyncio.create_task(_run_authorization(name, config, flow))
-    return {"status": "pending"}
+    done, _ = await asyncio.wait(
+        {flow["task"], flow["url_ready"]},
+        timeout=15,
+        return_when=asyncio.FIRST_COMPLETED,
+    )
+    if flow["url_ready"] in done:
+        return {"status": flow["status"], "authorization_url": flow["authorization_url"]}
+    return {"status": flow["status"], "authorization_url": None}
 
 
 async def _run_authorization(name: str, config: dict, flow: dict) -> None:
     callback_server = None
     try:
-        auth, callback_server, authorization_url = await _oauth_provider(name, config, interactive=True)
+        auth, callback_server, _ = await _oauth_provider(name, config, interactive=True)
         async with AsyncExitStack() as stack:
             session = await _open_session(None, stack, name, config, auth=auth)
             await asyncio.wait_for(session.initialize(), timeout=300)
-            await asyncio.wait_for(session.list_tools(), timeout=20)
-        if flow["status"] == "pending":
-            flow["status"] = "authorized"
+            capabilities = session.get_server_capabilities()
+            if capabilities and capabilities.tools is not None:
+                await asyncio.wait_for(session.list_tools(), timeout=20)
+        flow["status"] = "authorized"
     except asyncio.CancelledError:
         flow["status"] = "cancelled"
         raise
