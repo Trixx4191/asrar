@@ -169,15 +169,24 @@ def _runtime_options() -> list[tuple[Path, list[str]]]:
             )
             if probe.returncode == 0 and "Vulkan0:" in probe.stdout:
                 # Explicit layer counts conflict with fitting; Vega 8 reports shared RAM as VRAM.
+                is_vega8 = "Vega 8" in probe.stdout or "RAVEN" in probe.stdout.upper()
                 gpu_layers = os.environ.get("LLAMA_GPU_LAYERS")
                 if gpu_layers:
                     layer_args = ["--n-gpu-layers", gpu_layers, "--fit", "off"]
-                elif "Vega 8" in probe.stdout or "RAVEN" in probe.stdout.upper():
+                elif is_vega8:
                     layer_args = ["--n-gpu-layers", "8", "--fit", "off"]
                 else:
                     layer_args = []
+                batch_size = os.environ.get("LLAMA_BATCH_SIZE", "512" if is_vega8 else None)
+                ubatch_size = os.environ.get("LLAMA_UBATCH_SIZE", "128" if is_vega8 else None)
+                batch_args = []
+                if batch_size:
+                    batch_args.extend(["--batch-size", batch_size])
+                if ubatch_size:
+                    batch_args.extend(["--ubatch-size", ubatch_size])
                 options.append((VULKAN_RUNTIME_DIR, [
                     *layer_args,
+                    *batch_args,
                     "--device", os.environ.get("LLAMA_GPU_DEVICE", "Vulkan0"),
                     "--flash-attn", os.environ.get("LLAMA_FLASH_ATTN", "off"),
                 ]))

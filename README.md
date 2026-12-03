@@ -63,9 +63,11 @@ Both selections use Asrār's shared agent loop, conversation context, tool
 discovery, multi-step tool execution, and verification flow. The GGUF files
 are stored under `models/` and are ignored by Git.
 Vulkan disables flash attention by default; Radeon Vega 8 uses eight GPU layers
-to avoid exhausting shared memory. Other GPUs use llama.cpp's layer defaults.
-Set `LLAMA_GPU_LAYERS` or `LLAMA_FLASH_ATTN` to override. If GPU startup fails,
-Asrar retries with the CPU runtime. The default context adapts to system RAM
+and smaller 512/128 prompt batches to avoid exhausting shared memory. This
+reduces measured Qwen generation time on Vega 8 versus CPU-only inference.
+Other GPUs use llama.cpp's layer and batch defaults. Set `LLAMA_GPU_LAYERS`,
+`LLAMA_FLASH_ATTN`, `LLAMA_BATCH_SIZE`, or `LLAMA_UBATCH_SIZE` to override.
+If GPU startup fails, Asrar retries with the CPU runtime. The default context adapts to system RAM
 (4K up to 8 GiB, then 8K/16K/32K at 16/32 GiB thresholds); set `LLAMA_CTX_SIZE`
 to override it. For manual server maintenance (normal switching is done in the
 Workspace picker), pass the selected model key:

@@ -148,8 +148,24 @@ class LocalModelWiringTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(options[0][1], [
             "--n-gpu-layers", "8",
             "--fit", "off",
+            "--batch-size", "512",
+            "--ubatch-size", "128",
             "--device", "Vulkan0",
             "--flash-attn", "off",
+        ])
+
+        with (
+            patch.object(local_model, "VULKAN_RUNTIME_DIR", runtime),
+            patch.object(local_model, "CPU_RUNTIME_DIR", runtime / "cpu"),
+            patch.object(local_model.subprocess, "run", return_value=probe),
+            patch.dict(os.environ, {
+                "LLAMA_BATCH_SIZE": "256",
+                "LLAMA_UBATCH_SIZE": "64",
+            }, clear=True),
+        ):
+            options = local_model._runtime_options()
+        self.assertEqual(options[0][1][4:8], [
+            "--batch-size", "256", "--ubatch-size", "64",
         ])
 
     def test_other_vulkan_gpus_use_runtime_defaults_unless_overridden(self):
