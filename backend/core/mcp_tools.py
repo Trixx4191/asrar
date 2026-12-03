@@ -5,6 +5,7 @@ import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 import hashlib
+from importlib.util import find_spec
 import json
 import logging
 import os
@@ -383,7 +384,7 @@ def _utility_schema(server_name: str, operation: str) -> dict:
 
 
 async def _open_session(
-    state, stack: AsyncExitStack, server_name: str, config: dict, *, auth=None,
+    stack: AsyncExitStack, config: dict, *, auth=None,
 ):
     from mcp import ClientSession, StdioServerParameters
     if config["transport"] == "stdio":
@@ -504,9 +505,8 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
     if not servers:
         state.mcp_status.append({"server": None, "status": "not_configured"})
         return
-    try:
-        import mcp
-    except ImportError as exc:
+    if find_spec("mcp") is None:
+        exc = ImportError("mcp")
         raise RuntimeError("The MCP Python SDK is missing; install the project requirements.") from exc
 
     schemas, active_tools = [], {}
@@ -522,7 +522,7 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
             elif config["auth"] == "bearer_env":
                 if not config["headers"]:
                     raise MCPAuthorizationError("Set the configured bearer-token environment variable.")
-            session = await _open_session(state, stack, current_name, config, auth=auth)
+            session = await _open_session(stack, config, auth=auth)
             await asyncio.wait_for(session.initialize(), timeout=20)
             capabilities = session.get_server_capabilities()
             tool_count = resource_count = prompt_count = 0
@@ -690,7 +690,7 @@ async def _run_authorization(name: str, config: dict, flow: dict) -> None:
     try:
         auth, callback_server, _ = await _oauth_provider(name, config, interactive=True)
         async with AsyncExitStack() as stack:
-            session = await _open_session(None, stack, name, config, auth=auth)
+            session = await _open_session(stack, config, auth=auth)
             await asyncio.wait_for(session.initialize(), timeout=300)
             capabilities = session.get_server_capabilities()
             if capabilities and capabilities.tools is not None:

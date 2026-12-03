@@ -44,7 +44,10 @@ class MCPConfigurationTests(unittest.TestCase):
             with patch.object(mcp_tools, "CONFIG_PATH", config):
                 summary = mcp_tools.list_server_configs()
 
-        self.assertEqual(summary, [{"name": "private", "environment_keys": ["TOKEN"]}])
+        self.assertEqual(summary, [{
+            "name": "private", "transport": "stdio", "url": None, "auth": "none",
+            "environment_keys": ["TOKEN"],
+        }])
         self.assertNotIn("do-not-return-this", json.dumps(summary))
         self.assertNotIn("also-private", json.dumps(summary))
 
@@ -61,8 +64,30 @@ class MCPConfigurationTests(unittest.TestCase):
                 remaining = mcp_tools.list_server_configs()
 
         self.assertEqual(saved["mcpServers"]["demo"]["env"], {"SERVICE_TOKEN": "${SERVICE_TOKEN}"})
-        self.assertEqual(summary, [{"name": "demo", "environment_keys": ["SERVICE_TOKEN"]}])
+        self.assertEqual(summary, [{
+            "name": "demo", "transport": "stdio", "url": None, "auth": "none",
+            "environment_keys": ["SERVICE_TOKEN"],
+        }])
         self.assertEqual(remaining, [])
+
+    def test_remote_bearer_server_uses_environment_reference_and_https(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "mcp.json"
+            with patch.object(mcp_tools, "CONFIG_PATH", config), patch.dict(
+                "os.environ", {"ASRAR_MCP_TOKEN": "do-not-return-this"},
+            ):
+                mcp_tools.add_server(
+                    "remote", transport="streamable_http", url="https://mcp.example/mcp",
+                    auth="bearer_env", token_env="ASRAR_MCP_TOKEN",
+                )
+                server = mcp_tools._read_servers()["remote"]
+                summary = mcp_tools.list_server_configs()
+                with self.assertRaisesRegex(mcp_tools.MCPConfigurationError, "HTTPS"):
+                    mcp_tools.add_server("unsafe", transport="streamable_http", url="http://example.test/mcp")
+
+        self.assertEqual(server["headers"], {"Authorization": "Bearer do-not-return-this"})
+        self.assertEqual(summary[0]["environment_keys"], ["ASRAR_MCP_TOKEN"])
+        self.assertNotIn("do-not-return-this", json.dumps(summary))
 
     def test_unset_environment_reference_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -98,12 +123,134 @@ class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(created.status_code, 200, created.text)
                     listed = await client.get("/connections/mcp", headers=headers)
                     self.assertEqual(listed.json()["servers"], [
-                        {"name": "private", "environment_keys": ["SERVICE_TOKEN"]},
+                        {
+                            "name": "private", "transport": "stdio", "url": None,
+                            "auth": "none", "environment_keys": ["SERVICE_TOKEN"],
+                        },
                     ])
                     self.assertNotIn("do-not-return-this", listed.text)
 
                     removed = await client.delete("/connections/mcp/private", headers=headers)
                     self.assertEqual(removed.status_code, 200, removed.text)
+
+    async def test_oauth_storage_round_trips_without_exposing_tokens(self):
+        from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+        with tempfile.TemporaryDirectory() as directory:
+            storage = mcp_tools.MCPTokenStorage(Path(directory) / "credentials.json")
+            token = OAuthToken(access_token="secret-access-token", refresh_token="secret-refresh-token")
+            client = OAuthClientInformationFull(
+                client_id="local-client",
+                redirect_uris=["http://127.0.0.1:4321/oauth/callback"],
+            )
+            await storage.set_tokens(token)
+            await storage.set_client_info(client)
+
+            self.assertEqual(await storage.get_tokens(), token)
+            self.assertEqual(await storage.get_client_info(), client)
+            saved = storage.path.read_text()
+            self.assertIn("secret-access-token", saved)
+            if sys.platform != "win32":
+                self.assertEqual(storage.path.stat().st_mode & 0o777, 0o600)
+
+    async def test_remote_streamable_server_registers_tools_resources_and_prompts(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+
+        class FakeSession:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                return None
+
+            async def initialize(self):
+                return None
+
+            def get_server_capabilities(self):
+                return SimpleNamespace(tools=True, resources=True, prompts=True)
+
+            async def list_tools(self):
+                return SimpleNamespace(tools=[SimpleNamespace(
+                    name="remote_echo", description="Echo input",
+                    inputSchema={"type": "object", "properties": {"value": {"type": "string"}}},
+                )])
+
+        @asynccontextmanager
+        async def fake_transport(url, headers=None, auth=None):
+            self.assertEqual(url, "https://mcp.example/mcp")
+            yield object(), object(), lambda: "session-id"
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "mcp.json"
+            config.write_text(json.dumps({"mcpServers": {
+                "remote": {
+                    "transport": "streamable_http",
+                    "url": "https://mcp.example/mcp",
+                    "auth": "none",
+                },
+            }}))
+            with patch.object(mcp_tools, "CONFIG_PATH", config), \
+                 patch("mcp.ClientSession", FakeSession), \
+                 patch("mcp.client.streamable_http.streamablehttp_client", fake_transport):
+                state = type("State", (), {
+                    "catalog": mcp_tools.ToolCatalog([]),
+                    "external_tools": {},
+                    "mcp_status": [],
+                })()
+                from contextlib import AsyncExitStack
+                async with AsyncExitStack() as stack:
+                    await mcp_tools.connect_tools(state, stack)
+
+        names = {item["function"]["name"] for item in state.catalog._dynamic_schemas}
+        self.assertEqual(state.mcp_status[0]["status"], "connected")
+        self.assertTrue({
+            "mcp_remote_remote_echo",
+            "mcp_remote_list_resources",
+            "mcp_remote_read_resource",
+            "mcp_remote_list_prompts",
+            "mcp_remote_get_prompt",
+        }.issubset(names))
+
+    async def test_resource_and_prompt_operations_dispatch(self):
+        from types import SimpleNamespace
+
+        class FakeSession:
+            async def list_resources(self, cursor=None):
+                return SimpleNamespace(resources=[SimpleNamespace(
+                    name="notes", uri="file:///notes", description="Notes", mimeType="text/plain",
+                )], nextCursor=None)
+
+            async def read_resource(self, uri):
+                return SimpleNamespace(contents=[SimpleNamespace(text="resource body")])
+
+            async def list_prompts(self, cursor=None):
+                return SimpleNamespace(prompts=[SimpleNamespace(
+                    name="brief", description="Brief", arguments=[],
+                )], nextCursor=None)
+
+            async def get_prompt(self, name, arguments=None):
+                message = SimpleNamespace(content=[SimpleNamespace(type="text", text="prompt body")])
+                return SimpleNamespace(messages=[message])
+
+        session = FakeSession()
+        self.assertIn(
+            '"uri": "file:///notes"',
+            await mcp_tools.call_tool(mcp_tools.ActiveTool(session, "remote", "list_resources", "list_resources"), {}),
+        )
+        self.assertEqual(
+            await mcp_tools.call_tool(mcp_tools.ActiveTool(session, "remote", "read_resource", "read_resource"),
+                                      {"uri": "file:///notes"}),
+            "resource body",
+        )
+        self.assertIn(
+            '"name": "brief"',
+            await mcp_tools.call_tool(mcp_tools.ActiveTool(session, "remote", "list_prompts", "list_prompts"), {}),
+        )
+        self.assertEqual(
+            await mcp_tools.call_tool(mcp_tools.ActiveTool(session, "remote", "get_prompt", "get_prompt"),
+                                      {"name": "brief"}),
+            "prompt body",
+        )
 
     async def test_tools_are_loaded_on_demand_and_dispatched_via_native_loop(self):
         with tempfile.TemporaryDirectory() as directory:
