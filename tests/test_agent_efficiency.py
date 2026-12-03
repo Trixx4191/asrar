@@ -237,6 +237,68 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
             {"path": "/mnt/sda5/Agent 01/asrar/README.md"},
         )
 
+    async def test_local_embedded_read_tool_runs_and_returns_its_result(self):
+        model = {"id": "local-test", "provider": "local-llama", "display_name": "Local test"}
+        decision = SimpleNamespace(
+            selected_model_key="local-test", selected_model=model, fallback_chain=[],
+            reason="local test", task_type="general",
+        )
+        from providers.compatible import CompatibleProvider
+
+        provider = CompatibleProvider()
+        provider.name = "local-llama"
+        provider.is_available = lambda: True
+        requests = []
+        tool_text = (
+            "I'll inspect that folder now.\n"
+            '```json\n{"name":"list_dir","arguments":{"path":"/mnt/sda5/dig/tara"}}\n```'
+        )
+
+        async def stream_complete(**kwargs):
+            requests.append(kwargs)
+            if len(requests) == 1:
+                text = tool_text
+                response = ProviderResponse(text, model["id"], "local-llama")
+            else:
+                text = "The folder contains main.py."
+                response = ProviderResponse(text, model["id"], "local-llama")
+            yield {"type": "token", "text": text}
+            yield {"type": "done", "response": response}
+
+        provider.stream_complete = stream_complete
+        patches = ExitStack()
+        patches.enter_context(patch.object(agent, "route_async", AsyncMock(return_value=decision)))
+        patches.enter_context(patch.object(agent, "load_registry", return_value={"models": {"local-test": model}}))
+        patches.enter_context(patch.object(agent, "get_provider", return_value=provider))
+        patches.enter_context(patch.object(agent.skill_catalog, "prompt_context", return_value=("", [])))
+        patches.enter_context(patch.object(agent, "_log"))
+        patches.enter_context(patch.object(orchestrator, "is_available", return_value=True))
+        patches.enter_context(patch.object(orchestrator, "record_success"))
+        execute = AsyncMock(return_value="main.py\n")
+        patches.enter_context(patch.object(agent, "_call_tool", execute))
+
+        with patches:
+            events = [event async for event in agent.run_task_stream("/mnt/sda5/dig/tara")]
+
+        execute.assert_awaited_once_with(
+            "list_dir", {"path": "/mnt/sda5/dig/tara"}, conversation_id=None,
+        )
+        self.assertIsNone(requests[0].get("tool_choice"))
+        self.assertTrue(any(event.get("tool_result") == "list_dir" for event in events))
+        self.assertEqual(events[-1]["response"], "The folder contains main.py.")
+
+    def test_unforced_local_embedded_calls_cannot_run_mutating_tools(self):
+        tool_schemas = agent.TOOL_SCHEMAS
+        command = 'I could install this: {"name":"pip_install","arguments":{"package":"demo"}}'
+
+        self.assertIsNone(agent._recover_local_text_tool_call(
+            command, tool_schemas, force_tool_call=False,
+        ))
+        self.assertEqual(
+            agent._recover_local_text_tool_call(command, tool_schemas, force_tool_call=True)["name"],
+            "pip_install",
+        )
+
     async def test_local_text_responses_keep_streaming_and_unknown_tool_json_stays_text(self):
         async def stream(**kwargs):
             yield {"type": "token", "text": "Hello."}

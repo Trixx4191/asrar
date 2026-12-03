@@ -1194,17 +1194,9 @@ async def _llm_call_with_tools(provider, model_id, messages, system, provider_na
         if tool_choice is not None:
             completion_args["tool_choice"] = tool_choice
         response = await provider.complete(**completion_args)
-        if (
-            provider_name == "local-llama" and tool_choice == "required"
-            and response.success and not response.tool_calls
-        ):
-            available_tools = {
-                item["function"]["name"] for item in tools
-                if isinstance(item, dict) and isinstance(item.get("function"), dict)
-                and isinstance(item["function"].get("name"), str)
-            }
-            pseudo_call = _parse_local_text_tool_call(
-                response.content or "", available_tools, allow_embedded=True,
+        if provider_name == "local-llama" and response.success and not response.tool_calls:
+            pseudo_call = _recover_local_text_tool_call(
+                response.content or "", tools, force_tool_call=tool_choice == "required",
             )
             if pseudo_call:
                 response.content = ""
@@ -1287,6 +1279,19 @@ def _parse_local_text_tool_call(
     return None
 
 
+def _recover_local_text_tool_call(
+    content: str, tools: list[dict], *, force_tool_call: bool,
+) -> dict | None:
+    available_tools = {
+        item["function"]["name"] for item in tools
+        if isinstance(item, dict) and isinstance(item.get("function"), dict)
+        and isinstance(item["function"].get("name"), str)
+    }
+    if not force_tool_call:
+        available_tools &= orchestrator.READ_ONLY_TOOLS
+    return _parse_local_text_tool_call(content, available_tools, allow_embedded=True)
+
+
 async def _stream_provider(provider, *, messages, system, tool_choice=None, **kwargs):
     system = _tool_choice_system(system, tool_choice)
     state = runtime_mgr.current()
@@ -1351,8 +1356,8 @@ async def _stream_provider(provider, *, messages, system, tool_choice=None, **kw
                     content = response.content or "".join(
                         token.get("text", "") for token in pending_tokens
                     )
-                    pseudo_call = _parse_local_text_tool_call(
-                        content, available_tools, allow_embedded=force_tool_call,
+                    pseudo_call = _recover_local_text_tool_call(
+                        content, tools, force_tool_call=force_tool_call,
                     )
                     if pseudo_call:
                         response.content = ""
