@@ -1,0 +1,732 @@
+"""On-demand MCP clients for stdio and remote transports."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import AsyncExitStack
+from dataclasses import dataclass
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import tempfile
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+from core.tool_catalog import ToolCatalog
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = ROOT / "config" / "mcp_servers.json"
+AUTH_PATH = ROOT / "data" / "mcp_auth"
+_SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$")
+_ENV_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_logger = logging.getLogger("asrar.mcp")
+_auth_flows: dict[str, dict] = {}
+
+
+class MCPConfigurationError(ValueError):
+    """The local MCP server configuration is invalid."""
+
+
+class MCPAuthorizationError(RuntimeError):
+    """An MCP server requires an explicit OAuth authorization."""
+
+
+@dataclass
+class ActiveTool:
+    session: object
+    server_name: str
+    tool_name: str
+    operation: str = "tool"
+
+
+class MCPTokenStorage:
+    """Small, permission-restricted storage implementing the MCP SDK token protocol."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def _read(self) -> dict:
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, json.JSONDecodeError) as exc:
+            raise MCPConfigurationError("Stored MCP authorization data is unreadable.") from exc
+
+    def _write(self, value: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            self.path.parent.chmod(0o700)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=self.path.parent, delete=False,
+            ) as handle:
+                temporary = Path(handle.name)
+                if os.name != "nt":
+                    os.chmod(temporary, 0o600)
+                json.dump(value, handle)
+                handle.write("\n")
+            os.replace(temporary, self.path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    async def get_tokens(self):
+        from mcp.shared.auth import OAuthToken
+        value = self._read().get("tokens")
+        return OAuthToken.model_validate(value) if value else None
+
+    async def set_tokens(self, tokens) -> None:
+        value = self._read()
+        value["tokens"] = tokens.model_dump(mode="json")
+        self._write(value)
+
+    async def get_client_info(self):
+        from mcp.shared.auth import OAuthClientInformationFull
+        value = self._read().get("client_info")
+        return OAuthClientInformationFull.model_validate(value) if value else None
+
+    async def set_client_info(self, client_info) -> None:
+        value = self._read()
+        value["client_info"] = client_info.model_dump(mode="json")
+        self._write(value)
+
+    def delete(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+
+def _token_storage(server_name: str) -> MCPTokenStorage:
+    digest = hashlib.sha256(server_name.encode()).hexdigest()
+    return MCPTokenStorage(AUTH_PATH / f"{digest}.json")
+
+
+def _read_config_document(path: Path | None = None) -> dict:
+    path = path or CONFIG_PATH
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {"mcpServers": {}}
+    except OSError as exc:
+        raise MCPConfigurationError(f"Cannot read {path}: {exc}") from exc
+    if len(raw) > 65536:
+        raise MCPConfigurationError("MCP configuration exceeds 64 KiB")
+    try:
+        config = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise MCPConfigurationError(f"Invalid JSON in {path}: {exc.msg}") from exc
+    if not isinstance(config, dict) or set(config) != {"mcpServers"}:
+        raise MCPConfigurationError('MCP configuration must contain only an "mcpServers" object')
+    if not isinstance(config["mcpServers"], dict):
+        raise MCPConfigurationError('"mcpServers" must be an object')
+    return config
+
+
+def _write_config_document(config: dict, path: Path | None = None) -> None:
+    path = path or CONFIG_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            json.dump(config, handle, indent=2)
+            handle.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def list_server_configs() -> list[dict]:
+    """Return display-safe summaries without exposing arguments or secret values."""
+    servers = _read_config_document()["mcpServers"]
+    result = []
+    for name, item in sorted(servers.items()):
+        if not isinstance(name, str) or not _SERVER_NAME.fullmatch(name) or not isinstance(item, dict):
+            raise MCPConfigurationError("MCP configuration contains an invalid server entry")
+        result.append({
+            "name": name,
+            "transport": item.get("transport", "stdio"),
+            "url": item.get("url"),
+            "auth": item.get("auth", "none"),
+            "environment_keys": sorted(
+                key for key in (item.get("env", {}) if isinstance(item.get("env", {}), dict) else {})
+                if isinstance(key, str)
+            ) + ([item["token_env"]] if isinstance(item.get("token_env"), str) else []),
+        })
+    return result
+
+
+def _validate_remote_url(url: str) -> str:
+    if not isinstance(url, str) or len(url) > 2048:
+        raise MCPConfigurationError("Remote MCP URL must be a valid HTTP(S) URL.")
+    parsed = urlsplit(url)
+    local_hosts = {"localhost", "127.0.0.1", "::1"}
+    if (
+        parsed.scheme not in {"https", "http"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or (parsed.scheme != "https" and parsed.hostname not in local_hosts)
+    ):
+        raise MCPConfigurationError("Remote MCP servers must use HTTPS (HTTP is allowed for localhost only).")
+    return url
+
+
+def add_server(
+    name: str,
+    command: str | None = None,
+    args: list[str] | None = None,
+    environment_keys: list[str] | None = None,
+    cwd: str | None = None,
+    *,
+    transport: str = "stdio",
+    url: str | None = None,
+    auth: str = "none",
+    token_env: str | None = None,
+) -> None:
+    if not isinstance(name, str) or not _SERVER_NAME.fullmatch(name):
+        raise MCPConfigurationError("Server name must use letters, numbers, underscores, or hyphens.")
+    if transport not in {"stdio", "streamable_http", "sse"}:
+        raise MCPConfigurationError("Transport must be stdio, streamable_http, or sse.")
+    if auth not in {"none", "oauth", "bearer_env"}:
+        raise MCPConfigurationError("Authentication must be none, oauth, or bearer_env.")
+    item: dict = {"transport": transport, "auth": auth}
+    if transport == "stdio":
+        if not isinstance(command, str) or not command.strip():
+            raise MCPConfigurationError("Server command cannot be empty.")
+        args = [] if args is None else args
+        environment_keys = [] if environment_keys is None else environment_keys
+        if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+            raise MCPConfigurationError("Server arguments must be a list of strings.")
+        if not isinstance(environment_keys, list) or not all(
+            isinstance(key, str) and _ENV_NAME.fullmatch(key) for key in environment_keys
+        ):
+            raise MCPConfigurationError("Environment entries must be valid variable names.")
+        if len(set(environment_keys)) != len(environment_keys):
+            raise MCPConfigurationError("Environment variable names must be unique.")
+        if cwd is not None and not isinstance(cwd, str):
+            raise MCPConfigurationError("Working directory must be a path string.")
+        if cwd and not Path(cwd).expanduser().is_dir():
+            raise MCPConfigurationError("Working directory must be an existing folder.")
+        item.update({
+            "command": command.strip(),
+            "args": args,
+            "env": {key: f"${{{key}}}" for key in environment_keys},
+        })
+        if cwd:
+            item["cwd"] = str(Path(cwd).expanduser().resolve())
+    else:
+        item["url"] = _validate_remote_url(url or "")
+        if auth == "bearer_env":
+            if not isinstance(token_env, str) or not _ENV_NAME.fullmatch(token_env):
+                raise MCPConfigurationError("Bearer authentication requires an environment variable name.")
+            item["token_env"] = token_env
+        elif token_env:
+            raise MCPConfigurationError("A token environment variable is only used with bearer authentication.")
+    config = _read_config_document()
+    if name in config["mcpServers"]:
+        raise FileExistsError(f"MCP server {name!r} already exists.")
+    config["mcpServers"][name] = item
+    _write_config_document(config)
+
+
+def remove_server(name: str) -> None:
+    config = _read_config_document()
+    if name not in config["mcpServers"]:
+        raise FileNotFoundError(f"MCP server {name!r} was not found.")
+    del config["mcpServers"][name]
+    _write_config_document(config)
+    flow = _auth_flows.pop(name, None)
+    if flow and flow.get("task") and not flow["task"].done():
+        flow["task"].cancel()
+    _token_storage(name).delete()
+
+
+def _read_servers(path: Path | None = None) -> dict[str, dict]:
+    servers = _read_config_document(path)["mcpServers"]
+    validated = {}
+    for name, item in servers.items():
+        if not isinstance(name, str) or not _SERVER_NAME.fullmatch(name) or not isinstance(item, dict):
+            raise MCPConfigurationError("MCP configuration contains an invalid server entry")
+        transport = item.get("transport", "stdio")
+        auth = item.get("auth", "none")
+        if transport not in {"stdio", "streamable_http", "sse"}:
+            raise MCPConfigurationError(f"MCP server {name!r} has an unsupported transport")
+        if auth not in {"none", "oauth", "bearer_env"}:
+            raise MCPConfigurationError(f"MCP server {name!r} has an unsupported authentication method")
+        allowed = (
+            {"command", "args", "env", "cwd", "transport", "auth"}
+            if transport == "stdio"
+            else {"url", "transport", "auth", "token_env"}
+        )
+        if set(item) - allowed:
+            raise MCPConfigurationError(f"MCP server {name!r} has unsupported fields")
+        if transport == "stdio":
+            if auth != "none":
+                raise MCPConfigurationError(f"MCP server {name!r}: stdio does not use HTTP authentication")
+            command = item.get("command")
+            args = item.get("args", [])
+            env = item.get("env", {})
+            cwd = item.get("cwd")
+            if not isinstance(command, str) or not command.strip():
+                raise MCPConfigurationError(f"MCP server {name!r} needs a non-empty command")
+            if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+                raise MCPConfigurationError(f"MCP server {name!r} args must be a list of strings")
+            if not isinstance(env, dict) or not all(
+                isinstance(key, str) and isinstance(value, str) for key, value in env.items()
+            ):
+                raise MCPConfigurationError(f"MCP server {name!r} env must contain string values")
+            resolved_env = {}
+            for key, value in env.items():
+                match = _ENV_REFERENCE.fullmatch(value)
+                if match:
+                    variable = match.group(1)
+                    if variable not in os.environ:
+                        raise MCPConfigurationError(
+                            f"MCP server {name!r} references unset environment variable {variable}"
+                        )
+                    value = os.environ[variable]
+                resolved_env[key] = value
+            if cwd is not None and not isinstance(cwd, str):
+                raise MCPConfigurationError(f"MCP server {name!r} cwd must be a path string")
+            resolved_cwd = None
+            if cwd:
+                resolved_cwd = str(Path(cwd).expanduser().resolve())
+                if not Path(resolved_cwd).is_dir():
+                    raise MCPConfigurationError(f"MCP server {name!r} cwd is not a directory")
+            validated[name] = {
+                "transport": transport, "auth": auth, "command": command,
+                "args": args, "env": resolved_env or None, "cwd": resolved_cwd,
+            }
+            continue
+
+        url = _validate_remote_url(item.get("url", ""))
+        headers = {}
+        if auth == "bearer_env":
+            token_env = item.get("token_env")
+            if not isinstance(token_env, str) or not _ENV_NAME.fullmatch(token_env):
+                raise MCPConfigurationError(f"MCP server {name!r} needs a valid token_env")
+            token = os.environ.get(token_env)
+            if not token:
+                raise MCPConfigurationError(f"MCP server {name!r} references unset environment variable {token_env}")
+            headers["Authorization"] = f"Bearer {token}"
+        elif "token_env" in item:
+            raise MCPConfigurationError(f"MCP server {name!r} token_env requires bearer_env authentication")
+        validated[name] = {"transport": transport, "auth": auth, "url": url, "headers": headers}
+    return validated
+
+
+def _exposed_name(server_name: str, tool_name: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", f"mcp_{server_name}_{tool_name}")
+    if len(safe) <= 64:
+        return safe
+    suffix = hashlib.sha256(f"{server_name}\0{tool_name}".encode()).hexdigest()[:8]
+    return f"{safe[:55]}_{suffix}"
+
+
+def _tool_schema(server_name: str, tool) -> dict | None:
+    name = getattr(tool, "name", None)
+    if not isinstance(name, str) or not name:
+        return None
+    description = getattr(tool, "description", None) or f"Tool provided by MCP server {server_name}."
+    parameters = getattr(tool, "inputSchema", None)
+    if not isinstance(parameters, dict) or parameters.get("type") != "object":
+        parameters = {"type": "object", "properties": {}}
+    return {
+        "type": "function",
+        "function": {
+            "name": _exposed_name(server_name, name),
+            "description": f"[MCP: {server_name}] {description}",
+            "parameters": parameters,
+        },
+    }
+
+
+def _utility_schema(server_name: str, operation: str) -> dict:
+    descriptions = {
+        "list_resources": "List resources available from this MCP server.",
+        "read_resource": "Read an MCP resource by its URI. Use a URI returned by list_resources.",
+        "list_prompts": "List prompt templates available from this MCP server.",
+        "get_prompt": "Render an MCP prompt template by name and string arguments.",
+    }
+    schemas = {
+        "list_resources": {"type": "object", "properties": {"cursor": {"type": "string"}}},
+        "read_resource": {
+            "type": "object", "properties": {"uri": {"type": "string"}},
+            "required": ["uri"],
+        },
+        "list_prompts": {"type": "object", "properties": {"cursor": {"type": "string"}}},
+        "get_prompt": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "arguments": {"type": "object", "additionalProperties": {"type": "string"}},
+            },
+            "required": ["name"],
+        },
+    }
+    return {
+        "type": "function",
+        "function": {
+            "name": _exposed_name(server_name, operation),
+            "description": f"[MCP: {server_name}] {descriptions[operation]}",
+            "parameters": schemas[operation],
+        },
+    }
+
+
+def _append_text(value: str, text: str, maximum: int = 100_000) -> str:
+    remaining = maximum - len(value)
+    if remaining <= 0:
+        return value
+    if len(text) > remaining:
+        return value + text[:remaining] + "\n[Output truncated]"
+    return value + text
+
+
+async def _open_session(
+    state, stack: AsyncExitStack, server_name: str, config: dict, *, auth=None,
+):
+    from mcp import ClientSession, StdioServerParameters
+    if config["transport"] == "stdio":
+        from mcp.client.stdio import stdio_client
+        params = StdioServerParameters(
+            command=config["command"], args=config["args"],
+            env=config["env"], cwd=config["cwd"],
+        )
+        read_stream, write_stream = await stack.enter_async_context(stdio_client(params))
+    elif config["transport"] == "streamable_http":
+        from mcp.client.streamable_http import streamablehttp_client
+        read_stream, write_stream, _ = await stack.enter_async_context(
+            streamablehttp_client(config["url"], headers=config["headers"], auth=auth)
+        )
+    else:
+        from mcp.client.sse import sse_client
+        read_stream, write_stream = await stack.enter_async_context(
+            sse_client(config["url"], headers=config["headers"], auth=auth)
+        )
+    return await stack.enter_async_context(ClientSession(read_stream, write_stream))
+
+
+async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
+    from mcp.client.auth.oauth2 import OAuthClientProvider
+    from mcp.shared.auth import OAuthClientMetadata
+
+    storage = _token_storage(server_name)
+    client_info = await storage.get_client_info()
+    callback_server = None
+    authorization_url = asyncio.get_running_loop().create_future()
+    callback_result = asyncio.get_running_loop().create_future()
+    if client_info and client_info.redirect_uris:
+        redirect_uri = str(client_info.redirect_uris[0])
+        parsed = urlsplit(redirect_uri)
+        port = parsed.port
+        if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.path != "/oauth/callback" or not port:
+            raise MCPConfigurationError("Saved MCP OAuth redirect URI is invalid.")
+    elif interactive:
+        redirect_uri = ""
+        port = 0
+    else:
+        raise MCPAuthorizationError("Authorize this MCP server in Settings before using it.")
+
+    async def receive_callback(reader, writer):
+        try:
+            line = await asyncio.wait_for(reader.readline(), timeout=10)
+            parts = line.decode("ascii", "replace").strip().split(" ")
+            target = parts[1] if len(parts) >= 2 and parts[0] == "GET" else ""
+            parsed_target = urlsplit(target)
+            query = parse_qs(parsed_target.query)
+            if parsed_target.path != "/oauth/callback":
+                status, body = "404 Not Found", "Not found"
+            elif query.get("error"):
+                callback_result.set_exception(MCPAuthorizationError("OAuth authorization was declined."))
+                status, body = "400 Bad Request", "Authorization was not completed. You may close this tab."
+            elif query.get("code") and query.get("state"):
+                if not callback_result.done():
+                    callback_result.set_result((query["code"][0], query["state"][0]))
+                status, body = "200 OK", "Asrar authorization complete. You may close this tab."
+            else:
+                status, body = "400 Bad Request", "Invalid authorization response."
+            encoded = body.encode()
+            writer.write(
+                f"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                f"Content-Length: {len(encoded)}\r\nConnection: close\r\n\r\n".encode() + encoded
+            )
+            await writer.drain()
+        except (OSError, asyncio.TimeoutError):
+            pass
+        finally:
+            writer.close()
+
+    if interactive and not client_info:
+        callback_server = await asyncio.start_server(receive_callback, "127.0.0.1", 0)
+        port = callback_server.sockets[0].getsockname()[1]
+        redirect_uri = f"http://127.0.0.1:{port}/oauth/callback"
+    elif interactive:
+        callback_server = await asyncio.start_server(receive_callback, "127.0.0.1", port)
+
+    async def redirect_handler(url: str):
+        flow = _auth_flows.get(server_name)
+        if flow is not None:
+            flow["authorization_url"] = url
+            flow["status"] = "awaiting_authorization"
+        if not authorization_url.done():
+            authorization_url.set_result(url)
+
+    async def callback_handler():
+        if not interactive:
+            raise MCPAuthorizationError("OAuth authorization is required; use the Authorize button in Settings.")
+        return await asyncio.wait_for(callback_result, timeout=300)
+
+    metadata = OAuthClientMetadata(
+        redirect_uris=[redirect_uri],
+        token_endpoint_auth_method="none",
+        client_name="Asrar",
+    )
+    provider = OAuthClientProvider(
+        server_url=config["url"],
+        client_metadata=metadata,
+        storage=storage,
+        redirect_handler=redirect_handler,
+        callback_handler=callback_handler,
+        timeout=300,
+    )
+    return provider, callback_server, authorization_url
+
+
+async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None = None) -> None:
+    """Connect configured servers, register tools/resources/prompts, retain sessions per task."""
+    servers = _read_servers()
+    if server_name is not None:
+        if server_name not in servers:
+            raise MCPConfigurationError(f"MCP server {server_name!r} was not found.")
+        servers = {server_name: servers[server_name]}
+    if not servers:
+        state.mcp_status.append({"server": None, "status": "not_configured"})
+        return
+    try:
+        import mcp
+    except ImportError as exc:
+        raise RuntimeError("The MCP Python SDK is missing; install the project requirements.") from exc
+
+    schemas, active_tools = [], {}
+    seen_names = state.catalog.known_tool_names
+    for current_name, config in servers.items():
+        callback_server = None
+        try:
+            auth = None
+            if config["auth"] == "oauth":
+                auth, callback_server, _ = await _oauth_provider(current_name, config)
+            elif config["auth"] == "bearer_env":
+                if not config["headers"]:
+                    raise MCPAuthorizationError("Set the configured bearer-token environment variable.")
+            session = await _open_session(state, stack, current_name, config, auth=auth)
+            await asyncio.wait_for(session.initialize(), timeout=20)
+            capabilities = session.get_server_capabilities()
+            tool_count = resource_count = prompt_count = 0
+            if capabilities and capabilities.tools is not None:
+                listed = await asyncio.wait_for(session.list_tools(), timeout=20)
+                for tool in listed.tools:
+                    schema = _tool_schema(current_name, tool)
+                    if schema is None:
+                        continue
+                    exposed_name = schema["function"]["name"]
+                    if exposed_name in seen_names:
+                        continue
+                    seen_names.add(exposed_name)
+                    schemas.append(schema)
+                    active_tools[exposed_name] = ActiveTool(session, current_name, tool.name)
+                    tool_count += 1
+            for capability, operation in ((getattr(capabilities, "resources", None), "list_resources"),
+                                          (getattr(capabilities, "prompts", None), "list_prompts")):
+                if capability is None:
+                    continue
+                for name in (operation, "read_resource" if operation == "list_resources" else "get_prompt"):
+                    schema = _utility_schema(current_name, name)
+                    exposed_name = schema["function"]["name"]
+                    if exposed_name in seen_names:
+                        continue
+                    seen_names.add(exposed_name)
+                    schemas.append(schema)
+                    active_tools[exposed_name] = ActiveTool(session, current_name, name, name)
+                if operation == "list_resources":
+                    resource_count = 1
+                else:
+                    prompt_count = 1
+            state.mcp_status.append({
+                "server": current_name, "status": "connected", "tools": tool_count,
+                "resources": resource_count, "prompts": prompt_count,
+            })
+        except MCPAuthorizationError as exc:
+            state.mcp_status.append({
+                "server": current_name, "status": "authorization_required",
+                "reason": type(exc).__name__,
+            })
+        except Exception as exc:
+            _logger.warning("MCP server %s unavailable (%s)", current_name, type(exc).__name__)
+            state.mcp_status.append({
+                "server": current_name, "status": "unavailable", "reason": type(exc).__name__,
+            })
+        finally:
+            if callback_server is not None:
+                callback_server.close()
+                await callback_server.wait_closed()
+    state.external_tools.update(active_tools)
+    state.catalog.add_dynamic_tools("mcp", schemas)
+
+
+def _format_content(content) -> str:
+    lines = []
+    for item in content or []:
+        text = getattr(item, "text", None)
+        if isinstance(text, str):
+            lines.append(text)
+        elif getattr(item, "type", None) == "resource":
+            embedded = getattr(item, "resource", None)
+            embedded_text = getattr(embedded, "text", None)
+            lines.append(embedded_text if isinstance(embedded_text, str) else "[Embedded binary resource omitted]")
+        else:
+            lines.append(f"[MCP {getattr(item, 'type', 'content')} content omitted]")
+    return "\n".join(lines)
+
+
+async def call_tool(active: ActiveTool, arguments: dict) -> str:
+    if active.operation == "tool":
+        result = await active.session.call_tool(active.tool_name, arguments)
+        output = _format_content(getattr(result, "content", []))
+        structured = getattr(result, "structuredContent", None)
+        if structured is not None and not output:
+            output = json.dumps(structured, ensure_ascii=False, default=str)
+        output = output or "(MCP tool returned no content)"
+        if getattr(result, "isError", False):
+            output = f"Error: MCP tool {active.server_name}/{active.tool_name} failed:\n{output}"
+        return output[:100_000] + ("\n[Output truncated]" if len(output) > 100_000 else "")
+    if active.operation == "list_resources":
+        result = await active.session.list_resources(cursor=arguments.get("cursor"))
+        resources = [{
+            "name": item.name, "uri": str(item.uri), "description": item.description,
+            "mimeType": item.mimeType,
+        } for item in result.resources]
+        return json.dumps({"resources": resources, "nextCursor": result.nextCursor}, ensure_ascii=False)
+    if active.operation == "read_resource":
+        from pydantic import AnyUrl
+        result = await active.session.read_resource(AnyUrl(arguments["uri"]))
+        rendered = []
+        for item in result.contents:
+            text = getattr(item, "text", None)
+            if isinstance(text, str):
+                rendered.append(text)
+            else:
+                rendered.append(f"[Binary resource omitted; MIME type: {getattr(item, 'mimeType', 'unknown')}]")
+        return "\n".join(rendered)[:100_000]
+    if active.operation == "list_prompts":
+        result = await active.session.list_prompts(cursor=arguments.get("cursor"))
+        prompts = [{
+            "name": item.name, "description": item.description,
+            "arguments": [
+                {"name": arg.name, "required": arg.required, "description": arg.description}
+                for arg in item.arguments or []
+            ],
+        } for item in result.prompts]
+        return json.dumps({"prompts": prompts, "nextCursor": result.nextCursor}, ensure_ascii=False)
+    if active.operation == "get_prompt":
+        result = await active.session.get_prompt(arguments["name"], arguments.get("arguments"))
+        return _format_content([message.content for message in result.messages])[:100_000]
+    raise ValueError(f"Unknown MCP operation: {active.operation}")
+
+
+async def test_server(name: str) -> dict:
+    servers = _read_servers()
+    if name not in servers:
+        raise FileNotFoundError(f"MCP server {name!r} was not found.")
+    state = SimpleNamespace(catalog=ToolCatalog([]), external_tools={}, mcp_status=[])
+    async with AsyncExitStack() as stack:
+        await connect_tools(state, stack, server_name=name)
+    status = next((item for item in state.mcp_status if item.get("server") == name), None)
+    if status is None:
+        raise FileNotFoundError(f"MCP server {name!r} was not found.")
+    return {
+        "status": status["status"], "reason": status.get("reason"),
+        "tools": sorted(
+            tool.tool_name for tool in state.external_tools.values()
+            if tool.operation == "tool"
+        ),
+        "resources": status.get("resources", 0),
+        "prompts": status.get("prompts", 0),
+    }
+
+
+async def authorize_server(name: str) -> dict:
+    config = _read_servers().get(name)
+    if config is None:
+        raise FileNotFoundError(f"MCP server {name!r} was not found.")
+    if config["auth"] != "oauth":
+        raise MCPConfigurationError("OAuth authorization is only available for OAuth-configured servers.")
+    current = _auth_flows.get(name)
+    if current and current["status"] in {"pending", "awaiting_authorization"}:
+        return {"status": current["status"]}
+    flow = {"status": "pending", "authorization_url": None, "reason": None}
+    _auth_flows[name] = flow
+    flow["task"] = asyncio.create_task(_run_authorization(name, config, flow))
+    return {"status": "pending"}
+
+
+async def _run_authorization(name: str, config: dict, flow: dict) -> None:
+    callback_server = None
+    try:
+        auth, callback_server, authorization_url = await _oauth_provider(name, config, interactive=True)
+        async with AsyncExitStack() as stack:
+            session = await _open_session(None, stack, name, config, auth=auth)
+            await asyncio.wait_for(session.initialize(), timeout=300)
+            await asyncio.wait_for(session.list_tools(), timeout=20)
+        if flow["status"] == "pending":
+            flow["status"] = "authorized"
+    except asyncio.CancelledError:
+        flow["status"] = "cancelled"
+        raise
+    except Exception as exc:
+        flow["status"] = "error"
+        flow["reason"] = type(exc).__name__
+        _logger.warning("MCP OAuth authorization for %s failed (%s)", name, type(exc).__name__)
+    finally:
+        if callback_server is not None:
+            callback_server.close()
+            await callback_server.wait_closed()
+
+
+async def authorization_status(name: str) -> dict:
+    config = _read_servers().get(name)
+    if config is None:
+        raise FileNotFoundError(f"MCP server {name!r} was not found.")
+    flow = _auth_flows.get(name)
+    if flow:
+        return {
+            "status": flow["status"],
+            "authorization_url": flow.get("authorization_url"),
+            "reason": flow.get("reason"),
+        }
+    if config["auth"] == "oauth" and await _token_storage(name).get_tokens():
+        return {"status": "authorized", "authorization_url": None, "reason": None}
+    return {"status": "not_authorized", "authorization_url": None, "reason": None}
+
+
+def cancel_authorization(name: str) -> None:
+    flow = _auth_flows.get(name)
+    if flow is None:
+        return
+    task = flow.get("task")
+    if task and not task.done():
+        task.cancel()
+    flow["status"] = "cancelled"
+
+
+def revoke_authorization(name: str) -> None:
+    _token_storage(name).delete()
+    _auth_flows.pop(name, None)
