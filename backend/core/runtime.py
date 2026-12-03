@@ -88,7 +88,9 @@ class TaskRuntime:
             "context_chars_saved": self.context_chars_saved,
             "tool_schema_chars": self.tool_schema_chars,
             "active_tools": len(self.catalog.schemas),
-            "active_mcp_tools": len(self.external_tools),
+            "active_mcp_tools": sum(
+                item.operation == "tool" for item in self.external_tools.values()
+            ),
             "mcp_servers": sum(item.get("status") == "connected" for item in self.mcp_status),
             "model_ms": round(self.model_ms, 2),
             "total_ms": round((time.perf_counter() - self.started_at) * 1000, 2),

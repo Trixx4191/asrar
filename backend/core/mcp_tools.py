@@ -634,7 +634,7 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
     if active.operation == "get_prompt":
         result = await active.session.get_prompt(arguments["name"], arguments.get("arguments"))
         return "\n".join(
-            _format_content([message.content]) for message in result.messages
+            _format_content(message.content) for message in result.messages
         )[:100_000]
     raise ValueError(f"Unknown MCP operation: {active.operation}")
 

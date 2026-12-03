@@ -157,6 +157,9 @@ class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
 
         class FakeSession:
+            def __init__(self, *_):
+                pass
+
             async def __aenter__(self):
                 return self
 
