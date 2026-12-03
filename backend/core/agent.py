@@ -1395,10 +1395,6 @@ async def _run_task(
     to plain per-call routing (e.g. for standalone/CLI use).
     """
     custom_instructions = load_preferences().instructions.strip()
-    system_prompt, requested_skills = _candidate_system_prompt("", user_input, custom_instructions)
-    if conversation_id:
-        for skill_name in requested_skills:
-            memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
     history = history or []
 
     # 1. Classify + route (hybrid + sticky when conversation exists)
@@ -1429,6 +1425,9 @@ async def _run_task(
     system_prompt, requested_skills = _candidate_system_prompt(
         decision.selected_model.get("provider", ""), user_input, custom_instructions,
     )
+    if conversation_id:
+        for skill_name in requested_skills:
+            memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
     compact = await context_mgr.compact_history(history, conversation_id=conversation_id)
     compact_messages = list(compact.messages)
     registry = load_registry()
@@ -1532,9 +1531,7 @@ async def _run_task(
         model = registry["models"].get(model_key)
         if not model:
             continue
-        candidate_system_prompt, _ = _candidate_system_prompt(
-            model.get("provider", ""), user_input, custom_instructions,
-        )
+        candidate_system_prompt = system_prompt if model_key == decision.selected_model_key else None
         _configure_task_tools(state, decision.task_type, model.get("provider", ""), reset=True)
         try:
             provider = get_provider(model["provider"], model=model)
@@ -1549,6 +1546,10 @@ async def _run_task(
         if local_error:
             last_error = f"{model['display_name']}: {local_error}"
             continue
+        if candidate_system_prompt is None:
+            candidate_system_prompt, _ = _candidate_system_prompt(
+                model.get("provider", ""), user_input, custom_instructions,
+            )
 
         attempt_messages = (
             _local_context_history(compact_messages)
@@ -1784,10 +1785,6 @@ async def _run_task_stream(
     started_at = time.perf_counter()
     first_token_ms = None
     custom_instructions = load_preferences().instructions.strip()
-    system_prompt, requested_skills = _candidate_system_prompt("", user_input, custom_instructions)
-    if conversation_id:
-        for skill_name in requested_skills:
-            memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
     history = history or []
     hist_dicts = []
     for m in history:
@@ -1822,6 +1819,9 @@ async def _run_task_stream(
     system_prompt, requested_skills = _candidate_system_prompt(
         decision.selected_model.get("provider", ""), user_input, custom_instructions,
     )
+    if conversation_id:
+        for skill_name in requested_skills:
+            memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
     compact = await context_mgr.compact_history(history, conversation_id=conversation_id)
     compact_messages = list(compact.messages)
     registry = load_registry()
@@ -1854,9 +1854,12 @@ async def _run_task_stream(
             last_error = f"{model['display_name']}: {local_error}"
             continue
 
-        candidate_system_prompt, candidate_requested_skills = _candidate_system_prompt(
-            model.get("provider", ""), user_input, custom_instructions,
-        )
+        if model_key == decision.selected_model_key:
+            candidate_system_prompt, candidate_requested_skills = system_prompt, requested_skills
+        else:
+            candidate_system_prompt, candidate_requested_skills = _candidate_system_prompt(
+                model.get("provider", ""), user_input, custom_instructions,
+            )
         _configure_task_tools(state, decision.task_type, model.get("provider", ""), reset=True)
         provider = candidate_provider
         chosen_model = model

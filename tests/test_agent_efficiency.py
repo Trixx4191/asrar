@@ -92,6 +92,36 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(agent._tool_choice_for_iteration("coding", 1))
         self.assertIsNone(agent._tool_choice_for_iteration("coding", 0, sticky=True))
 
+    async def test_selected_model_system_prompt_is_built_once_on_both_paths(self):
+        model = {"id": "test", "provider": "test", "display_name": "Test model"}
+        for streamed in (False, True):
+            with self.subTest(streamed=streamed):
+                provider = SimpleNamespace(is_available=lambda: True)
+                response = ProviderResponse("Done.", model["id"], "test")
+
+                async def complete(**_kwargs):
+                    return response
+
+                async def stream_complete(**_kwargs):
+                    yield {"type": "token", "text": "Done."}
+                    yield {"type": "done", "response": response}
+
+                provider.complete = complete
+                if streamed:
+                    provider.stream_complete = stream_complete
+                patches = self._patch_agent(provider)
+                with patches, \
+                        patch.object(agent.skill_catalog, "prompt_context", return_value=("", [])), \
+                        patch.object(agent, "_candidate_system_prompt", wraps=agent._candidate_system_prompt) as build_prompt:
+                    if streamed:
+                        events = [event async for event in agent.run_task_stream("do the task")]
+                        self.assertEqual(events[-1]["response"], "Done.")
+                    else:
+                        result = await agent.run_task("do the task")
+                        self.assertEqual(result["response"], "Done.")
+
+                self.assertEqual(build_prompt.call_count, 1)
+
     async def test_local_shell_automation_requires_tool_then_allows_a_final_answer(self):
         model = {"id": "local-test", "provider": "local-llama", "display_name": "Local test"}
         decision = SimpleNamespace(
