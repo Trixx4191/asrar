@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit, urlunsplit
@@ -19,7 +20,15 @@ from core.tool_catalog import ToolCatalog
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = ROOT / "config" / "mcp_servers.json"
-AUTH_PATH = ROOT / "data" / "mcp_auth"
+if os.name == "nt":
+    _data_root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+elif sys.platform == "darwin":
+    _data_root = Path.home() / "Library" / "Application Support"
+else:
+    _data_root = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    if not _data_root.is_absolute():
+        _data_root = Path.home() / ".local" / "share"
+AUTH_PATH = _data_root / "Asrar" / "mcp_auth"
 _SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$")
 _ENV_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -455,7 +464,7 @@ async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
         redirect_uri = ""
         port = 0
     else:
-        raise MCPAuthorizationError("Authorize this MCP server in Settings before using it.")
+        raise MCPAuthorizationError("Authorize this MCP server on the MCP servers page before using it.")
 
     async def receive_callback(reader, writer):
         try:
@@ -502,7 +511,7 @@ async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
                 flow["url_ready"].set_result(url)
     async def callback_handler():
         if not interactive:
-            raise MCPAuthorizationError("OAuth authorization is required; use the Authorize button in Settings.")
+            raise MCPAuthorizationError("OAuth authorization is required; use Authorize on the MCP servers page.")
         return await asyncio.wait_for(callback_result, timeout=300)
 
     metadata = OAuthClientMetadata(
@@ -543,7 +552,7 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
             auth = None
             if config["auth"] == "oauth":
                 if not await _token_storage(current_name).get_tokens():
-                    raise MCPAuthorizationError("Authorize this MCP server in Settings before using it.")
+                    raise MCPAuthorizationError("Authorize this MCP server on the MCP servers page before using it.")
                 auth, callback_server = await _oauth_provider(current_name, config)
             elif config["auth"] == "bearer_env":
                 if not config["headers"]:

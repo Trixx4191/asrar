@@ -17,6 +17,14 @@ function lines(value) {
   return value.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
 }
 
+async function openAuthorizationPage(url) {
+  if (window.asrar?.openExternal) {
+    await window.asrar.openExternal(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export default function MCPServers() {
   const [servers, setServers] = useState([]);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -109,7 +117,7 @@ export default function MCPServers() {
       const result = await api(`/connections/mcp/${encodeURIComponent(name)}/authorize`, { method: "POST" });
       setAuthStatus(old => ({ ...old, [name]: result }));
       if (result.authorization_url) {
-        window.open(result.authorization_url, "_blank", "noopener,noreferrer");
+        await openAuthorizationPage(result.authorization_url);
       }
       for (let attempt = 0; attempt < 300; attempt += 1) {
         await new Promise(resolve => setTimeout(resolve, 1000));
@@ -117,7 +125,7 @@ export default function MCPServers() {
         setAuthStatus(old => ({ ...old, [name]: status }));
         if (status.authorization_url && !result.authorization_url) {
           result.authorization_url = status.authorization_url;
-          window.open(status.authorization_url, "_blank", "noopener,noreferrer");
+          await openAuthorizationPage(status.authorization_url);
         }
         if (!["pending", "awaiting_authorization"].includes(status.status)) break;
       }

@@ -129,10 +129,13 @@ shell). Local environment references use `${NAME}`; remote bearer auth uses a
 
 Remote OAuth is started explicitly from the MCP servers page. The SDK performs
 OAuth discovery, PKCE, and token refresh; the browser returns to a temporary
-loopback listener. Tokens and OAuth client metadata are stored locally under
-`data/mcp_auth` with owner-only permissions on Unix-like systems and are never
-returned by the local API. Remove a server or choose **Forget authorization**
-to delete its saved credentials. Use only servers you trust: MCP tools can
+loopback listener. Tokens and OAuth client metadata are stored in Asrār's
+per-user application-data directory (`%LOCALAPPDATA%\Asrar` on Windows,
+`~/Library/Application Support/Asrar` on macOS, or `$XDG_DATA_HOME/Asrar`
+with `~/.local/share/Asrar` as the Linux default). Files use owner-only
+permissions on Unix-like systems and are never returned by the local API.
+Remove a server or choose **Forget authorization** to delete its saved
+credentials. Use only servers you trust: MCP tools can
 perform actions as the authenticated user. MCP resources and prompts are made
 available to the agent as task-scoped tools when the server advertises them.
 Connections are opened on demand and closed when the task ends.

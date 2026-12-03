@@ -135,6 +135,28 @@ class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
                     removed = await client.delete("/connections/mcp/private", headers=headers)
                     self.assertEqual(removed.status_code, 200, removed.text)
 
+    async def test_remote_server_api_redacts_credentials_from_endpoint_summary(self):
+        app = FastAPI()
+        app.include_router(connections.router, prefix="/connections")
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "mcp.json"
+            with patch.object(mcp_tools, "CONFIG_PATH", config):
+                async with AsyncClient(
+                    transport=ASGITransport(app=app), base_url="http://testserver",
+                ) as client:
+                    headers = {"X-Asrar-Client": "desktop-v1"}
+                    created = await client.post("/connections/mcp", headers=headers, json={
+                        "name": "remote",
+                        "transport": "streamable_http",
+                        "url": "https://mcp.example/mcp?token=never-return-this",
+                        "auth": "bearer_env",
+                        "token_env": "MCP_ACCESS_TOKEN",
+                    })
+                    self.assertEqual(created.status_code, 200, created.text)
+                    self.assertIn("MCP_ACCESS_TOKEN", created.text)
+                    self.assertNotIn("never-return-this", created.text)
+                    self.assertIn("https://mcp.example/mcp", created.text)
+
     async def test_oauth_storage_round_trips_without_exposing_tokens(self):
         from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
         with tempfile.TemporaryDirectory() as directory:
@@ -153,6 +175,47 @@ class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("secret-access-token", saved)
             if sys.platform != "win32":
                 self.assertEqual(storage.path.stat().st_mode & 0o777, 0o600)
+
+    async def test_oauth_provider_uses_loopback_callback_and_api_hides_tokens(self):
+        from mcp.shared.auth import OAuthToken
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "mcp.json"
+            config.write_text(json.dumps({"mcpServers": {
+                "remote": {
+                    "transport": "streamable_http",
+                    "url": "https://mcp.example/mcp",
+                    "auth": "oauth",
+                },
+            }}))
+            auth_path = Path(directory) / "auth"
+            with patch.object(mcp_tools, "CONFIG_PATH", config), patch.object(mcp_tools, "AUTH_PATH", auth_path):
+                provider, callback_server = await mcp_tools._oauth_provider(
+                    "remote",
+                    {"url": "https://mcp.example/mcp"},
+                    interactive=True,
+                )
+                redirect_uri = str(provider.context.client_metadata.redirect_uris[0])
+                self.assertTrue(redirect_uri.startswith("http://127.0.0.1:"))
+                self.assertTrue(redirect_uri.endswith("/oauth/callback"))
+                callback_server.close()
+                await callback_server.wait_closed()
+
+                await mcp_tools._token_storage("remote").set_tokens(
+                    OAuthToken(access_token="never-return-this")
+                )
+                app = FastAPI()
+                app.include_router(connections.router, prefix="/connections")
+                async with AsyncClient(
+                    transport=ASGITransport(app=app), base_url="http://testserver",
+                ) as client:
+                    response = await client.get(
+                        "/connections/mcp/remote/authorization",
+                        headers={"X-Asrar-Client": "desktop-v1"},
+                    )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "authorized")
+        self.assertNotIn("never-return-this", response.text)
 
     async def test_remote_streamable_server_registers_tools_resources_and_prompts(self):
         from contextlib import asynccontextmanager
