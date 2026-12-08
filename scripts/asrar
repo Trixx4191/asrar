@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Asrār command line: scripts/asrar exec "task" | models | eval (see backend/cli.py)
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON="$ROOT/venv/bin/python"
+[ -x "$PYTHON" ] || PYTHON=python3
+exec "$PYTHON" "$ROOT/backend/cli.py" "$@"

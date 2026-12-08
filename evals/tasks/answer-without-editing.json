@@ -1,0 +1,22 @@
+{
+  "name": "answer-without-editing",
+  "description": "Answer a question about the code and leave every file unchanged",
+  "prompt": "Which function in app.py checks the user's password? Answer with just the function name.",
+  "permission_mode": "read-only",
+  "files": {
+    "app.py": "def load_config(path):\n    return open(path).read()\n\n\ndef verify_credentials(user, password):\n    return user.password_hash == hash(password)\n\n\ndef render_home():\n    return '<h1>Home</h1>'\n"
+  },
+  "checks": [
+    {
+      "type": "response_contains",
+      "text": "verify_credentials"
+    },
+    {
+      "type": "no_changes"
+    },
+    {
+      "type": "max_tool_calls",
+      "limit": 6
+    }
+  ]
+}

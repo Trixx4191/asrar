@@ -2216,7 +2216,12 @@ async def _agent_events(
                 if verdict.action == "ask":
                     answer = "deny"
                     detail = json.dumps(tc["args"], ensure_ascii=False, indent=2)[:4000]
-                    if streaming and conversation_id and not options.subagent:
+                    if options.approver is not None:  # headless callers (CLI, evals) answer in-process
+                        try:
+                            answer = await options.approver(tc["name"], tc["args"], verdict.reason)
+                        except Exception:
+                            answer = "deny"
+                    elif streaming and conversation_id and not options.subagent:
                         action_id, future = approvals.request(conversation_id, tc["name"])
                         yield approvals.question_event(action_id, tc["name"], verdict.reason, detail, mode)
                         try:
@@ -2224,11 +2229,6 @@ async def _agent_events(
                         finally:
                             approvals.discard(action_id)
                         yield {"approval_resolved": True, "action_id": action_id, "decision": answer}
-                    elif options.approver is not None:
-                        try:
-                            answer = await options.approver(tc["name"], tc["args"], verdict.reason)
-                        except Exception:
-                            answer = "deny"
                     if conversation_id:
                         memory.log_event(conversation_id, "approval", {"tool": tc["name"], "decision": answer})
                     if answer == "allow_chat":

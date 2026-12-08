@@ -92,7 +92,7 @@ async def delete_conversation(conversation_id: str):
     permissions.clear_grants(conversation_id)
     try:
         from tools import bash_session
-        bash_session.close_sessions(conversation_id)
+        await bash_session.close_sessions(conversation_id)
     except Exception:
         pass
     return {"success": True}

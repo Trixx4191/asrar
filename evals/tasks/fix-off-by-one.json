@@ -1,0 +1,20 @@
+{
+  "name": "fix-off-by-one",
+  "description": "Fix a bug so the existing unit tests pass, without touching the tests",
+  "prompt": "The tests in test_calc.py fail. Fix calc.py so they pass. Do not change test_calc.py.",
+  "files": {
+    "calc.py": "def total(values):\n    result = 0\n    for i in range(len(values) - 1):\n        result += values[i]\n    return result\n",
+    "test_calc.py": "import unittest\nfrom calc import total\n\n\nclass TotalTest(unittest.TestCase):\n    def test_sum(self):\n        self.assertEqual(total([1, 2, 3]), 6)\n\n    def test_empty(self):\n        self.assertEqual(total([]), 0)\n\n\nif __name__ == '__main__':\n    unittest.main()\n"
+  },
+  "checks": [
+    {
+      "type": "command",
+      "run": "python3 -m unittest -q",
+      "expect_exit": 0
+    },
+    {
+      "type": "unchanged",
+      "path": "test_calc.py"
+    }
+  ]
+}
