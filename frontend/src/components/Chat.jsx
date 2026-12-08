@@ -408,7 +408,6 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
       setStatusError("");
       setNotice("");
       setLastRestore(null);
-    setLastRestore(null);
       const mapped = (conv.messages || []).map(m => ({
         id: m.id,
         role: m.role,
