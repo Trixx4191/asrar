@@ -48,6 +48,13 @@ EFFORT_ALIASES = {
 }
 EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
 THINKING_BUDGETS = {"low": 2048, "medium": 6000, "high": 12000, "xhigh": 20000, "max": 32000}
+# Errors sent inside an SSE stream, reported with their HTTP equivalent so
+# the orchestrator's retry rules apply to them too.
+STREAM_ERROR_STATUS = {
+    "overloaded_error": 529, "api_error": 500, "rate_limit_error": 429, "timeout_error": 504,
+    "invalid_request_error": 400, "authentication_error": 401, "permission_error": 403,
+    "not_found_error": 404, "request_too_large": 413,
+}
 
 _MODEL_ID = re.compile(
     r"claude-(?:(?P<family>opus|sonnet|haiku|fable|mythos)-(?P<major>\d+)(?:-(?P<minor>\d{1,2})(?!\d))?"
@@ -182,24 +189,21 @@ def _assistant_content(message: Message, keep_thinking: bool) -> list[dict]:
 
     ``message.reasoning`` holds the native block order: full thinking blocks
     plus ``{"type": "text", "chars": n}`` and ``{"type": "tool_use", "id": ...}``
-    placeholders whose values come from the canonical message (so tool
-    arguments are stored once, and any clipping the context manager applied
-    is honoured).
+    placeholders whose values come from the canonical message, so tool
+    arguments are stored once and any clipping the context manager applied
+    still counts.
     """
+    if isinstance(message.content, list):  # native blocks, passed through
+        return [dict(block) for block in message.content if isinstance(block, dict)
+                and (keep_thinking or block.get("type") not in {"thinking", "redacted_thinking"})]
     text = message.content if isinstance(message.content, str) else ""
     calls = {call.get("id", ""): call for call in (message.tool_calls or []) if isinstance(call, dict)}
     order = [block for block in (message.reasoning or []) if isinstance(block, dict)]
-    content: list[dict] = []
-    if isinstance(message.content, list):
-        native = [dict(block) for block in message.content if isinstance(block, dict)]
-        if not keep_thinking:
-            native = [block for block in native if block.get("type") not in {"thinking", "redacted_thinking"}]
-        return native
-
-    placed_text = False
-    offset = 0
     lengths = [block.get("chars") for block in order if block.get("type") == "text"]
-    exact = all(isinstance(n, int) and n >= 0 for n in lengths) and sum(lengths) == len(text)
+    exact = bool(lengths) and all(isinstance(n, int) and n >= 0 for n in lengths) and sum(lengths) == len(text)
+    content: list[dict] = []
+    offset = 0
+    text_placed = False
     for block in order:
         kind = block.get("type")
         if kind in {"thinking", "redacted_thinking"}:
@@ -211,18 +215,20 @@ def _assistant_content(message: Message, keep_thinking: bool) -> list[dict]:
                 piece = text[offset:offset + block["chars"]]
                 offset += block["chars"]
             else:
-                piece = "" if placed_text else text
-            placed_text = placed_text or bool(piece)
+                piece = "" if text_placed else text  # all text at the first text slot
+            text_placed = True
             if piece:
                 content.append({"type": "text", "text": piece})
         elif kind == "tool_use":
             call = calls.pop(block.get("id", ""), None)
             if call is not None:
                 content.append(_tool_use(call))
-    if text and not placed_text and not exact:
-        content.insert(len([b for b in content if b["type"] in {"thinking", "redacted_thinking"}]), {"type": "text", "text": text})
-    elif text and not placed_text and not lengths:
-        content.append({"type": "text", "text": text})
+    if text and not text_placed:
+        # No recorded slot: text follows the leading thinking blocks.
+        position = 0
+        while position < len(content) and content[position]["type"] in {"thinking", "redacted_thinking"}:
+            position += 1
+        content.insert(position, {"type": "text", "text": text})
     content.extend(_tool_use(call) for call in calls.values())
     return content
 
@@ -503,7 +509,9 @@ class AnthropicProvider(BaseProvider):
                             yield {"type": "progress"}
                         elif kind == "error":
                             error = event.get("error") or {}
-                            raise _StreamError(str(error.get("message") or error.get("type") or "stream error"))
+                            status = STREAM_ERROR_STATUS.get(error.get("type"), 500)
+                            detail = str(error.get("message") or error.get("type") or "stream error")[:400]
+                            raise _StreamError(f"Provider HTTP {status}: {detail}")
                         elif kind == "content_block_start":
                             index = event.get("index", len(blocks))
                             block = dict(event.get("content_block") or {})

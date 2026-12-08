@@ -1416,14 +1416,20 @@ def _tool_choice_kwargs(task_type: str, iteration: int, *, explicit_intent: bool
     return {"tool_choice": choice} if choice is not None else {}
 
 
+ACTIONABLE_SYSTEM_SUFFIX = (
+    "\n\nThis is an actionable task. Carry it out with the supplied function tools; "
+    "do not describe how the user could do it or print a tool-call imitation. "
+    "After each tool returns, continue the task, and report the observed result when it is done."
+)
+
+
 def _tool_choice_system(system: str, tool_choice: str | None) -> str:
-    if tool_choice != "required":
+    """Add the actionable-task note once. The engine applies it for the whole
+    turn, so the system prompt stays identical across rounds (a changing system
+    prompt invalidates the prompt cache and Claude's thinking blocks)."""
+    if tool_choice != "required" or ACTIONABLE_SYSTEM_SUFFIX in system:
         return system
-    return system + (
-        "\n\nThis is an actionable task. Invoke the most relevant supplied function tool now. "
-        "Do not describe how the user could do it or print a tool-call imitation. "
-        "After the tool returns, continue the task and report the observed result."
-    )
+    return system + ACTIONABLE_SYSTEM_SUFFIX
 
 
 def _candidate_system_prompt(provider_name: str, user_input: str, custom_instructions: str) -> tuple[str, list[str]]:
@@ -2030,6 +2036,11 @@ async def _agent_events(
                 provider_name, user_input, custom_instructions,
             )
         candidate_system_prompt = candidate_system_prompt + "\n\n" + environment
+        candidate_system_prompt = _tool_choice_system(candidate_system_prompt, _tool_choice_for_iteration(
+            decision.task_type, 0,
+            explicit_intent=getattr(decision, "explicit_intent", False),
+            sticky=getattr(decision, "sticky", False),
+        ))
         _configure_task_tools(state, decision.task_type, provider_name, reset=True)
         compact_model = model_registry.compact_provider(provider_name)
         budget = context_mgr.budget_for_model(model)
@@ -2121,6 +2132,8 @@ async def _agent_events(
                                         first_token_ms = round((time.perf_counter() - started_at) * 1000, 2)
                                         yield {"timing": True, "routing_ms": routing_ms, "time_to_first_token_ms": first_token_ms}
                                     yield {"token": token}
+                            elif kind == "reasoning" and event.get("text"):
+                                yield {"reasoning": event["text"]}
                             elif kind == "done":
                                 response = event.get("response")
                                 if response is not None:
@@ -2347,7 +2360,9 @@ async def _agent_events(
 
 
 DEFAULT_MAX_OUTPUT_TOKENS = 4096
-PROVIDER_OUTPUT_TOKENS = {"anthropic": 16000, "google": 16000, "openai": 16000}
+# Claude's thinking shares max_tokens with the reply, and the provider streams
+# every request (no HTTP timeout risk) and clamps to each model's own limit.
+PROVIDER_OUTPUT_TOKENS = {"anthropic": 32000, "google": 16000, "openai": 16000}
 
 
 def _max_output_tokens(model: dict) -> int:

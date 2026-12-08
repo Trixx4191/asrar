@@ -26,6 +26,8 @@ class TaskRuntime:
     model_requests: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     reported_usage_requests: int = 0
     estimated_input_tokens: int = 0
     context_chars_saved: int = 0
@@ -86,6 +88,8 @@ class TaskRuntime:
         outgoing = int(getattr(response, "output_tokens", 0) or 0)
         self.input_tokens += incoming
         self.output_tokens += outgoing
+        self.cache_read_tokens += int(getattr(response, "cache_read_tokens", 0) or 0)
+        self.cache_write_tokens += int(getattr(response, "cache_write_tokens", 0) or 0)
         if incoming or outgoing:
             self.reported_usage_requests += 1
 
@@ -94,6 +98,8 @@ class TaskRuntime:
         self.model_requests += other.model_requests
         self.input_tokens += other.input_tokens
         self.output_tokens += other.output_tokens
+        self.cache_read_tokens += other.cache_read_tokens
+        self.cache_write_tokens += other.cache_write_tokens
         self.reported_usage_requests += other.reported_usage_requests
         self.estimated_input_tokens += other.estimated_input_tokens
         self.context_chars_saved += other.context_chars_saved
@@ -106,6 +112,8 @@ class TaskRuntime:
             "model_requests": self.model_requests,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
+            "cache_read_tokens": self.cache_read_tokens,
+            "cache_write_tokens": self.cache_write_tokens,
             "reported_usage_requests": self.reported_usage_requests,
             "estimated_input_tokens": self.estimated_input_tokens,
             "estimate_method": "request characters / 4; not billable-token accounting",

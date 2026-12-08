@@ -185,7 +185,7 @@ async def stream_with_retry(
                     event = await asyncio.wait_for(anext(stream), timeout=timeout)
                 except StopAsyncIteration:
                     break
-                if event.get("type") == "progress" and not emitted:
+                if event.get("type") in {"progress", "reasoning"} and not emitted:
                     first_output_deadline = loop.time() + first_event_timeout
                 response = event.get("response") if event.get("type") == "done" else None
                 if (response is not None and not response.success and not emitted
