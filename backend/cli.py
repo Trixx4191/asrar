@@ -189,7 +189,9 @@ async def run_exec(args) -> int:
                 elif event.get("error"):
                     status = EXIT_ERROR
         finally:
+            from tools import bash_session
             await stream.aclose()
+            await bash_session.close_sessions()  # one-shot process: no terminal outlives it
     return status
 
 

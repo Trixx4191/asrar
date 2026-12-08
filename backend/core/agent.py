@@ -1317,6 +1317,12 @@ def _track_verification_state(name: str, args: dict, result: str, conversation_i
     elif name in ("run_tests", "execute_code") and not failed:
         memory.mark_verified(conversation_id, {"tool": name, "success": not failed})
 
+    elif name == "run_command" and (result or "").lstrip().startswith("✅ exit 0"):
+        # Tests, builds and scripts run through the terminal verify just like run_tests.
+        command = str(args.get("command") or "")
+        if testing.is_verification_command(command):
+            memory.mark_verified(conversation_id, {"tool": name, "success": True, "command": command[:200]})
+
 
 # ─────────────────────────────────────────────────────────────
 # Provider-specific tool format converters
@@ -1678,8 +1684,8 @@ class TaskOptions:
 
 VERIFY_NUDGE = (
     "Before you finish: you changed {changed} but haven't verified "
-    "it/them yet. Run run_tests (or execute_code if there's no test "
-    "suite), fix anything that fails, then give your real final "
+    "it/them yet. Run the relevant tests or a standalone check (run_tests, "
+    "or the test command via run_command), fix anything that fails, then give your real final "
     "answer. If there's genuinely no way to verify this, say so "
     "explicitly instead of skipping it."
 )

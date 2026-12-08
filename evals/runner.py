@@ -173,8 +173,14 @@ def _approver(allow_all: bool):
 
 async def run_case(task: dict, model: str | None, *, permission_mode: str | None = None,
                    allow_all: bool = False, keep_dir: Path | None = None) -> dict:
-    """One task in a fresh workspace; returns the scored outcome."""
-    from core import agent
+    """One task in a fresh workspace; returns the scored outcome.
+
+    The run happens inside a throwaway conversation (call this through
+    ``run_suite``, which points the database at a temporary file), so the
+    engine behaves as in the app: transcript, verification nudge, pinning.
+    """
+    from core import agent, memory
+    from tools import bash_session
 
     with tempfile.TemporaryDirectory(prefix="asrar-eval-") as temp:
         workspace = Path(temp) / "workspace"
@@ -186,10 +192,12 @@ async def run_case(task: dict, model: str | None, *, permission_mode: str | None
             permission_mode=task.get("permission_mode") or permission_mode or "workspace-write",
             approver=_approver(allow_all),
         )
+        conversation_id = memory.create_conversation(f"eval: {task['name']}")
+        options.user_message_id = memory.add_message(conversation_id, "user", task["prompt"])
         outcome = {"task": task["name"], "model": model, "response": "", "tool_calls": 0, "tools": [],
                    "error": None, "incomplete": False}
         started = time.perf_counter()
-        events = agent.run_task_stream(task["prompt"], None, force_model=model, conversation_id=None,
+        events = agent.run_task_stream(task["prompt"], None, force_model=model, conversation_id=conversation_id,
                                        options=options)
         try:
             async with asyncio.timeout(float(task.get("timeout", DEFAULT_TIMEOUT))):
@@ -210,6 +218,7 @@ async def run_case(task: dict, model: str | None, *, permission_mode: str | None
             outcome["error"] = f"timed out after {task.get('timeout', DEFAULT_TIMEOUT)}s"
         finally:
             await events.aclose()
+            await bash_session.close_sessions(conversation_id)
         outcome["seconds"] = round(time.perf_counter() - started, 2)
         outcome["tool_calls"] = len(outcome["tools"])
         outcome["checks"] = [run_check(check, workspace, outcome, before) for check in task["checks"]]

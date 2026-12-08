@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Appearance from "./Appearance";
 import Icon from "./Icon";
+import { PERMISSION_MODES, permissionMode } from "../permissions";
 
 export default function Settings({ preferences, onSave, models = [], claudeModels = [], museModels = [], kimiModels = [], ...appearanceProps }) {
   const [draft, setDraft] = useState(preferences);
@@ -34,6 +35,18 @@ export default function Settings({ preferences, onSave, models = [], claudeModel
         {draft.runtime === "claude" && <label className="field-label">Default Claude model<select value={draft.claude_model || ""} onChange={e => { change("claude_model", e.target.value || null); change("claude_effort", null); }}><option value="">Account default</option>{draft.claude_model && !claudeModels.some(m => m.id === draft.claude_model) && <option value={draft.claude_model}>{draft.claude_model} (reconnect to check)</option>}{claudeModels.map(m => <option key={m.id} value={m.id}>{m.displayName}</option>)}</select></label>}
         {draft.runtime === "kimi" && <label className="field-label">Default Kimi model<select value={draft.kimi_model || ""} onChange={e => change("kimi_model", e.target.value || null)}><option value="">Account default</option>{draft.kimi_model && !kimiModels.some(m => m.id === draft.kimi_model) && <option value={draft.kimi_model}>{draft.kimi_model} (refresh account to check)</option>}{kimiModels.map(m => <option key={m.id} value={m.id}>{m.displayName}</option>)}</select></label>}
         <label className="field-label">Custom instructions<textarea rows="5" maxLength={12000} placeholder="Optional" value={draft.instructions} onChange={e => change("instructions", e.target.value)} /></label>
+      </div>
+    </details>
+    <details className="connection-card settings-group">
+      <summary className="settings-group-summary"><strong>Agent permissions & safety</strong><Icon name="chevron" size={16} /></summary>
+      <div className="settings-group-body">
+        <p className="field-help">For API models run by Asrār. ChatGPT, Claude, Kimi and Muse connections follow their own app's approval rules.</p>
+        <fieldset className="permission-modes">
+          <legend className="field-label">Permission mode</legend>
+          {PERMISSION_MODES.map(mode => <label key={mode.value} className="check-row"><input type="radio" name="permission_mode" value={mode.value} checked={permissionMode(draft.permission_mode).value === mode.value} onChange={() => change("permission_mode", mode.value)} /><span>{mode.label}<small>{mode.description}</small></span></label>)}
+        </fieldset>
+        <label className="check-row"><input type="checkbox" checked={draft.checkpoints !== false} onChange={e => change("checkpoints", e.target.checked)} /><span>Snapshot files before the agent changes them<small>Lets you restore a turn's files from the chat, or with Undo. Snapshots stay in Asrār's data folder.</small></span></label>
+        <label className="check-row"><input type="checkbox" checked={draft.command_network !== false} onChange={e => change("command_network", e.target.checked)} /><span>Allow network access in the command sandbox<small>Applies to commands sandboxed in Read only and Workspace modes. Turn off to block downloads and web requests from them.</small></span></label>
       </div>
     </details>
     <details className="connection-card settings-group">

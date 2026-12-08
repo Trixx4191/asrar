@@ -689,6 +689,29 @@ MAX_STORED_TOOL_CHARS = 100_000  # matches the largest result the context manage
 STEER_TASK_TYPE = "steer"
 
 
+def remove_steer_messages(conversation_id: str, texts: list[str]) -> int:
+    """Delete stored steering notes that never reached the model.
+
+    /chat/steer saves a note when it is queued; a note that arrives after the
+    run's last step is returned to the user instead, so it must not stay in
+    the chat looking as if the agent had read it."""
+    removed = 0
+    try:
+        with _conn() as c:
+            for text in texts:
+                row = c.execute(
+                    """SELECT id FROM messages WHERE conversation_id = ? AND role = 'user'
+                       AND task_type = ? AND content = ? ORDER BY id DESC LIMIT 1""",
+                    (conversation_id, STEER_TASK_TYPE, text),
+                ).fetchone()
+                if row:
+                    c.execute("DELETE FROM messages WHERE id = ?", (row["id"],))
+                    removed += 1
+    except sqlite3.Error:
+        return removed
+    return removed
+
+
 def _storable(message: dict) -> dict:
     """JSON-safe copy of a canonical message with oversized tool output clipped."""
     item = {key: value for key, value in message.items() if value is not None}

@@ -13,6 +13,7 @@ import { DEFAULT_APPEARANCE, normalizeAppearance, themeStyle } from "./appearanc
 import lilyWallpaper from "./assets/wallpapers/4tyfpm.jpeg";
 import floralWallpaper from "./assets/wallpapers/4bfb4.jpeg";
 import portraitWallpaper from "./assets/wallpapers/424.jpeg";
+import { PERMISSION_MODES, permissionMode } from "./permissions";
 
 const WALLPAPERS = [
   { id: "lilies", name: "Midnight lilies", image: lilyWallpaper },
@@ -258,6 +259,9 @@ export default function App() {
                 <>
                   <select aria-label="API model" disabled={busy} value={forceModel || ""} onChange={e => setForceModel(e.target.value || null)}>
                     <option value="">Auto-select model</option>{models.filter(m => m.enabled !== false).map(m => <option key={m.key} value={m.key}>{m.display_name}</option>)}
+                  </select>
+                  <select aria-label="Permission mode" className="permission-select" title={permissionMode(preferences?.permission_mode).description} disabled={busy || !preferences} value={permissionMode(preferences?.permission_mode).value} onChange={e => changeSettings({ permission_mode: e.target.value })}>
+                    {PERMISSION_MODES.map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
                   </select>
                 </>}
               <button className="access-chip" onClick={() => setView("settings")}>Settings</button>

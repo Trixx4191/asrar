@@ -246,3 +246,98 @@ progress::-moz-progress-bar { background: var(--accent); }
 .approval-popup .approval-banner-command { max-height: 150px; overflow: auto; }
 .approval-popup .approval-banner-actions { flex-shrink: 0; justify-content: flex-end; flex-wrap: wrap; }
 @media (max-width: 570px) { .approval-popup { right: 16px; } }
+
+/* ── Agent controls: plan mode, steering, thinking, checkpoints, approvals ── */
+.mode-chip {
+  align-self: flex-start;
+  font: 500 10.5px var(--font-mono);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  color: var(--text-secondary);
+  margin: 0 0 4px;
+}
+.mode-chip.plan { border-color: var(--accent); color: var(--text-primary); background: color-mix(in srgb, var(--accent) 38%, transparent); }
+
+.thinking-block {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  border-left: 2px solid var(--border-soft);
+  padding-left: 10px;
+}
+.thinking-block summary { cursor: pointer; user-select: none; font-size: 11px; }
+.thinking-block summary:hover { color: var(--text-secondary); }
+.thinking-text {
+  white-space: pre-wrap;
+  line-height: 1.55;
+  margin-top: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.steer-notes { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.steer-note {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: var(--bg-raised);
+  border: 1px dashed var(--border-soft);
+}
+.steer-note-label { font: 500 10px var(--font-mono); color: var(--text-muted); white-space: nowrap; text-transform: uppercase; letter-spacing: .04em; }
+.steer-note-text { color: var(--text-primary); white-space: pre-wrap; }
+.steer-note.delivered { border-style: solid; }
+.steer-note.delivered .steer-note-label { color: var(--green); }
+.steer-note.unsent { opacity: .7; }
+.steer-note.unsent .steer-note-label { color: var(--yellow); }
+
+.checkpoint-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 4px 0;
+}
+.checkpoint-row::before { content: "⎌"; color: var(--text-secondary); }
+.checkpoint-row button {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.checkpoint-row button:hover:not(:disabled) { color: var(--text-primary); }
+.checkpoint-row button:disabled { opacity: .45; cursor: default; }
+.checkpoint-row.restored::before { color: var(--green); }
+
+.plan-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 11px; color: var(--text-muted); }
+
+.chat-notice { display: flex; gap: 12px; align-items: center; margin: 8px 16px; padding: 10px 14px; }
+.chat-notice > span { flex: 1; }
+.chat-notice button { font-size: 12px; color: var(--text-muted); }
+.chat-notice button:hover { color: var(--text-primary); }
+
+.plan-toggle {
+  font-size: 10px;
+  color: var(--text-secondary);
+  margin-right: 10px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+.plan-toggle.on { color: var(--text-primary); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 38%, transparent); }
+.plan-toggle:disabled { opacity: .45; cursor: default; }
+
+.approval-sheet:focus { outline: none; }
+.approval-sheet:focus-visible { outline: 2px solid #c7c7cc; outline-offset: 3px; }
+.approval-summary { margin: 0 0 10px; font-size: 13px; line-height: 1.5; word-break: break-word; }
+.approval-reason { margin: 0 0 12px; font: 11px var(--font-mono); opacity: .7; }
+.approval-sheet .approval-banner-command { white-space: pre-wrap; word-break: break-word; max-height: 220px; }
+.approval-deny-option { border-color: rgba(226, 96, 79, .45) !important; }
+
+.permission-modes { border: 0; padding: 0; margin: 18px 0 0; }
+.permission-modes legend { padding: 0; margin-bottom: 2px; }
+.permission-modes .check-row { margin-top: 12px; }

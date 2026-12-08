@@ -252,3 +252,128 @@ CODE_EXTENSIONS = {
 
 def is_code_file(path: str) -> bool:
     return Path(path or "").suffix.lower() in CODE_EXTENSIONS
+
+
+
+# ─────────────────────────────────────────────────────────────
+# Shell commands that count as verification
+#
+# run_command is a full terminal, so models usually verify the way people do:
+# `pytest -q`, `npm test`, `python3 script.py`. A command counts when the
+# leading word of one of its segments runs tests, a build, a type checker or
+# linter, or executes code. Reading, listing or searching files does not.
+# ─────────────────────────────────────────────────────────────
+
+_RUNNERS = frozenset({
+    "pytest", "py.test", "tox", "nox", "nosetests", "trial", "behave", "mypy", "pyright", "ruff", "flake8",
+    "pylint", "jest", "vitest", "mocha", "ava", "tsc", "vue-tsc", "eslint", "biome", "esbuild", "webpack",
+    "rollup", "playwright", "cypress", "rspec", "phpunit", "pest", "ctest", "shellcheck", "gcc", "g++",
+    "clang", "clang++", "cc", "c++", "javac", "kotlinc", "swiftc", "rustc", "go-test", "bats",
+})
+_SCRIPT_TARGETS = frozenset({"test", "tests", "build", "lint", "check", "typecheck", "type-check", "tsc",
+                             "verify", "ci", "validate", "compile", "all"})
+_SUBCOMMANDS = {
+    "go": {"test", "build", "vet", "run"}, "cargo": {"test", "build", "check", "clippy", "run", "nextest"},
+    "swift": {"test", "build", "run"}, "dotnet": {"test", "build", "run"}, "deno": {"test", "check", "run", "lint"},
+    "mix": {"test", "compile"}, "zig": {"build", "test", "run"}, "cmake": {"--build"},
+}
+_BUILD_TOOLS = frozenset({"mvn", "mvnw", "gradle", "gradlew", "sbt", "lein", "ant", "bazel", "ninja", "meson"})
+_INTERPRETER_RE = re.compile(r"^(?:python[\d.]*|pypy[\d.]*|node|nodejs|ruby|php|perl|bash|sh|zsh|dash|Rscript|lua"
+                             r"|ts-node|tsx|julia|elixir|java|kotlin)$")
+_NOT_CHECKS = frozenset({"pip", "pip3", "venv", "virtualenv", "ensurepip", "http.server", "pipx", "site"})
+_WRAPPERS = frozenset({"env", "time", "nice", "nohup", "xvfb-run", "exec", "command", "npx", "bunx", "stdbuf"})
+_RUN_PREFIXES = {"uv": "run", "poetry": "run", "pipenv": "run", "pdm": "run", "hatch": "run", "rye": "run",
+                 "bundle": "exec", "conda": "run"}
+_CODE_FILE_RE = re.compile(r"\.(?:py|js|mjs|cjs|ts|mts|cts|tsx|jsx|rb|php|pl|sh|bash|r|lua|jl|exs?|java|kts)$", re.I)
+_SEGMENT_BREAKS = {";", "&&", "||", "|", "&", "(", ")", "\n", "|&", ";;"}
+
+
+def _command_segments(command: str) -> list[list[str]]:
+    import shlex
+    try:
+        lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|()")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        tokens = list(lexer)
+    except ValueError:  # unbalanced quotes: fall back to a plain split
+        tokens = re.sub(r"([;&|()])", r" \1 ", command).split()
+    segments, current = [], []
+    for token in tokens:
+        if token in _SEGMENT_BREAKS or set(token) <= set(";&|()"):
+            if current:
+                segments.append(current)
+            current = []
+        else:
+            current.append(token)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def _segment_verifies(words: list[str], depth: int = 0) -> bool:
+    # Drop leading VAR=value assignments and wrappers such as `timeout 60`, `npx -y`, `uv run`.
+    i = 0
+    while i < len(words):
+        word = words[i]
+        name = word.rsplit("/", 1)[-1]
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", word):
+            i += 1
+        elif name == "timeout":
+            i += 1
+            while i < len(words) and (words[i].startswith("-") or re.match(r"^\d+[smhd]?$", words[i])):
+                i += 1
+        elif name in _WRAPPERS:
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 1
+        elif name in _RUN_PREFIXES and i + 1 < len(words) and words[i + 1] == _RUN_PREFIXES[name]:
+            i += 2
+        else:
+            break
+    words = words[i:]
+    if not words:
+        return False
+    first, args = words[0], words[1:]
+    name = first.rsplit("/", 1)[-1]
+    if name in _RUNNERS:
+        return True
+    if name in {"npm", "pnpm", "yarn", "bun"}:
+        rest = [arg for arg in args if not arg.startswith("-")]
+        explicit = bool(rest) and rest[0] in {"run", "run-script", "exec", "dlx", "x"}
+        if explicit:
+            rest = rest[1:]
+        if not rest:
+            return False
+        target = rest[0]
+        if not explicit and (name == "npm" or target == "ci"):  # `npm ci` installs; npm runs only `test` bare
+            return name == "npm" and target in {"test", "t", "tst"}
+        return (target in _SCRIPT_TARGETS or target.split(":")[0] in _SCRIPT_TARGETS or target in _RUNNERS
+                or bool(_CODE_FILE_RE.search(target)))
+    if name in _SUBCOMMANDS:
+        return bool(args) and args[0] in _SUBCOMMANDS[name]
+    if name in {"make", "just"}:
+        targets = [arg for arg in args if not arg.startswith("-") and "=" not in arg]
+        return not targets or any(target in _SCRIPT_TARGETS for target in targets)
+    if name in _BUILD_TOOLS:
+        return True
+    if _INTERPRETER_RE.match(name):
+        for index, arg in enumerate(args):
+            if arg in {"-c", "-e", "--eval", "-p", "--print"}:
+                if name in {"bash", "sh", "zsh", "dash"} and index + 1 < len(args) and depth < 2:
+                    return is_verification_command(args[index + 1], depth + 1)
+                return True
+            if arg == "-m":
+                module = args[index + 1] if index + 1 < len(args) else ""
+                return bool(module) and module not in _NOT_CHECKS
+            if arg in {"-n", "--check"}:  # bash -n / node --check: syntax checks
+                return True
+            if not arg.startswith("-"):
+                return bool(_CODE_FILE_RE.search(arg)) or "/" in arg
+        return False
+    # Running a script or binary from the project: ./run_tests.sh, bin/check, ../scripts/ci
+    return first.startswith(("./", "../")) or ("/" in first and not first.startswith("/"))
+
+
+def is_verification_command(command: str, depth: int = 0) -> bool:
+    """True when a shell command runs tests, a build or type check, or executes code."""
+    return any(_segment_verifies(words, depth) for words in _command_segments(command or ""))

@@ -212,6 +212,9 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
                                     plan_mode=req.plan_mode, permission_mode=req.permission_mode),
             )) as task_events:
                 async for event in task_events:
+                    if event.get("unsent_steering"):
+                        memory.remove_steer_messages(conversation_id, event["unsent_steering"])
+
                     if "error" in event:
                         yield f"data: {json.dumps(event)}\n\n"
                         return

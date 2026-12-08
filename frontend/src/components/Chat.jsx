@@ -1,9 +1,10 @@
-import { memo, useState, useRef, useEffect } from "react";
+import { memo, useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import nalaynSymbol from "../assets/nalayn.png";
 import ModelBadge from "./ModelBadge";
 import Markdown from "./Markdown";
 import { apiFetch as fetch, api, API } from "../api";
+import { permissionMode } from "../permissions";
 
 const ToolCall = memo(function ToolCall({ name, args, result, success }) {
   const [open, setOpen] = useState(false);
@@ -56,13 +57,13 @@ function PlanPanel({ items }) {
   );
 }
 
-const Message = memo(function Message({ msg, showActivity = true }) {
+const Message = memo(function Message({ msg, showActivity = true, onRestore, restoreDisabled = false, onImplementPlan }) {
   const [copied, setCopied] = useState(false);
 
   return (
     <div className={`message ${msg.role}`}>
       <div className="message-meta">
-        {msg.role === "user" ? "you" : (
+        {msg.role === "user" ? (msg.steer ? "you · note while working" : "you") : (
           <ModelBadge
             model={msg.model}
             taskType={msg.taskType}
@@ -82,6 +83,8 @@ const Message = memo(function Message({ msg, showActivity = true }) {
           {msg.routingReason}
         </div>
       )}
+      {msg.planMode && <div className="mode-chip plan">Plan mode · nothing will be changed</div>}
+      {showActivity && !msg.planMode && msg.permissionMode && <div className="routing-reason">{permissionMode(msg.permissionMode).label} permissions</div>}
       {showActivity && msg.skillsLoaded?.length > 0 && <div className="routing-reason">Skills: {msg.skillsLoaded.join(", ")}</div>}
       {showActivity && msg.timings && <div className="routing-reason">
         Routing {Math.round(msg.timings.routing_ms || 0)} ms
@@ -90,9 +93,14 @@ const Message = memo(function Message({ msg, showActivity = true }) {
 
       {showActivity && Number.isFinite(msg.usage?.model_requests) && <div className="routing-reason" title={msg.usage.estimate_method}>
         {msg.usage.model_requests} model request{msg.usage.model_requests === 1 ? "" : "s"}
-        {` · Est. input ${Number(msg.usage.estimated_input_tokens || 0).toLocaleString()} tokens`}
+        {msg.usage.reported_usage_requests > 0
+          ? ` · ${Number(msg.usage.input_tokens || 0).toLocaleString()} in / ${Number(msg.usage.output_tokens || 0).toLocaleString()} out tokens`
+            + (msg.usage.cache_read_tokens > 0 ? ` (${Number(msg.usage.cache_read_tokens).toLocaleString()} from cache)` : "")
+          : ` · Est. input ${Number(msg.usage.estimated_input_tokens || 0).toLocaleString()} tokens`}
         {msg.usage.context_chars_saved > 0 && ` · ${Number(msg.usage.context_chars_saved).toLocaleString()} context characters avoided`}
       </div>}
+
+      {showActivity && msg.reasoning && <Thinking text={msg.reasoning} active={msg.streaming && !msg.content} />}
 
       {/* Tool call blocks — shown above the text */}
       {showActivity && msg.toolCalls?.length > 0 && (
@@ -103,11 +111,29 @@ const Message = memo(function Message({ msg, showActivity = true }) {
         </div>
       )}
 
+      {msg.steers?.length > 0 && (
+        <div className="steer-notes">
+          {msg.steers.map((note, i) => (
+            <div key={i} className={`steer-note ${note.status}`}>
+              <span className="steer-note-label">{{ queued: "Note queued", delivered: "Note delivered", unsent: "Not delivered" }[note.status]}</span>
+              <span className="steer-note-text">{note.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       {msg.diffs?.length > 0 && (
         <div className="diffs-list">
           {msg.diffs.map((d, i) => (
             <DiffBlock key={i} path={d.path} diff={d.diff} />
           ))}
+        </div>
+      )}
+
+      {msg.checkpoint && !msg.streaming && onRestore && (
+        <div className={`checkpoint-row ${msg.checkpoint.restored ? "restored" : ""}`}>
+          <span>{msg.checkpoint.restored ? "Files were restored to before this turn" : "Files were snapshotted before this turn's changes"}</span>
+          {!msg.checkpoint.restored && <button disabled={restoreDisabled} onClick={() => onRestore(msg.checkpoint)}>Restore files</button>}
         </div>
       )}
 
@@ -125,6 +151,12 @@ const Message = memo(function Message({ msg, showActivity = true }) {
         {msg.streaming && <span className="stream-cursor">▋</span>}
       </div>
       {msg.notice && <div className="notice" role="status">{msg.notice}</div>}
+      {onImplementPlan && msg.planMode && !msg.streaming && msg.content && (
+        <div className="plan-actions">
+          <button className="primary-btn" onClick={onImplementPlan}>Implement this plan</button>
+          <span>Turns plan mode off and asks the agent to carry it out.</span>
+        </div>
+      )}
       {msg.usage?.total?.totalTokens != null && showActivity && <div className="routing-reason">{msg.usage.total.totalTokens.toLocaleString()} tokens in this thread</div>}
     </div>
   );
@@ -201,6 +233,73 @@ function QuestionBanner({ pending, onAnswer, busy }) {
   );
 }
 
+// Show what an approval would actually do: the command, code, patch or new file
+// content, rather than the raw JSON arguments.
+function approvalPreview(detail) {
+  let args;
+  try { args = JSON.parse(detail); } catch { return detail; } // clipped JSON: show it as is
+  if (!args || typeof args !== "object") return detail;
+  if (typeof args.command === "string") return args.command;
+  if (typeof args.code === "string") return args.code;
+  if (typeof args.patch === "string") return args.patch;
+  const edits = Array.isArray(args.edits) ? args.edits : args.old_string !== undefined ? [args] : null;
+  if (args.path && edits) return [args.path, ...edits.map(edit => `- ${edit.old_string ?? ""}\n+ ${edit.new_string ?? ""}`)].join("\n\n");
+  if (args.path && typeof args.content === "string") return `${args.path}\n\n${args.content}`;
+  return detail;
+}
+
+function ApprovalBanner({ pending, onAnswer, busy }) {
+  const sheetRef = useRef(null);
+  const options = pending.questions?.[0]?.options?.length
+    ? pending.questions[0].options
+    : [{ label: "Allow once" }, { label: "Allow for this chat" }, { label: "Deny" }];
+  const deny = options.find(option => /deny/i.test(option.label)) || options[options.length - 1];
+  useEffect(() => {
+    const previous = document.activeElement;
+    // Focus the sheet, not a button, so an Enter meant for the composer cannot approve anything.
+    sheetRef.current?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, [pending.action_id]);
+  const preview = pending.detail ? approvalPreview(pending.detail) : "";
+  return createPortal(
+    <div ref={sheetRef} tabIndex={-1} className="approval-banner approval-popup approval-sheet" role="alertdialog"
+      aria-labelledby="approval-title" aria-describedby="approval-summary" aria-busy={busy}
+      onKeyDown={e => { if (e.key === "Escape" && !busy) { e.preventDefault(); onAnswer({ decision: deny.label }); } }}>
+      <div className="approval-banner-text"><strong id="approval-title">Allow this action?</strong></div>
+      <p id="approval-summary" className="approval-summary">{pending.summary || pending.tool}</p>
+      {preview && <pre className="approval-banner-command">{preview}</pre>}
+      <p className="approval-reason">{pending.tool}{pending.reason ? ` · ${permissionMode(pending.reason).label} mode` : ""} · Esc denies</p>
+      <div className="approval-banner-actions">
+        {options.map(option => (
+          <button key={option.label} type="button" disabled={busy} title={option.description}
+            className={`approval-popup-button ${option === deny ? "approval-deny-option" : option === options[0] ? "approval-popup-confirm" : ""}`}
+            onClick={() => onAnswer({ decision: option.label })}>{option.label}</button>
+        ))}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function Thinking({ text, active }) {
+  return (
+    <details className="thinking-block">
+      <summary>{active ? "Thinking…" : "Thought process"}</summary>
+      <div className="thinking-text">{text}</div>
+    </details>
+  );
+}
+
+function restoreSummary(result) {
+  const reverted = result?.reverted?.length || 0;
+  const removed = result?.removed?.length || 0;
+  if (!reverted && !removed) return "Files already matched the snapshot; nothing changed.";
+  const parts = [];
+  if (reverted) parts.push(`${reverted} file${reverted === 1 ? "" : "s"} put back`);
+  if (removed) parts.push(`${removed} new file${removed === 1 ? "" : "s"} removed`);
+  return `Restored: ${parts.join(", ")}. Your files from just before the restore were snapshotted too.`;
+}
+
 // Normalize a tool_calls entry from the DB (key "tool") into the shape
 // the Message/ToolCall components expect (key "name").
 function normalizeToolCalls(raw) {
@@ -225,6 +324,10 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
   const [contextPath, setContextPath] = useState("");
   const [showContextInput, setShowContextInput] = useState(false);
   const [awayFromBottom, setAwayFromBottom] = useState(false);
+  const [planMode, setPlanMode] = useState(false);       // API runtime: plan without changing anything
+  const [hasCheckpoints, setHasCheckpoints] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [notice, setNotice] = useState("");
   const stickToBottom = useRef(true);
   const [search, setSearch] = useState("");
   const chatsMenuRef = useRef(null);
@@ -302,21 +405,52 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
       setContextFiles([]);
       setPendingApprovals([]);
       setStatusError("");
+      setNotice("");
       const mapped = (conv.messages || []).map(m => ({
+        id: m.id,
         role: m.role,
         content: m.content,
         time: timeLabel(m.created_at),
         model: m.model || null,
         taskType: m.task_type || null,
+        steer: m.role === "user" && m.task_type === "steer",
         toolCalls: normalizeToolCalls(m.tool_calls),
       }));
       setConversationId(id);
       conversationIdRef.current = id;
       setMessages(mapped);
       setPlan(conv.plan || []);
+      setHasCheckpoints(false);
+      if ((conv.runtime || "api") === "api") loadConversationExtras(id);
     } catch {
       // ignore — conversation may have been deleted concurrently
     }
+  }
+
+  // Checkpoints (for the Restore buttons) and approvals still waiting in this chat.
+  async function loadConversationExtras(id) {
+    const [checkpointData, pendingData] = await Promise.all([
+      api(`/conversations/${id}/checkpoints`).catch(() => ({})),
+      api(`/connections/api/pending?conversation_id=${encodeURIComponent(id)}`).catch(() => ({})),
+    ]);
+    if (conversationIdRef.current !== id) return;
+    const list = (checkpointData.checkpoints || []).filter(item => item.user_message_id != null);
+    if (list.length) {
+      setMessages(previous => {
+        const next = [...previous];
+        for (const item of list) {
+          const userIndex = next.findIndex(m => m.role === "user" && m.id === item.user_message_id);
+          if (userIndex < 0) continue;
+          const answerIndex = next.findIndex((m, index) => index > userIndex && m.role === "assistant");
+          if (answerIndex < 0 || next[answerIndex].checkpoint) continue;
+          next[answerIndex] = { ...next[answerIndex], checkpoint: { id: item.id, label: item.label, restored: !!item.restored_at } };
+        }
+        return next;
+      });
+    }
+    setHasCheckpoints(list.some(item => !item.restored_at));
+    const waiting = pendingData.pending || [];
+    if (waiting.length) setPendingApprovals(waiting.map(event => ({ ...event, runtime: "api" })));
   }
 
   function newChat() {
@@ -328,6 +462,8 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
     setChatRuntime(null);
     setPendingApprovals([]);
     setStatusError("");
+    setNotice("");
+    setHasCheckpoints(false);
     setInput("");
     setContextFiles([]);
     stickToBottom.current = true;
@@ -348,12 +484,35 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
     ));
   }
 
-  async function send() {
+  // While an API task runs, a message becomes a note the agent reads at its next step.
+  async function steer() {
     const text = input.trim();
-    if (!text || loading || !preferences || runtimeMismatch) return;
+    const cid = conversationIdRef.current;
+    if (!text || turnRuntime.current !== "api" || !cid) return;
+    setInput("");
+    updateAssistant(m => ({ ...m, steers: [...(m.steers || []), { text, status: "queued" }] }));
+    try {
+      await api("/chat/steer", { method: "POST", body: { conversation_id: cid, message: text } });
+    } catch (e) {
+      updateAssistant(m => ({
+        ...m,
+        steers: (m.steers || []).filter(note => !(note.text === text && note.status === "queued")),
+        notice: `Your note was not sent: ${e.message}`,
+      }));
+      setInput(previous => previous || text);
+    }
+  }
+
+  async function send(overrideText, overrides = {}) {
+    if (loading) { if (typeof overrideText !== "string") await steer(); return; }
+    const typed = typeof overrideText !== "string";
+    const text = (typed ? input : overrideText).trim();
+    if (!text || !preferences || runtimeMismatch) return;
     if (runtime !== "api" && !connection?.connected) { onConnect?.(); return; }
+    const usePlanMode = runtime === "api" && (overrides.planMode ?? planMode);
     setLastPrompt(text);
     setStatusError("");
+    setNotice("");
     turnRuntime.current = runtime;
     stickToBottom.current = true;
     const attached = runtime !== "api" ? contextFiles : [];
@@ -368,7 +527,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
       return next;
     });
 
-    setInput("");
+    if (typed) setInput("");
     setLoading(true);
 
     // Add streaming placeholder
@@ -402,6 +561,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
           kimi_model: preferences?.kimi_model || null,
           claude_model: preferences?.claude_model || null,
           claude_effort: preferences?.claude_effort || null,
+          plan_mode: usePlanMode,
         }),
         signal: controller.signal,
       });
@@ -433,6 +593,22 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
           // Usage may accompany terminal or token events as well as arrive alone.
           if (chunk.usage) updateAssistant(m => ({ ...m, usage: chunk.usage }));
 
+          // Notes that arrived after the agent's last step: hand them back.
+          if (chunk.unsent_steering?.length) {
+            const late = chunk.unsent_steering;
+            updateAssistant(m => {
+              const left = [...late];
+              const steers = (m.steers || []).map(note => {
+                const index = note.status === "queued" ? left.indexOf(note.text) : -1;
+                if (index < 0) return note;
+                left.splice(index, 1);
+                return { ...note, status: "unsent" };
+              });
+              return { ...m, steers, notice: "Your note arrived after the agent's last step, so it was not delivered. It is back in the message box." };
+            });
+            setInput(previous => previous.trim() ? previous : late.join("\n\n"));
+          }
+
           if (chunk.conversation_id) {
             // Backend created or confirmed the conversation this turn belongs to.
             conversationIdRef.current = chunk.conversation_id;
@@ -449,12 +625,35 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
               classificationSource: chunk.classification_source || null,
               confidence: typeof chunk.confidence === "number" ? chunk.confidence : null,
               routingReason: chunk.reason || null,
+              planMode: !!chunk.plan_mode,
+              permissionMode: chunk.permission_mode || null,
               skillsLoaded: chunk.skills_loaded || [],
               timings: { routing_ms: chunk.routing_ms },
             }));
 
           } else if (chunk.plan) {
             setPlan(chunk.plan);
+
+          } else if (chunk.steer) {
+            // Queued notes reached the agent at this step.
+            const delivered = [...(chunk.messages || [])];
+            updateAssistant(m => ({
+              ...m,
+              steers: (m.steers || []).map(note => {
+                const index = note.status === "queued" ? delivered.indexOf(note.text) : -1;
+                if (index < 0) return note;
+                delivered.splice(index, 1);
+                return { ...note, status: "delivered" };
+              }),
+            }));
+
+          } else if (chunk.checkpoint && typeof chunk.checkpoint === "object" && !chunk.done) {
+            // Workspace snapshot taken before this turn's first change.
+            updateAssistant(m => ({ ...m, checkpoint: { id: chunk.checkpoint.id, label: chunk.checkpoint.label, restored: false } }));
+            setHasCheckpoints(true);
+
+          } else if (typeof chunk.reasoning === "string") {
+            updateAssistant(m => ({ ...m, reasoning: ((m.reasoning || "") + chunk.reasoning).slice(-20000) }));
 
           } else if (chunk.notice) {
             updateAssistant(m => ({ ...m, notice: chunk.notice }));
@@ -463,7 +662,10 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
             updateAssistant(m => ({ ...m, diffs: [{ path: "Workspace changes", diff: chunk.codex_diff }] }));
 
           } else if (chunk.question_required) {
-            setPendingApprovals(previous => [...previous, { action_id: chunk.action_id, questions: chunk.questions, runtime: chunk.runtime || "codex" }]);
+            setPendingApprovals(previous => [...previous, {
+              action_id: chunk.action_id, questions: chunk.questions, runtime: chunk.runtime || "codex",
+              kind: chunk.kind || "question", tool: chunk.tool, summary: chunk.summary, detail: chunk.detail, reason: chunk.reason,
+            }]);
 
           } else if (chunk.approval_resolved) {
             setPendingApprovals(previous => previous.filter(action => action.action_id !== chunk.action_id));
@@ -523,7 +725,8 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
           } else if (chunk.done) {
             receivedDone = true;
             setContextFiles([]);
-            if (turnRuntime.current !== "api") setPendingApprovals([]);
+            // The engine drops its unanswered approvals when a turn ends.
+            setPendingApprovals(previous => turnRuntime.current !== "api" ? [] : previous.filter(item => item.kind !== "approval"));
             // Stream complete — fold any final metadata from the done event
             updateAssistant(m => ({
               ...m,
@@ -542,6 +745,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
           } else if (chunk.error) {
             receivedDone = true;
             setStatusError(chunk.error);
+            setPendingApprovals(previous => previous.filter(item => item.kind !== "approval"));
             updateAssistant(m => ({
               ...m,
               content: m.content + `\n\n⚠️ Error: ${chunk.error}`,
@@ -593,6 +797,49 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
     } catch (e) { setStatusError(e.message); }
     finally { setDecisionBusy(false); }
   }
+
+  function markRestored(checkpointId) {
+    setMessages(previous => previous.map(m => m.checkpoint?.id === checkpointId
+      ? { ...m, checkpoint: { ...m.checkpoint, restored: true } } : m));
+  }
+
+  async function restoreCheckpoint(checkpoint) {
+    const cid = conversationIdRef.current;
+    if (!cid || loading || restoreBusy) return;
+    if (!confirm("Put the workspace files back the way they were before this turn?\n\nFiles from later turns are restored too. Your current files are snapshotted first, so you can still get them back.")) return;
+    setRestoreBusy(true); setStatusError("");
+    try {
+      const result = await api(`/conversations/${cid}/checkpoints/${checkpoint.id}/restore`, { method: "POST" });
+      markRestored(checkpoint.id);
+      setNotice(restoreSummary(result));
+    } catch (e) { setStatusError(e.message); }
+    finally { setRestoreBusy(false); }
+  }
+
+  async function undoLastChange() {
+    const cid = conversationIdRef.current;
+    if (!cid || loading || restoreBusy) return;
+    if (!confirm("Undo the agent's latest file changes in this chat?\n\nYour current files are snapshotted first.")) return;
+    setRestoreBusy(true); setStatusError("");
+    try {
+      const result = await api(`/conversations/${cid}/undo`, { method: "POST" });
+      markRestored(result.restored);
+      setNotice(restoreSummary(result));
+    } catch (e) {
+      if (/nothing to undo/i.test(e.message)) { setHasCheckpoints(false); setNotice(e.message + "."); }
+      else setStatusError(e.message);
+    } finally { setRestoreBusy(false); }
+  }
+
+  function implementPlan() {
+    setPlanMode(false);
+    send("Implement the plan above. Follow it step by step and verify the result.", { planMode: false });
+  }
+
+  const actionsRef = useRef({});
+  actionsRef.current = { restoreCheckpoint, implementPlan };
+  const onRestore = useCallback(checkpoint => actionsRef.current.restoreCheckpoint(checkpoint), []);
+  const onImplementPlan = useCallback(() => actionsRef.current.implementPlan(), []);
 
   async function stop() {
     if (turnRuntime.current !== "api" && conversationIdRef.current) {
@@ -655,6 +902,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
             </div>
           </details>
           <span className="chat-current-title">{conversations.find(c => c.id === conversationId)?.title || "New chat"}</span>
+          {conversationId && hasCheckpoints && <button className="chat-export-button" disabled={loading || restoreBusy} onClick={undoLastChange} title="Restore the files the agent changed in its latest turn">{restoreBusy ? "Restoring…" : "Undo changes ↶"}</button>}
           {messages.length > 0 && <button className="chat-export-button" disabled={loading} onClick={exportConversation}>Export ↓</button>}
         </div>
         <PlanPanel items={plan} />
@@ -674,13 +922,18 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
               <div className="starter-grid">{["Explore this project", "Find a bug", "Build a feature"].map(prompt => <button key={prompt} onClick={() => setInput(prompt)}>{prompt}<span>↗</span></button>)}</div>
             </div>
           ) : (
-            messages.map((m, i) => <Message key={i} msg={m} showActivity={preferences?.show_activity !== false} />)
+            messages.map((m, i) => <Message key={i} msg={m} showActivity={preferences?.show_activity !== false}
+              onRestore={onRestore} restoreDisabled={loading || restoreBusy}
+              onImplementPlan={i === messages.length - 1 && !loading && runtime === "api" ? onImplementPlan : undefined} />)
           )}
           <div ref={bottomRef} />
         </div>
         {awayFromBottom && <button className="jump-latest" onClick={() => { stickToBottom.current = true; bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }}>Jump to latest ↓</button>}
 
-        {pendingApprovals[0]?.questions && <QuestionBanner key={pendingApprovals[0].action_id} pending={pendingApprovals[0]} onAnswer={answerQuestions} busy={decisionBusy} />}
+        {pendingApprovals[0]?.kind === "approval"
+          ? <ApprovalBanner key={pendingApprovals[0].action_id} pending={pendingApprovals[0]} onAnswer={answerQuestions} busy={decisionBusy} />
+          : pendingApprovals[0]?.questions && <QuestionBanner key={pendingApprovals[0].action_id} pending={pendingApprovals[0]} onAnswer={answerQuestions} busy={decisionBusy} />}
+        {notice && <div className="notice chat-notice" role="status"><span>{notice}</span><button aria-label="Dismiss" onClick={() => setNotice("")}>✕</button></div>}
         {statusError && (!loading || pendingApprovals.length > 0) && <div className="chat-error" role="alert"><span>{statusError}</span>{lastPrompt && !loading && <button onClick={() => { setInput(lastPrompt); setStatusError(""); }}>Edit & retry prompt</button>}</div>}
 
         <div className="chat-input-area">
@@ -690,7 +943,9 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
             <textarea
               className="chat-textarea"
               aria-label="Message Asrār"
-              placeholder={runtimeMismatch ? "Start a new chat to switch…" : "Message Asrār…"}
+              placeholder={runtimeMismatch ? "Start a new chat to switch…"
+                : loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
+                : planMode && runtime === "api" ? "Describe what to plan. Nothing will be changed…" : "Message Asrār…"}
               disabled={runtimeMismatch}
               value={input}
               onChange={e => { setInput(e.target.value); autoResize(e); }}
@@ -698,6 +953,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
               rows={1}
             />
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              {loading && turnRuntime.current === "api" && input.trim() && <button className="send-btn" aria-label="Send note to the running task" title="The agent reads it at its next step" onClick={() => send()}>↑</button>}
               {loading
                 ? <button className="send-btn" aria-label="Stop task" onClick={stop} style={{ background: "var(--red)" }}>■</button>
                 : <button className="send-btn" aria-label="Send message" onClick={send} disabled={!input.trim() || !preferences || runtimeMismatch}>↑</button>
@@ -706,6 +962,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
           </div>
           <div className="input-hint">
             {runtime !== "api" && <button className="attach-button" disabled={loading || contextFiles.length >= 8 || runtimeMismatch} onClick={addContext}>+ Add workspace file</button>}
+            {runtime === "api" && <button type="button" className={`plan-toggle ${planMode ? "on" : ""}`} aria-label="Plan mode" aria-pressed={planMode} disabled={loading || runtimeMismatch} onClick={() => setPlanMode(value => !value)} title="Investigate and propose a plan without changing files">{planMode ? "◉ Plan mode" : "○ Plan mode"}</button>}
             {preferences?.enter_to_send ? "Enter to send" : "Ctrl/Cmd+Enter to send"}
           </div>
         </div>

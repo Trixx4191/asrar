@@ -35,6 +35,8 @@ async def lifespan(app):
         try:
             yield
         finally:
+            from tools import bash_session
+            await bash_session.close_sessions()  # chat terminals must not outlive the server
             await bridge.close()
             await claude_bridge.close()
             await kimi_bridge.close()
