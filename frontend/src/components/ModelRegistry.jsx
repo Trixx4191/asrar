@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import Icon from "./Icon";
 
 const API = "http://127.0.0.1:8000";
+// Per-model reasoning effort; each provider receives it in its own format.
+const EFFORTS = [["", "Default"], ["off", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
 
 export default function ModelRegistry() {
   const [models, setModels] = useState([]);
@@ -53,6 +55,19 @@ export default function ModelRegistry() {
         body: JSON.stringify({ enabled: !current }),
       });
       if (!response.ok) throw new Error(`Could not update model (${response.status})`);
+      await fetchModels();
+    } catch (error) { setLookupStatus(`Error: ${error.message}`); }
+  }
+
+  async function setEffort(key, value) {
+    try {
+      const response = await fetch(`${API}/models/${encodeURIComponent(key)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reasoning_effort: value }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Could not update model (${response.status})`);
       await fetchModels();
     } catch (error) { setLookupStatus(`Error: ${error.message}`); }
   }
@@ -110,6 +125,12 @@ export default function ModelRegistry() {
           <div className="model-card-tags">
             {(m.strengths || []).slice(0, 3).map(s => <span key={s} className="tag">{s.replace("_", " ")}</span>)}
           </div>
+          <label className="model-effort">Thinking
+            <select value={m.reasoning_effort || ""} onChange={e => setEffort(m.key, e.target.value)} title="How much the model reasons before answering">
+              {EFFORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {m.reasoning_effort && !EFFORTS.some(([value]) => value === m.reasoning_effort) && <option value={m.reasoning_effort}>{m.reasoning_effort}</option>}
+            </select>
+          </label>
         </div>
         <div className="model-card-actions">
           <button className="primary-btn" disabled={testing !== null} onClick={() => testModel(m.key)}>{testing === m.key ? "Testing…" : "Test"}</button>

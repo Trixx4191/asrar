@@ -80,12 +80,19 @@ asrar/
 │   ├── fix-ci/SKILL.md
 │   ├── troubleshoot/SKILL.md
 │   └── ...                         Git, PR, sync, feedback, and run-command workflows
+├── AGENT_ENGINE.md                 Permissions, sandbox, checkpoints, plan mode, CLI, evals
+├── scripts/asrar                   Headless CLI wrapper (exec, models, eval)
+├── evals/
+│   ├── runner.py                   Eval harness: temp workspaces, checks, reports
+│   └── tasks/*.json                Eval tasks (files, prompt, checks)
 ├── backend/
+│   ├── cli.py                      Headless CLI: one task per run, approvals in the terminal
 │   ├── api/
 │   │   ├── server.py               FastAPI app and SQLite initialization
 │   │   └── routes/
-│   │       ├── chat.py             Non-streaming chat, SSE chat, approvals
-│   │       ├── conversations.py    Conversation, plan, and execution-log APIs
+│   │       ├── chat.py             Non-streaming chat, SSE chat, approvals, steering notes
+│   │       ├── conversations.py    Conversation, plan, execution-log, checkpoint and undo APIs
+│   │       ├── connections.py      Account runtimes, preferences, API-engine approval answers
 │   │       ├── models.py           Model registry CRUD and lookup
 │   │       ├── tasks.py             Action-log history
 │   │       └── debug.py             Local diagnostic endpoints
@@ -95,17 +102,33 @@ asrar/
 │   │   ├── router.py               Model selection and fallback chain
 │   │   ├── supervisor.py            Sticky routing across clarification turns
 │   │   ├── orchestrator.py          Retry, circuit breaker, races, tool concurrency
-│   │   ├── context.py               Conversation compaction and summaries
-│   │   ├── memory.py                SQLite conversations, plans, logs, approvals
+│   │   ├── context.py               Per-model context budget, compaction and summaries
+│   │   ├── memory.py                SQLite conversations, transcripts, plans, logs, checkpoints
 │   │   ├── hooks.py                 Pre/post tool safety and plan hooks
 │   │   ├── plan_manager.py          Plan checkpoints and rollback
+│   │   ├── permissions.py           Permission modes: allow, sandbox, ask or refuse each tool call
+│   │   ├── sandbox.py               bubblewrap command sandbox
+│   │   ├── approvals.py             Pending approvals answered from the UI
+│   │   ├── checkpoints.py           Shadow-git workspace snapshots and restore
+│   │   ├── steering.py              Notes queued for a running task
+│   │   ├── instructions.py          AGENTS.md / CLAUDE.md project instructions
+│   │   ├── workspace.py             Task-scoped workspace and path resolution
+│   │   ├── runtime.py               Task-scoped tool menus and usage accounting
 │   │   └── skills.py                Skill discovery and Markdown loading
 │   ├── providers/                   Provider adapters and shared API helpers
-│   └── tools/                       Files, shell, web, testing, Git, packages, search, diagnosis
+│   └── tools/
+│       ├── files.py                 read_file paging, write_file, edit_file
+│       ├── patching.py              multi_edit and Codex-format apply_patch
+│       ├── bash_session.py          Persistent per-chat bash sessions
+│       ├── codesearch.py            ripgrep-backed search_code / find_files
+│       ├── diagnostics.py           Syntax checks after edits
+│       └── ...                      shell, web, testing, Git, packages, diagnosis
 ├── frontend/
 │   ├── electron/                    Desktop process and IPC bridge
-│   ├── src/App.jsx                  Navigation, health, model selection
-│   ├── src/components/Chat.jsx      SSE chat, plans, tool activity, diffs, approvals
+│   ├── src/App.jsx                  Navigation, health, model and permission-mode selection
+│   ├── src/permissions.js           Permission-mode labels and descriptions
+│   ├── src/components/Chat.jsx      SSE chat, plans, tool activity, diffs, approvals, plan mode,
+│   │                                steering, checkpoints and undo
 │   └── src/styles/main.css           Desktop UI styling
 ├── tests/                           unittest/pytest coverage for tools and agent behavior
 ├── data/asrar.db                    Runtime SQLite database, created on startup
@@ -117,9 +140,12 @@ asrar/
 1. The React client sends a message to `POST /chat/stream`.
 2. The supervisor and router classify the task and choose an available model.
 3. The provider adapter performs the LLM call with native tool schemas.
-4. The agent executes tool calls through hooks and the orchestrator.
-5. Read-only calls may run concurrently; mutations remain ordered.
-6. Tool results, diffs, plans, approvals, and verification nudges stream back as SSE events.
+4. The permission mode decides each tool call: run, run sandboxed, ask the user, or refuse.
+   Before the turn's first file change, the workspace is snapshotted.
+5. The agent executes tool calls through hooks and the orchestrator.
+   Read-only calls may run concurrently; mutations remain ordered.
+6. Tool results, diffs, plans, approvals, checkpoints, steering notes, and verification nudges
+   stream back as SSE events.
 7. The conversation, tool calls, plan state, and execution events are persisted in SQLite.
 
 ## Skills

@@ -159,8 +159,9 @@ If it still has not checked, the answer is marked as not verified.
 - **Prompt caching (Claude).** The tool list, the system prompt and the
   conversation so far are cached between rounds. Each answer's activity line
   shows how many input tokens came from the cache.
-- **Reasoning effort and reply length.** These are per-model settings, from
-  chat ("configure model claude-sonnet with reasoning effort high") or
+- **Reasoning effort and reply length.** These are per-model settings: use
+  the **Thinking** menu on a model's card in the Models panel, ask in chat
+  ("configure model claude-haiku with reasoning effort high"), or use
   `PATCH /models/{key}`. See [Model connections](MODEL_CONNECTIONS.md#reasoning-effort-and-reply-length).
   With **Show task activity** on, Claude's thinking appears in a collapsible
   **Thought process** block above the answer. Other providers keep their

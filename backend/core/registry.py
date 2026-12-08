@@ -158,6 +158,9 @@ def add_model(key: str, model_id: str, provider: str, display_name: str,
     return {"key": key, **entry}
 
 
+TUNING_FIELDS = {"reasoning_effort", "max_output_tokens"}
+
+
 def configure_model(key: str, **changes) -> dict:
     allowed = {"model_id", "provider", "display_name", "strengths", "context_window", "api_base", "free", "priority",
                "protocol", "api_key_env", "small_model", "reasoning_effort", "max_output_tokens"}
@@ -191,7 +194,11 @@ def configure_model(key: str, **changes) -> dict:
                 entry["strengths"] = tasks or ["general"]
         entry.update(changes)
         entry = _validated_entry(key, entry)
-        entry["validation"] = {"status": "untested"}
+        # Tuning the request (effort, reply length) keeps the connection's last test result.
+        if not set(changes) <= TUNING_FIELDS or "validation" not in original:
+            entry["validation"] = {"status": "untested"}
+        else:
+            entry["validation"] = original["validation"]
         _ensure_key_placeholder(entry["api_key_env"])
         registry["models"][key] = entry
         _sync_task_map(registry, key, entry["strengths"])

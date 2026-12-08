@@ -347,3 +347,6 @@ progress::-moz-progress-bar { background: var(--accent); }
 /* The settings body scrolls; its sections must keep their height instead of flex-shrinking
    (collapsible groups clip their overflow, so shrinking hid them entirely). */
 .settings-page .panel-body > * { flex-shrink: 0; }
+
+.model-effort { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--text-muted); }
+.model-effort select { font-size: 11px; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--border-soft); background: var(--bg-raised); color: var(--text-primary); }

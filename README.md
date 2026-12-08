@@ -4,9 +4,12 @@
 
 A local agentic AI assistant. It routes each task to a configured model,
 plans multi-step work, edits files with reviewable diffs, and routes tool
-requests to API, self-hosted, or subscription-backed models. Asrār does not add approval
-gates for file, shell, package, process, Git, or network actions.
+requests to API, self-hosted, or subscription-backed models. API models run
+under a permission mode you choose, from read-only to full access (the
+default, with no approval prompts). Each turn's file changes can be undone.
 
+How the API agent engine works (permissions, sandbox, checkpoints, plan mode,
+steering, CLI, evals): [`AGENT_ENGINE.md`](./AGENT_ENGINE.md).
 Full behavior spec and version history: [`ASRAR.md`](./ASRAR.md).
 Codebase map: [`LAYOUT.md`](./LAYOUT.md).
 Model setup, chat registration, and key troubleshooting: [`MODEL_CONNECTIONS.md`](./MODEL_CONNECTIONS.md).
@@ -19,14 +22,17 @@ Model setup, chat registration, and key troubleshooting: [`MODEL_CONNECTIONS.md`
 |---|---|
 | ChatGPT subscription sign-in | Connect through the official Codex App Server with browser or device-code sign-in; no API key required for Codex tasks |
 | Claude subscription sign-in | Connect Claude Code with an eligible Claude plan through the official Agent SDK; separate from Anthropic API billing |
-| Workspace controls | Choose a starting folder and custom instructions; Asrār tool access is unrestricted |
+| Workspace controls | Choose a starting folder and custom instructions; `AGENTS.md` / `CLAUDE.md` files in the project are read automatically |
 | Account and model controls | Discover available Codex models and reasoning efforts, view subscription usage, reconnect, or switch accounts |
 | Multi-model routing | Routes locally by default, honors manual selection, and falls back after provider failures |
 | Agentic tool loop | Reads/writes files, greps the codebase, runs shell commands, browses the web; keeps going until the task is done (safety cap of 100 tool rounds, set `ASRAR_MAX_TOOL_ROUNDS`, `0` = no cap) and stops early only when tool calls repeat in a loop |
 | Self-verification | Runs the project's tests (or a quick script check) after code edits, before saying a task is done |
 | Codebase awareness | Searches file contents and filenames before editing, instead of guessing at structure |
 | Diff review | Shows the exact unified diff for every file edit, not just "done" |
-| Direct tool execution | File, shell, package, process, Git, and network actions run without Asrār approval prompts |
+| Permission modes | Read only, Ask first, Workspace (sandboxed commands with bubblewrap) or Full access; approvals offer Allow once / Allow for this chat / Deny |
+| Checkpoints and undo | Snapshots the workspace before each turn's first change; restore any turn's files, undo the latest turn, or undo a restore |
+| Plan mode and steering | Plan without changing anything, then implement the plan in one click; add notes to a running task |
+| Headless CLI and evals | `scripts/asrar exec` runs the same engine from a terminal; `scripts/asrar eval` scores models on real tasks |
 | Circuit breaker + retry | Backs off a provider after repeated failures; retries transient errors before falling back to a worse model |
 | Concurrent tools | Runs independent reads (search/grep/list) in parallel instead of one at a time |
 | Persistent memory | Every conversation, plan, and tool call is stored in SQLite and survives a restart |
@@ -81,7 +87,7 @@ See [Claude subscription setup](CLAUDE_CONNECTIONS.md) and
 Reusable repository workflows live in `skills/*/SKILL.md`. The agent can
 discover them with its internal `list_skills` tool and load one with
 `use_skill`. Skills provide task procedures; filesystem, shell, Git, and
-package operations run through the agent tools without Asrār approval gates.
+package operations run through the agent tools under the chat's permission mode.
 
 The **Skills** panel shows the catalog and full instructions. Names and
 descriptions are included in the agent prompt so it can select a relevant
@@ -158,6 +164,14 @@ python -m unittest discover -s tests -v
 cd frontend && npx vite build
 ```
 
+Measure how well a model drives the agent on real tasks (makes real,
+billable model calls; see [`AGENT_ENGINE.md`](./AGENT_ENGINE.md#eval-harness)):
+
+```bash
+scripts/asrar eval --list
+scripts/asrar eval -m groq-code
+```
+
 Run a real, read-only API/tool/provider smoke test using a configured key:
 
 ```bash
@@ -182,7 +196,8 @@ racing, which makes extra requests; it is off by default.
 Streaming displays routing and first-token timings. A stalled provider has a
 15-second first-event deadline, and transient HTTP errors retry once before
 any output. Automatic fallback stops after mutating tool execution to avoid
-replaying side effects. These are runtime controls, not an OS sandbox.
+replaying side effects. In Read only and Workspace permission modes, commands
+also run in a bubblewrap sandbox (see [`AGENT_ENGINE.md`](./AGENT_ENGINE.md)).
 
 Independent filesystem, search, and Git reads run off the streaming event loop.
 Three identical inspection/tool-result rounds stop API and Claude tasks with an
@@ -216,6 +231,9 @@ Base URL: `http://127.0.0.1:8000`
 | `POST` | `/chat` | Send a message, get the full response back (non-streaming) |
 | `POST` | `/chat/stream` | Same, but streamed token-by-token over SSE — see event format below |
 | `POST` | `/chat/approve` | Resolve a pending destructive-command approval (`{conversation_id, action_id, approved}`) |
+| `POST` | `/chat/steer` | Queue a note for the task running in a chat (`{conversation_id, message}`); 409 when nothing is running |
+| `POST` | `/connections/api/answer` | Answer an API-engine approval (`{conversation_id, action_id, answers: {decision: "Allow once"}}`) |
+| `GET` | `/connections/api/pending?conversation_id=` | Approvals still waiting in a chat |
 | `GET` | `/conversations` | List all conversations |
 | `POST` | `/conversations` | Create a new conversation |
 | `GET` | `/conversations/{id}` | Get a conversation's full message history |
@@ -223,6 +241,10 @@ Base URL: `http://127.0.0.1:8000`
 | `DELETE` | `/conversations/{id}` | Delete a conversation |
 | `GET` | `/conversations/{id}/plan` | Current step-by-step plan for that conversation, if any |
 | `GET` | `/conversations/{id}/log` | Raw execution log (routing decisions, tool calls, retries) |
+| `GET` | `/conversations/{id}/checkpoints` | Workspace snapshots taken in that chat, newest first |
+| `GET` | `/conversations/{id}/checkpoints/{checkpoint_id}` | Files that differ between a snapshot and the workspace now |
+| `POST` | `/conversations/{id}/checkpoints/{checkpoint_id}/restore` | Put the files back; returns what changed and an `undo_checkpoint` |
+| `POST` | `/conversations/{id}/undo` | Restore the latest turn not yet restored |
 | `GET` | `/models` | List the model registry |
 | `GET` | `/skills` | List discoverable workflow skills |
 | `GET` | `/skills/{name}` | Inspect one skill and its instructions |
@@ -243,15 +265,24 @@ Base URL: `http://127.0.0.1:8000`
 
 ### `/chat/stream` SSE event format
 ```
-data: {"meta": true, "model": "...", "task_type": "...", "reason": "..."}
+data: {"meta": true, "model": "...", "task_type": "...", "reason": "...", "permission_mode": "...", "plan_mode": false}
 data: {"token": "..."}
+data: {"reasoning": "..."}                      Claude thinking text
 data: {"tool_start": "tool_name", "args": {...}}
 data: {"tool_result": "tool_name", "preview": "...", "success": true}
 data: {"diff": true, "path": "...", "unified_diff": "..."}
+data: {"checkpoint": {"id": 7, "label": "..."}}  workspace snapshot before the first change
+data: {"question_required": true, "kind": "approval", "action_id": "...", "tool": "...", "summary": "...", "detail": "...", "questions": [...]}
+data: {"approval_resolved": true, "action_id": "...", "decision": "allow"}
+data: {"steer": true, "messages": [...]}       queued notes reached the agent
+data: {"notice": "..."}                         e.g. context compacted
 data: {"nudge": true, "files": [...]}
-data: {"done": true, "tool_calls": [...]}
+data: {"done": true, "tool_calls": [...], "unsent_steering": [...]}
 data: {"error": "..."}
 ```
+
+`/chat/stream` requests accept `plan_mode` (bool) and `permission_mode`
+(overrides the saved mode for one message) for the API runtime.
 
 ---
 

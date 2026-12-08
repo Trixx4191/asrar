@@ -574,6 +574,32 @@ class ReadFileTest(TempDirTest):
         self.assertIn("binary", result.error)
 
 
+class ModelTuningTest(TempDirTest):
+    def test_effort_changes_keep_the_last_connection_test(self):
+        import shutil
+        from core import registry
+        from providers import configuration
+        config = self.root / "models.json"
+        shutil.copy(registry.CONFIG_PATH, config)
+        env = self.root / ".env"
+        env.write_text("")
+        with patch.object(registry, "CONFIG_PATH", config), patch.object(configuration, "ENV_PATH", env):
+            data = registry.load_registry()
+            key = next(iter(data["models"]))
+            data["models"][key]["validation"] = {"status": "ready", "message": "ok"}
+            registry.save_registry(data)
+            tuned = registry.configure_model(key, reasoning_effort="high", max_output_tokens=8000)
+            self.assertEqual((tuned["reasoning_effort"], tuned["max_output_tokens"]), ("high", 8000))
+            self.assertEqual(tuned["validation"]["status"], "ready")
+            cleared = registry.configure_model(key, reasoning_effort="", max_output_tokens=0)
+            self.assertNotIn("reasoning_effort", cleared)
+            self.assertNotIn("max_output_tokens", cleared)
+            with self.assertRaises(ValueError):
+                registry.configure_model(key, reasoning_effort="extreme")
+            moved = registry.configure_model(key, priority=3)  # anything else asks for a new test
+            self.assertEqual(moved["validation"]["status"], "untested")
+
+
 class VerificationCommandTest(unittest.TestCase):
     def test_tests_builds_and_scripts_count_but_reading_does_not(self):
         for command in ("pytest -q", "cd app && npm test", "python3 test_calc.py", "go test ./...",

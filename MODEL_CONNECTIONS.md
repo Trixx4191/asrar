@@ -59,6 +59,46 @@ Per-model connection fields are stored in `config/models.json`:
 }
 ```
 
+## Reasoning effort and reply length
+
+Two optional per-model fields tune each request:
+
+| Field | Values | Effect |
+|---|---|---|
+| `reasoning_effort` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` | How much the model thinks before answering |
+| `max_output_tokens` | a positive integer | Reply limit. By default this is 32,000 for Anthropic, 16,000 for Google and OpenAI, and 4,096 for other providers |
+
+Pick the effort from the **Thinking** menu on a model's card in the Models
+panel, ask in chat ("configure model claude-haiku with reasoning effort
+high"), or use `PATCH /models/{key}` (`{"reasoning_effort": "high"}`). An
+empty `reasoning_effort` or a `max_output_tokens` of `0` restores the
+default. Changing only these two fields keeps the model's last connection
+test result. Any other change marks the model untested.
+
+Each provider receives the effort in its own format:
+
+- **Anthropic.** Claude 4.6 and later use adaptive thinking with an effort
+  level, mapped to the nearest level the model accepts. Claude 3.7–4.5 use a
+  thinking budget, from 2,048 tokens (`low`) to 32,000 (`max`). On Claude 5
+  models thinking cannot be switched off, so `off` becomes `low`.
+- **Google.** Gemini 3 uses `thinkingLevel`; Gemini 2.5 uses `thinkingBudget`.
+- **OpenAI and Groq.** Sent as `reasoning_effort`; OpenRouter receives it as
+  `reasoning.effort`.
+- **Local llama.cpp or vLLM servers.** Sent as `enable_thinking`.
+- **DeepSeek, Mistral, Kimi and Qwen.** These providers ignore the setting.
+
+Requests are also clamped to each Claude model's own output limit. Sampling
+settings and forced tool choice are left out for Claude models that reject
+them.
+
+**Prompt caching.** Asrār keeps each task's system prompt identical from
+round to round. For Claude it also marks the tool list, the system prompt
+and the newest message as cache breakpoints, so later rounds read the
+conversation from the cache. Cached input tokens appear in each answer's
+activity line, in eval reports, and as `cache_read_tokens` in usage data.
+OpenAI-compatible providers that report cached tokens are counted the same
+way.
+
 ## Credentials and endpoints
 
 The credential value stays out of the registry, model tool arguments, and
@@ -168,7 +208,7 @@ as failures rather than successful empty answers.
 | `GET /models/providers` | Supported provider presets and protocols |
 | `POST /models/lookup` | Register using `name_or_url` plus optional provider/connection fields |
 | `POST /models` | Register an exact ID and configuration |
-| `PATCH /models/{key}` | Update specified connection fields |
+| `PATCH /models/{key}` | Update specified connection fields, including `reasoning_effort` and `max_output_tokens` |
 | `POST /models/{key}/test` | Validate the current connection |
 
 The registration endpoints validate by default. An API client can pass
