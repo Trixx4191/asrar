@@ -25,6 +25,7 @@ import json
 import logging
 import contextvars
 import itertools
+import math
 import re
 from contextlib import aclosing
 import time
@@ -1486,7 +1487,7 @@ async def _llm_call_with_tools(provider, model_id, messages, system, provider_na
             state.model_ms += (time.perf_counter() - started) * 1000
     if not response.success:
         error = response.error or "empty provider failure"
-        return error if error.startswith("Provider HTTP") else f"Provider error: {error}", []
+        return error if orchestrator.is_provider_error(error) else f"Provider error: {error}", []
     if not (response.content or "").strip() and not response.tool_calls:
         return "Provider error: empty response", []
     return response.content or "", list(response.tool_calls or [])
@@ -1659,6 +1660,21 @@ async def _stream_provider(provider, *, messages, system, tool_choice=None, **kw
 
 def _is_provider_error_text(text: str) -> bool:
     return orchestrator.is_provider_error(text)
+
+
+def _retry_notice(display_name: str, kind: str | None, error: str, delay: float) -> str:
+    """One line for the UI while a model request waits to be re-sent."""
+    status = re.search(r"Provider HTTP (\d+)", error or "")
+    code = status.group(1) if status else ""
+    if kind == "connect":
+        reason = "could not be reached"
+    elif code == "429":
+        reason = "is rate-limited"
+    elif code in {"503", "529"}:
+        reason = "is overloaded"
+    else:
+        reason = f"returned a temporary error{f' (HTTP {code})' if code else ''}"
+    return f"{display_name} {reason}; retrying in {math.ceil(delay)}s."
 
 
 # ─────────────────────────────────────────────────────────────
@@ -2143,6 +2159,12 @@ async def _agent_events(
                                     yield {"token": token}
                             elif kind == "reasoning" and event.get("text"):
                                 yield {"reasoning": event["text"]}
+                            elif kind == "retry":
+                                _log({"retry": True, "model": model["display_name"], "attempt": event.get("attempt"),
+                                      "delay": event.get("delay"), "error": str(event.get("error"))[:200]})
+                                yield {"notice": _retry_notice(model["display_name"], event.get("kind"),
+                                                               str(event.get("error") or ""), event.get("delay") or 0),
+                                       "retry": {key: event.get(key) for key in ("attempt", "delay", "kind")}}
                             elif kind == "done":
                                 response = event.get("response")
                                 if response is not None:

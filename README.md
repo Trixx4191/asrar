@@ -195,7 +195,10 @@ racing, which makes extra requests; it is off by default.
 
 Streaming displays routing and first-token timings. A stalled provider has a
 15-second first-event deadline, and transient HTTP errors retry once before
-any output. Automatic fallback stops after mutating tool execution to avoid
+any output. Rate limits and overloads (429/503/529) wait as long as the
+provider asks: up to 30 seconds per retry and 60 seconds per request. A failed
+connection retries once. A retry re-sends only the model request, never a
+tool. Automatic fallback stops after mutating tool execution to avoid
 replaying side effects. In Read only and Workspace permission modes, commands
 also run in a bubblewrap sandbox (see [`AGENT_ENGINE.md`](./AGENT_ENGINE.md)).
 

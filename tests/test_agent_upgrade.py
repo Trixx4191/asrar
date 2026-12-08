@@ -304,7 +304,8 @@ class ProviderProtocolTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(orchestrator, "retry_delay_seconds", return_value=0):
             events = [event async for event in orchestrator.stream_with_retry(stream)]
         self.assertEqual(len(attempts), 2)
-        self.assertEqual(events[0]["text"], "ok")
+        self.assertEqual([event["type"] for event in events], ["retry", "token", "done"])
+        self.assertEqual(events[1]["text"], "ok")
 
     async def test_stream_does_not_replay_after_output(self):
         attempts = []

@@ -18,11 +18,14 @@ loops, not left as unused dead code:
      further (up to a cap) if the trial fails again.
 
   2. Retry with backoff for transient provider errors (429 rate limits,
-     502/503/504) on the SAME model before giving up on it and falling
-     back to a lower-priority model — a rate-limit blip shouldn't demote
-     the whole request to a worse model. Non-retryable errors (400/401/
-     403/404) return immediately; retrying those just wastes time for
-     the same answer.
+     502/503/504/529, failed connections) on the SAME model before giving
+     up on it and falling back to a lower-priority model — a rate-limit
+     blip shouldn't demote the whole request to a worse model. When the
+     provider says how long to wait (Retry-After, "try again in 3.7s"),
+     that wait is honoured up to 30s per retry and 60s per request; only
+     the model call is re-sent, so this is safe even after tools ran.
+     Non-retryable errors (400/401/403/404) return immediately; retrying
+     those just wastes time for the same answer.
 
   3. Concurrent execution of independent read-only tool calls
      (search_code, read_file, list_dir, web_search, fetch_page,
@@ -119,48 +122,139 @@ def reset_circuit(provider_name: str) -> None:
 # Retry with backoff for transient provider errors
 # ─────────────────────────────────────────────────────────────
 
-_RETRYABLE_STATUS = {"429", "500", "502", "503", "504"}
+_RETRYABLE_STATUS = {"429", "500", "502", "503", "504", "529"}
+# Rate limited (429) or overloaded (503, Anthropic's 529): when the provider
+# says how long to wait, the same request will usually succeed after it.
+_RATE_LIMIT_STATUS = {"429", "503", "529"}
 _STATUS_RE = re.compile(r"Provider HTTP (\d+)")
 _RETRY_AFTER_RE = re.compile(r"retry-after=(\d+(?:\.\d+)?)")
+# "Please try again in 3.7125s" (Groq, OpenAI), "try again in 1m30.5s",
+# "Please retry in 27.1s" (Gemini), "try again in 120ms".
+_TRY_AGAIN_RE = re.compile(r"(?:try again|retry) in\s+((?:\d+(?:\.\d+)?\s*(?:ms|h|m|s)\s*)+)", re.IGNORECASE)
+_DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)", re.IGNORECASE)
+_UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+# The connection was never established, so nothing was generated or billed.
+_CONNECT_RE = re.compile(r"\bConnect(?:Timeout|Error)\b")
+
+MAX_SERVER_WAIT_SECONDS = 30.0  # a longer requested wait is a spent quota: fail over instead
+MAX_RETRY_WAIT_SECONDS = 60.0   # total time one model request may spend waiting to retry
+MAX_RATE_LIMIT_RETRIES = 8
+MAX_CONNECT_RETRIES = 1
 
 
 def is_provider_error(text: str) -> bool:
     return isinstance(text, str) and text.strip().startswith(("Provider HTTP", "Provider error:"))
 
 
-def is_retryable_error(text: str) -> bool:
+def server_wait_seconds(text: str) -> float | None:
+    """How long the provider asked us to wait: its Retry-After header or a
+    "try again in 3.7s" hint in the message. With both, the longer wins
+    (headers are rounded, and either may be the stricter one)."""
+    if not isinstance(text, str):
+        return None
+    waits = []
+    header = _RETRY_AFTER_RE.search(text)
+    if header:
+        waits.append(float(header.group(1)))
+    hint = _TRY_AGAIN_RE.search(text)
+    if hint:
+        waits.append(sum(float(amount) * _UNIT_SECONDS[unit.lower()]
+                         for amount, unit in _DURATION_PART_RE.findall(hint.group(1))))
+    return max(waits) if waits else None
+
+
+def retry_kind(text: str) -> str | None:
+    """Why a failed model request may be re-sent unchanged, or None.
+
+    "rate_limit": 429/503/529 with a wait hint; "connect": the connection
+    failed; "transient": any other retryable HTTP status."""
     if not is_provider_error(text):
-        return False
-    m = _STATUS_RE.search(text)
-    return bool(m and m.group(1) in _RETRYABLE_STATUS)
+        return None
+    status = _STATUS_RE.search(text)
+    if status is None:
+        return "connect" if _CONNECT_RE.search(text) else None
+    if status.group(1) not in _RETRYABLE_STATUS:
+        return None
+    if status.group(1) in _RATE_LIMIT_STATUS and server_wait_seconds(text) is not None:
+        return "rate_limit"
+    return "transient"
+
+
+def is_retryable_error(text: str) -> bool:
+    return retry_kind(text) is not None
 
 
 def retry_delay_seconds(attempt: int, text: str = "") -> float:
-    """Honor a server-supplied Retry-After if the provider sent one, else
-    exponential backoff (1s, 2s, 4s...) capped at 8s so a retry loop can't
-    stall a request for minutes."""
-    m = _RETRY_AFTER_RE.search(text or "")
-    if m:
-        return min(float(m.group(1)), 15.0)
-    return min(2 ** attempt, 8)
+    """Exponential backoff (1s, 2s, 4s, then 8s), or the provider's own wait
+    when it asked for a longer one, capped at MAX_SERVER_WAIT_SECONDS."""
+    backoff = min(2 ** attempt, 8)
+    hint = server_wait_seconds(text)
+    if hint is None:
+        return backoff
+    return min(max(hint, backoff), MAX_SERVER_WAIT_SECONDS)
+
+
+class RetryBudget:
+    """Whether one model request may be re-sent unchanged, and after how long.
+
+    Re-sending only repeats the model call (never a tool), so it is safe even
+    after tools ran. Rate limits with a short requested wait are retried until
+    MAX_RETRY_WAIT_SECONDS of waiting; a longer wait means a quota is spent,
+    so the caller should fail over (or stop) instead of sitting on it. A failed
+    connection is retried once; other transient errors get ``max_retries``.
+    """
+
+    def __init__(self, max_retries: int):
+        self.max_retries = max_retries
+        self.retries = 0
+        self.waited = 0.0
+        self._used: dict[str, int] = {}
+
+    def next_delay(self, text: str) -> float | None:
+        kind = retry_kind(text)
+        if kind is None:
+            return None
+        used = self._used.get(kind, 0)
+        if kind == "rate_limit":
+            if server_wait_seconds(text) > MAX_SERVER_WAIT_SECONDS or used >= MAX_RATE_LIMIT_RETRIES:
+                return None
+        elif used >= (MAX_CONNECT_RETRIES if kind == "connect" else self.max_retries):
+            return None
+        delay = retry_delay_seconds(self.retries, text)
+        if self.waited + delay > MAX_RETRY_WAIT_SECONDS:
+            return None
+        self._used[kind] = used + 1
+        self.retries += 1
+        self.waited += delay
+        return delay
+
+
+async def _sleep(seconds: float) -> None:
+    """The retry wait; tests replace it to check the delay without waiting."""
+    await asyncio.sleep(seconds)
+
+
+def retry_event(budget: RetryBudget, delay: float, error: str) -> dict:
+    return {"type": "retry", "attempt": budget.retries, "delay": round(delay, 2),
+            "kind": retry_kind(error), "error": error}
 
 
 async def call_with_retry(fn, *, max_retries: int = 2, on_retry=None):
     """Call an async no-arg callable returning (text, tool_calls) -- the
-    same shape as _llm_call_with_tools. Retries only retryable provider
-    errors, with backoff, up to max_retries times, then returns whatever
-    the last attempt produced so the caller's existing fallback-to-next-
-    model logic still runs unchanged."""
-    attempt = 0
+    same shape as _llm_call_with_tools. Re-sends it while RetryBudget allows,
+    then returns whatever the last attempt produced so the caller's existing
+    fallback-to-next-model logic still runs unchanged."""
+    budget = RetryBudget(max_retries)
     while True:
         text, tool_calls = await fn()
-        if tool_calls or not is_retryable_error(text) or attempt >= max_retries:
+        if tool_calls:
             return text, tool_calls
-        delay = retry_delay_seconds(attempt, text)
+        delay = budget.next_delay(text)
+        if delay is None:
+            return text, tool_calls
         if on_retry:
-            on_retry(attempt, delay, text)
-        await asyncio.sleep(delay)
-        attempt += 1
+            on_retry(budget.retries - 1, delay, text)
+        await _sleep(delay)
 
 
 async def stream_with_retry(
@@ -170,11 +264,15 @@ async def stream_with_retry(
     """Retry transient failures only before any output has been exposed.
 
     Replaying after a token/tool delta would duplicate output. After output,
-    surface the failure to the caller instead.
+    surface the failure to the caller instead. Before each wait this yields
+    {"type": "retry", "attempt", "delay", "kind", "error"} so callers can say
+    why the reply is paused.
     """
-    for attempt in range(max_retries + 1):
+    budget = RetryBudget(max_retries)
+    while True:
         emitted = False
         retry_error = None
+        delay = None
         stream = stream_fn(**kwargs)
         loop = asyncio.get_running_loop()
         first_output_deadline = loop.time() + first_event_timeout
@@ -188,10 +286,11 @@ async def stream_with_retry(
                 if event.get("type") in {"progress", "reasoning"} and not emitted:
                     first_output_deadline = loop.time() + first_event_timeout
                 response = event.get("response") if event.get("type") == "done" else None
-                if (response is not None and not response.success and not emitted
-                        and is_retryable_error(response.error or "") and attempt < max_retries):
-                    retry_error = response.error
-                    break
+                if response is not None and not response.success and not emitted:
+                    delay = budget.next_delay(response.error or "")
+                    if delay is not None:
+                        retry_error = response.error
+                        break
                 if ((event.get("type") == "token" and event.get("text"))
                         or (event.get("type") == "tool_call_delta" and any(
                             event.get(key) for key in ("id", "name", "arguments")))):
@@ -201,7 +300,8 @@ async def stream_with_retry(
             await stream.aclose()
         if retry_error is None:
             return
-        await asyncio.sleep(retry_delay_seconds(attempt, retry_error))
+        yield retry_event(budget, delay, retry_error)
+        await _sleep(delay)
 
 
 # ─────────────────────────────────────────────────────────────

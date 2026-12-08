@@ -166,6 +166,17 @@ If it still has not checked, the answer is marked as not verified.
   With **Show task activity** on, Claude's thinking appears in a collapsible
   **Thought process** block above the answer. Other providers keep their
   reasoning hidden.
+- **Rate limits and dropped connections.** When a provider answers 429, 503
+  or 529 and says how long to wait (a `Retry-After` header, or "try again in
+  3.7s" in the message), the engine waits that long and sends the same
+  request again. It waits at most 30 seconds per retry and 60 seconds per
+  request. A longer requested wait usually means a daily quota is used up, so
+  the engine does not wait. If no file or command has been changed or run yet,
+  it falls back to another model. Otherwise it stops and marks the task
+  incomplete. A connection that fails to open is retried once. Only the model
+  request is repeated, never a tool, so retries are safe after tools have run.
+  Each retry shows a notice in the chat, for example "GPT-OSS 120B (Groq) is
+  rate-limited; retrying in 4s."
 
 ---
 
@@ -221,8 +232,9 @@ documented at the top of `evals/runner.py`.
 A run passes only when every check passes and the engine did not mark the
 answer incomplete or unverified. Reports go to
 `evals/results/<time>-<model>/report.md` and `report.json`, with pass rate,
-tool calls, tokens (including cache reads) and time. Approvals are denied
-during evals unless you pass `--allow-all`.
+tool calls, tokens (including cache reads) and time. Notices raised during a
+run, such as rate-limit retries, are listed under the table. Approvals are
+denied during evals unless you pass `--allow-all`.
 
 ---
 

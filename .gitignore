@@ -66,3 +66,6 @@ backend/__pycache__/
 /.claude/
 /.aws/
 /TODO.md
+
+# Eval run reports and kept workspaces (scripts/asrar eval)
+evals/results/

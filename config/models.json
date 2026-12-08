@@ -202,7 +202,7 @@
         "general"
       ],
       "context_window": 32768,
-      "api_base": "https://remote-qwen.invalid/v1",
+      "api_base": "https://accommodation-trunk-endif-label.trycloudflare.com/v1",
       "free": true,
       "priority": 2,
       "protocol": "openai_compatible",
@@ -215,7 +215,8 @@
         "message": "Authentication, model completion, and streamed tool-result round trip passed",
         "tested_at": "2026-12-08T17:09:23.263039"
       },
-      "small_model": true
+      "small_model": true,
+      "reasoning_effort": "max"
     }
   },
   "task_model_map": {

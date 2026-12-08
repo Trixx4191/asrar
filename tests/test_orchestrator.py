@@ -113,7 +113,7 @@ class RetryLogicTest(unittest.TestCase):
 
     def test_retry_delay_caps_retry_after(self):
         delay = orchestrator.retry_delay_seconds(0, "Provider HTTP 429: rate limited (retry-after=999)")
-        self.assertEqual(delay, 15.0)
+        self.assertEqual(delay, orchestrator.MAX_SERVER_WAIT_SECONDS)
 
     def test_retry_delay_exponential_backoff_without_header(self):
         self.assertEqual(orchestrator.retry_delay_seconds(0), 1)

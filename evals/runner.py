@@ -195,7 +195,7 @@ async def run_case(task: dict, model: str | None, *, permission_mode: str | None
         conversation_id = memory.create_conversation(f"eval: {task['name']}")
         options.user_message_id = memory.add_message(conversation_id, "user", task["prompt"])
         outcome = {"task": task["name"], "model": model, "response": "", "tool_calls": 0, "tools": [],
-                   "error": None, "incomplete": False}
+                   "error": None, "incomplete": False, "notices": []}
         started = time.perf_counter()
         events = agent.run_task_stream(task["prompt"], None, force_model=model, conversation_id=conversation_id,
                                        options=options)
@@ -204,6 +204,8 @@ async def run_case(task: dict, model: str | None, *, permission_mode: str | None
                 async for event in events:
                     if "tool_start" in event:
                         outcome["tools"].append(event["tool_start"])
+                    elif event.get("notice"):  # retries after rate limits, context compaction
+                        outcome["notices"].append(str(event["notice"]))
                     elif event.get("done"):
                         outcome.update({
                             "response": event.get("response") or "",
@@ -301,6 +303,11 @@ def markdown_report(report: dict) -> str:
             f"| {result['tool_calls']} | {usage.get('input_tokens', 0):,}/{usage.get('output_tokens', 0):,} "
             f"| {result.get('seconds', 0):.0f}s | {'; '.join(failed).replace('|', '/') or '–'} |"
         )
+    noted = [result for result in report["results"] if result.get("notices")]
+    if noted:
+        lines += ["", "Notices:", ""]
+        lines += [f"- {result['task']} #{result.get('attempt', 1)}: {notice}"
+                  for result in noted for notice in result["notices"]]
     return "\n".join(lines) + "\n"
 
 
