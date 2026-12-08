@@ -148,7 +148,8 @@ def _parse_summary(framework: str, output: str) -> dict:
     return {}
 
 
-async def run_tests(path: str = ".", command: str | None = None, timeout: int = 180) -> TestResult:
+async def run_tests(path: str = ".", command: str | None = None, timeout: int = 180,
+                    sandbox=None) -> TestResult:
     framework = None
     if not command:
         framework, command = detect_test_command(path)
@@ -164,9 +165,8 @@ async def run_tests(path: str = ".", command: str | None = None, timeout: int = 
                 ),
             )
 
-    safe_path = path.replace("'", "'\\''")
-    full_command = command if path in (".", "", None) else f"cd '{safe_path}' && {command}"
-    result = await shell.run(full_command, timeout=timeout, override=True)
+    cwd = None if path in (".", "", None) else str(Path(path).expanduser().resolve())
+    result = await shell.run(command, timeout=timeout, override=True, cwd=cwd, sandbox=sandbox)
 
     output = f"{result.stdout or ''}\n{result.stderr or ''}"
     stats = _parse_summary(framework or "", output) if framework else {}
@@ -203,7 +203,8 @@ _LANG_RUNNERS = {
 }
 
 
-async def execute_code(code: str, language: str = "python", timeout: int = 30) -> ExecResult:
+async def execute_code(code: str, language: str = "python", timeout: int = 30,
+                       cwd: str | None = None, sandbox=None) -> ExecResult:
     language = (language or "python").lower().strip()
     if language not in _LANG_RUNNERS:
         return ExecResult(
@@ -218,7 +219,11 @@ async def execute_code(code: str, language: str = "python", timeout: int = 30) -
     tmp_file.write_text(code, encoding="utf-8")
 
     try:
-        result = await shell.run(_LANG_RUNNERS[language](str(tmp_file)), timeout=timeout, override=True)
+        if sandbox is not None and sandbox.mode == "read-only":
+            from dataclasses import replace
+            sandbox = replace(sandbox, extra_ro_binds=(*sandbox.extra_ro_binds, str(tmp_dir)))
+        result = await shell.run(_LANG_RUNNERS[language](str(tmp_file)), timeout=timeout, override=True,
+                                 cwd=cwd, sandbox=sandbox)
         return ExecResult(
             success=result.success,
             language=language,
