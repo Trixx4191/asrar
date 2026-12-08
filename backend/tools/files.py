@@ -21,44 +21,144 @@ class FileResult:
     diff: str | None = None  # unified diff, when this result came from changing an existing file
 
 
-def read_file(path: str, max_chars: int = 8000) -> FileResult:
+DEFAULT_READ_LINES = 2000
+MAX_LINE_CHARS = 2000
+DEFAULT_READ_CHARS = 60000
+SNIFF_BYTES = 8192
+MAX_TEXT_BYTES = 50_000_000
+
+BINARY_SUFFIXES = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".tiff", ".psd",
+    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".zst",
+    ".exe", ".dll", ".so", ".dylib", ".o", ".a", ".class", ".jar", ".pyc", ".wasm",
+    ".db", ".sqlite", ".sqlite3", ".gguf", ".bin", ".safetensors", ".pt", ".onnx",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".mov", ".avi",
+    ".wav", ".flac", ".ogg", ".webm", ".mkv", ".iso", ".dmg", ".deb", ".rpm",
+}
+_TEXT_BYTES = bytes({7, 8, 9, 10, 12, 13, 27} | set(range(0x20, 0x100)) - {0x7F})
+
+
+def looks_binary(sample: bytes) -> bool:
+    """Heuristic used by git and file(1): NUL bytes or mostly control bytes."""
+    if not sample:
+        return False
+    if sample.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return False  # UTF-16 text with a byte-order mark
+    if b"\x00" in sample:
+        return True
+    try:
+        sample.decode("utf-8")
+        return False
+    except UnicodeDecodeError as error:
+        if error.start >= len(sample) - 3:
+            return False  # a multibyte character cut by the sample boundary
+    control = sample.translate(None, _TEXT_BYTES)
+    return len(control) / len(sample) > 0.3
+
+
+def _decode(data: bytes) -> str:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    return data.decode("utf-8-sig", errors="replace")
+
+
+def _notebook_text(raw: str) -> str:
+    """Readable cells and text outputs of a Jupyter notebook."""
+    notebook = json.loads(raw)
+    parts = []
+    for index, cell in enumerate(notebook.get("cells") or [], start=1):
+        kind = cell.get("cell_type", "cell")
+        source = cell.get("source") or ""
+        source = "".join(source) if isinstance(source, list) else str(source)
+        parts.append(f"# %% [{kind} {index}]\n{source.rstrip()}")
+        for output in cell.get("outputs") or []:
+            text = output.get("text") or (output.get("data") or {}).get("text/plain")
+            if output.get("output_type") == "error":
+                text = f"{output.get('ename', 'Error')}: {output.get('evalue', '')}"
+            if text:
+                text = "".join(text) if isinstance(text, list) else str(text)
+                parts.append("# output:\n" + text.rstrip()[:4000])
+    return "\n\n".join(parts)
+
+
+def _document_text(p: Path) -> str:
+    suffix = p.suffix.lower()
+    if suffix == ".pdf":
+        try:
+            import pypdf
+        except ImportError as error:
+            raise RuntimeError("pypdf not installed. Run: pip install pypdf") from error
+        reader = pypdf.PdfReader(str(p))
+        return "\n".join(page.extract_text() or "" for page in reader.pages)
+    try:
+        import docx
+    except ImportError as error:
+        raise RuntimeError("python-docx not installed. Run: pip install python-docx") from error
+    return "\n".join(paragraph.text for paragraph in docx.Document(str(p)).paragraphs)
+
+
+def _number_lines(text: str, path: str, offset: int | None, limit: int | None, max_chars: int) -> str:
+    lines = text.splitlines()
+    total = len(lines)
+    if total == 0:
+        return f"(empty file: {path})"
+    start = max(1, int(offset or 1))
+    if start > total:
+        return f"Error: offset {start} is past the end of {path}, which has {total} lines."
+    count = max(1, int(limit or DEFAULT_READ_LINES))
+    rendered, used, end = [], 0, start - 1
+    for number in range(start, min(total, start - 1 + count) + 1):
+        line = lines[number - 1]
+        if len(line) > MAX_LINE_CHARS:
+            line = line[:MAX_LINE_CHARS] + f"… [line truncated: {len(line)} chars]"
+        row = f"{number:>6}\t{line}"
+        if rendered and used + len(row) + 1 > max_chars:
+            break
+        rendered.append(row)
+        used += len(row) + 1
+        end = number
+    body = "\n".join(rendered)
+    if end < total or start > 1:
+        more = f" Call read_file with offset={end + 1} to continue." if end < total else ""
+        body += f"\n\n[Showing lines {start}-{end} of {total}.{more}]"
+    return body
+
+
+def read_file(path: str, max_chars: int | None = None, offset: int | None = None,
+              limit: int | None = None) -> FileResult:
+    """Read a text file with line numbers, paging through large files.
+
+    ``offset`` is the first 1-based line and ``limit`` the number of lines.
+    Output never silently stops: a footer names the next ``offset`` when the
+    file continues. PDF, DOCX and notebooks are converted to text; binary
+    files are reported instead of decoded into noise.
+    """
     p = Path(path).expanduser().resolve()
     if not p.exists():
         return FileResult(success=False, error=f"File not found: {path}")
-
+    if p.is_dir():
+        return FileResult(success=False, error=f"{path} is a directory. Use list_dir or find_files.")
+    max_chars = max(1000, int(max_chars or DEFAULT_READ_CHARS))
     suffix = p.suffix.lower()
-
     try:
-        # Plain text types
-        if suffix in {".txt", ".md", ".py", ".js", ".jsx", ".ts", ".tsx", ".json", ".csv", ".log", ".yaml", ".yml", ".toml", ".env",
-                      ".html", ".css", ".scss", ".sql", ".xml", ".ini", ".cfg", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".hpp",
-                      ".rb", ".sh", ".swift", ".kt", ".php", ".cs", ".svelte", ".vue", ".mjs", ".cjs"} or p.name in {"Dockerfile", "Makefile", ".gitignore"}:
-            content = p.read_text(encoding="utf-8", errors="replace")
-            return FileResult(success=True, content=content[:max_chars], path=str(p))
-
-        # PDF
-        elif suffix == ".pdf":
-            try:
-                import pypdf
-                reader = pypdf.PdfReader(str(p))
-                text = "\n".join(page.extract_text() or "" for page in reader.pages)
-                return FileResult(success=True, content=text[:max_chars], path=str(p))
-            except ImportError:
-                return FileResult(success=False, error="pypdf not installed. Run: pip install pypdf")
-
-        # DOCX
-        elif suffix == ".docx":
-            try:
-                import docx
-                doc = docx.Document(str(p))
-                text = "\n".join(p.text for p in doc.paragraphs)
-                return FileResult(success=True, content=text[:max_chars], path=str(p))
-            except ImportError:
-                return FileResult(success=False, error="python-docx not installed. Run: pip install python-docx")
-
+        size = p.stat().st_size
+        if suffix in {".pdf", ".docx"}:
+            text = _document_text(p)
         else:
-            return FileResult(success=False, error=f"Unsupported file type: {suffix}")
-
+            if suffix in BINARY_SUFFIXES:
+                return FileResult(success=False, error=f"{path} is a binary {suffix} file ({size:,} bytes); its bytes are not readable text.")
+            if size > MAX_TEXT_BYTES:
+                return FileResult(success=False, error=f"{path} is {size:,} bytes. Use search_code or run_command (head/tail/grep) to inspect part of it.")
+            data = p.read_bytes()
+            if looks_binary(data[:SNIFF_BYTES]):
+                return FileResult(success=False, error=f"{path} looks like a binary file ({size:,} bytes); its bytes are not readable text.")
+            text = _decode(data)
+            if suffix == ".ipynb":
+                try:
+                    text = _notebook_text(text)
+                except (ValueError, TypeError, AttributeError):
+                    pass  # malformed notebook: show the raw JSON
+        return FileResult(success=True, content=_number_lines(text, path, offset, limit, max_chars), path=str(p))
     except Exception as e:
         return FileResult(success=False, error=str(e))
 
@@ -302,17 +402,27 @@ def append_file(path: str, content: str) -> FileResult:
         return FileResult(success=False, error=str(e))
 
 
+MAX_LIST_ENTRIES = 1000
+
+
 def list_dir(path: str = ".") -> FileResult:
     p = Path(path).expanduser().resolve()
     if not p.is_dir():
         return FileResult(success=False, error=f"Not a directory: {path}")
     try:
+        items = sorted(p.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))
         entries = []
-        for item in sorted(p.iterdir()):
-            kind = "📁" if item.is_dir() else "📄"
-            size = f"{item.stat().st_size:,} bytes" if item.is_file() else ""
-            entries.append(f"{kind} {item.name}  {size}")
-        return FileResult(success=True, content="\n".join(entries), path=str(p))
+        for item in items[:MAX_LIST_ENTRIES]:
+            try:
+                if item.is_dir():
+                    entries.append(f"📁 {item.name}/")
+                else:
+                    entries.append(f"📄 {item.name}  {item.stat().st_size:,} bytes")
+            except OSError:
+                entries.append(f"❔ {item.name}  (unreadable)")
+        if len(items) > MAX_LIST_ENTRIES:
+            entries.append(f"… {len(items) - MAX_LIST_ENTRIES} more entries not shown; use find_files to narrow the listing.")
+        return FileResult(success=True, content="\n".join(entries) or "(empty directory)", path=str(p))
     except Exception as e:
         return FileResult(success=False, error=str(e))
 
