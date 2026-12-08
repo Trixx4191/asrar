@@ -61,6 +61,9 @@ class UpdateModelRequest(ModelRequest):
     api_key_env: str | None = None
     priority: int | None = None
     free: bool | None = None
+    # "" clears the effort and 0 clears the output limit (use the defaults).
+    reasoning_effort: str | None = None
+    max_output_tokens: int | None = None
 
 
 class ToggleRequest(BaseModel):

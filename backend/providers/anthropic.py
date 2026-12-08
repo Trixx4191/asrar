@@ -481,6 +481,7 @@ class AnthropicProvider(BaseProvider):
         finish_reason = None
         stop_details = None
         served_model = model_id
+        bad_tool_json = False
         try:
             async with provider_client(self.name, self.base_url, headers) as client:
                 async with client.stream("POST", f"{self.base_url}/messages", headers=headers, json=body) as resp:
@@ -556,7 +557,8 @@ class AnthropicProvider(BaseProvider):
                                 try:
                                     args = json.loads(raw) if raw else (block.get("input") or {})
                                 except json.JSONDecodeError:
-                                    args = {}
+                                    bad_tool_json = True  # cut off mid-call: never run partial arguments
+                                    continue
                                 tool_calls.append({"id": block.get("id", ""), "name": block.get("name", ""), "args": args})
                                 order.append({"type": "tool_use", "id": block.get("id", "")})
                                 yield {
@@ -578,6 +580,14 @@ class AnthropicProvider(BaseProvider):
             )}
             return
 
+        if bad_tool_json:
+            yield {"type": "done", "response": ProviderResponse(
+                content="", model_id=model_id, provider=self.name, success=False,
+                error=("Provider error: completion stopped with length" if finish_reason == "max_tokens"
+                       else "Provider error: incomplete tool arguments"),
+                finish_reason=finish_reason, **_usage_fields(usage),
+            )}
+            return
         text = "".join(text_parts)
         reasoning = order if any(block.get("type") in {"thinking", "redacted_thinking"} for block in order) else None
         if finish_reason == "refusal":

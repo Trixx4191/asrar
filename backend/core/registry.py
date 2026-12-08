@@ -90,6 +90,11 @@ def _ensure_key_placeholder(name: str):
         handle.write(("\n" if existing and not existing.endswith("\n") else "") + name + "=\n")
 
 
+# Request settings a model entry may carry. "off" asks for the lightest
+# thinking the model allows; each provider maps the level to its own field.
+REASONING_EFFORTS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
 def _validated_entry(key: str, entry: dict) -> dict:
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,127}", key):
         raise ValueError("Model key must use lowercase letters, digits, dots, underscores, or hyphens")
@@ -108,6 +113,18 @@ def _validated_entry(key: str, entry: dict) -> dict:
         raise ValueError("Priority must be 0–100 and context_window must be positive")
     if "small_model" in entry and not isinstance(entry["small_model"], bool):
         raise ValueError("small_model must be true or false")
+    for optional in ("reasoning_effort", "max_output_tokens"):
+        if entry.get(optional) in (None, "", 0):
+            entry.pop(optional, None)
+    if "reasoning_effort" in entry:
+        effort = str(entry["reasoning_effort"]).strip().lower()
+        if effort not in REASONING_EFFORTS:
+            raise ValueError("reasoning_effort must be one of: " + ", ".join(REASONING_EFFORTS))
+        entry["reasoning_effort"] = effort
+    if "max_output_tokens" in entry:
+        tokens = entry["max_output_tokens"]
+        if isinstance(tokens, bool) or not isinstance(tokens, int) or not 1 <= tokens <= 1_000_000:
+            raise ValueError("max_output_tokens must be a whole number from 1 to 1000000")
     config = connection_config(provider, entry)
     if config["protocol"] == "anthropic" and "/" in model_id:
         raise ValueError("Anthropic native model IDs do not use an organization/ prefix; use openrouter for gateway IDs")
@@ -142,7 +159,8 @@ def add_model(key: str, model_id: str, provider: str, display_name: str,
 
 
 def configure_model(key: str, **changes) -> dict:
-    allowed = {"model_id", "provider", "display_name", "strengths", "context_window", "api_base", "free", "priority", "protocol", "api_key_env", "small_model"}
+    allowed = {"model_id", "provider", "display_name", "strengths", "context_window", "api_base", "free", "priority",
+               "protocol", "api_key_env", "small_model", "reasoning_effort", "max_output_tokens"}
     if set(changes) - allowed:
         raise ValueError("Unsupported model configuration fields")
     if not changes:

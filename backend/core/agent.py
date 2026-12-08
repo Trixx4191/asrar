@@ -721,12 +721,15 @@ TOOL_SCHEMAS.extend([
         }, "required": ["name_or_url"]}
     }},
     {"type": "function", "function": {
-        "name": "configure_model", "description": "Repair an existing model's ID, provider, endpoint, protocol, credential variable, or routing strengths, then retest it. Never provide raw keys.",
+        "name": "configure_model", "description": "Repair or tune an existing model: ID, provider, endpoint, protocol, credential variable, routing strengths, reasoning effort or reply limit; then retest it. Never provide raw keys.",
         "parameters": {"type": "object", "properties": {
             "key": {"type": "string"}, "model_id": {"type": "string"}, "provider": {"type": "string"},
             "api_base": {"type": "string"}, "protocol": {"type": "string", "enum": ["openai_compatible", "anthropic", "google"]},
             "api_key_env": {"type": "string"}, "strengths": {"type": "array", "items": {"type": "string"}},
-            "priority": {"type": "integer"}
+            "priority": {"type": "integer"},
+            "reasoning_effort": {"type": "string", "enum": ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                                 "description": "Thinking depth for models that support it; empty string restores the model default."},
+            "max_output_tokens": {"type": "integer", "description": "Reply limit in tokens; 0 restores the default."}
         }, "required": ["key"]}
     }},
     {"type": "function", "function": {

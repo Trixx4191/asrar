@@ -12,6 +12,26 @@ from .transport import provider_error, provider_client, token_count
 from .base import BaseProvider, Message, ProviderResponse, ProviderCapabilities
 
 
+OFF_EFFORTS = {"off", "none", "disabled", "disable"}
+THINKING_BUDGETS = {"minimal": 512, "low": 1024, "medium": 8192, "high": 24576, "xhigh": 32768, "max": 32768}
+
+
+def thinking_config(model_id: str, effort: str | None) -> dict | None:
+    """Gemini 3 takes a thinking level; Gemini 2.5 takes a token budget."""
+    value = str(effort or "").strip().lower()
+    if not value:
+        return None
+    model = (model_id or "").lower()
+    if "gemini-3" in model:
+        level = "low" if value in OFF_EFFORTS | {"minimal", "low"} else "high"
+        return {"thinkingLevel": level}
+    if "gemini-2.5" in model:
+        if value in OFF_EFFORTS:
+            return None if "pro" in model else {"thinkingBudget": 0}  # Pro cannot turn thinking off
+        return {"thinkingBudget": THINKING_BUDGETS.get(value, 8192)}
+    return None
+
+
 class GoogleProvider(BaseProvider):
     name = "google"
     capabilities = ProviderCapabilities(
@@ -90,6 +110,8 @@ class GoogleProvider(BaseProvider):
         tools=None,
         temperature=None,
         tool_choice=None,
+        reasoning_effort=None,
+        **_ignored,
     ) -> ProviderResponse:
         body: dict = {
             "contents": self._build_contents(messages, None),
@@ -104,6 +126,9 @@ class GoogleProvider(BaseProvider):
                 body["toolConfig"] = {"functionCallingConfig": {"mode": "ANY"}}
         if temperature is not None:
             body["generationConfig"]["temperature"] = temperature
+        thinking = thinking_config(model_id, reasoning_effort)
+        if thinking:
+            body["generationConfig"]["thinkingConfig"] = thinking
 
         url = f"{self.base_url}/models/{model_id}:generateContent"
         headers = {"x-goog-api-key": self.api_key}
@@ -131,6 +156,7 @@ class GoogleProvider(BaseProvider):
                 content=text, model_id=model_id, provider=self.name, tool_calls=tool_calls,
                 input_tokens=token_count(usage.get("promptTokenCount")) + token_count(usage.get("toolUsePromptTokenCount")),
                 output_tokens=token_count(usage.get("candidatesTokenCount")) + token_count(usage.get("thoughtsTokenCount")),
+                cache_read_tokens=token_count(usage.get("cachedContentTokenCount")),
                 finish_reason=next((c.get("finishReason") for c in data.get("candidates", []) if c.get("finishReason")), None),
             )
         except Exception as e:
@@ -147,6 +173,8 @@ class GoogleProvider(BaseProvider):
         tools=None,
         temperature=None,
         tool_choice=None,
+        reasoning_effort=None,
+        **_ignored,
     ) -> AsyncIterator[dict]:
         body: dict = {
             "contents": self._build_contents(messages, None),
@@ -161,6 +189,9 @@ class GoogleProvider(BaseProvider):
                 body["toolConfig"] = {"functionCallingConfig": {"mode": "ANY"}}
         if temperature is not None:
             body["generationConfig"]["temperature"] = temperature
+        thinking = thinking_config(model_id, reasoning_effort)
+        if thinking:
+            body["generationConfig"]["thinkingConfig"] = thinking
 
         url = (
             f"{self.base_url}/models/{model_id}:streamGenerateContent"
@@ -226,6 +257,7 @@ class GoogleProvider(BaseProvider):
                 content=text, model_id=model_id, provider=self.name, tool_calls=tool_calls,
                 input_tokens=token_count(usage.get("promptTokenCount")) + token_count(usage.get("toolUsePromptTokenCount")),
                 output_tokens=token_count(usage.get("candidatesTokenCount")) + token_count(usage.get("thoughtsTokenCount")),
+                cache_read_tokens=token_count(usage.get("cachedContentTokenCount")),
                 finish_reason=finish_reason,
             ),
         }
