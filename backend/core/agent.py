@@ -45,10 +45,11 @@ from core import registry as model_registry
 from core.preferences import load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
+from core import workspace, permissions, sandbox, checkpoints, approvals, steering, instructions
 from providers import get_provider
 from providers.configuration import setting
 from providers.base import Message, ProviderResponse
-from tools import web, files, shell, diagnosis, testing, codesearch
+from tools import web, files, shell, diagnosis, testing, codesearch, bash_session, diagnostics, patching
 try:
     from tools import git_ops, process_mgr, packages, semantic
 except ImportError:
@@ -759,6 +760,14 @@ for _schema in TOOL_SCHEMAS:
 # can be surfaced to the UI as a structured event without threading a second
 # return value through every _dispatch_tool branch and both call sites.
 _last_diff_var: contextvars.ContextVar[dict | None] = contextvars.ContextVar("_last_diff", default=None)
+_extra_diffs_var: contextvars.ContextVar[list | None] = contextvars.ContextVar("_extra_diffs", default=None)
+_changed_paths_var: contextvars.ContextVar[list | None] = contextvars.ContextVar("_changed_paths", default=None)
+# Sandbox profile chosen by the permission check for the call being run.
+_sandbox_var: contextvars.ContextVar[sandbox.SandboxSpec | None] = contextvars.ContextVar("_sandbox", default=None)
+TOOL_OUTPUT_DIR = ROOT / "data" / "tool-output"
+DEFAULT_COMMAND_TIMEOUT = 120
+MAX_COMMAND_TIMEOUT = 600
+MAX_COMMAND_OUTPUT_CHARS = 30000
 
 
 def get_last_diff() -> dict | None:
@@ -769,6 +778,89 @@ def get_last_diff() -> dict | None:
     d = _last_diff_var.get()
     _last_diff_var.set(None)
     return d
+
+
+def get_last_diffs() -> list[dict]:
+    """Consume every diff from the most recent tool call (apply_patch can make several)."""
+    first = get_last_diff()
+    extra = _extra_diffs_var.get() or []
+    _extra_diffs_var.set(None)
+    return ([first] if first else []) + list(extra)
+
+
+def _record_change(path: str, diff: str | None) -> None:
+    changed = list(_changed_paths_var.get() or [])
+    changed.append(path)
+    _changed_paths_var.set(changed)
+    if diff:
+        if _last_diff_var.get() is None:
+            _last_diff_var.set({"path": path, "diff": diff})
+        else:
+            _extra_diffs_var.set([*(_extra_diffs_var.get() or []), {"path": path, "diff": diff}])
+
+
+def _path_arg(args: dict, key: str = "path", default: str = ".") -> str:
+    return str(workspace.resolve(args.get(key), default))
+
+
+def _spill(text: str, prefix: str) -> str:
+    """Save very long tool output and keep its head and tail in context."""
+    limit = min(MAX_COMMAND_OUTPUT_CHARS, context_mgr.tool_result_cap())
+    if len(text) <= limit:
+        return text
+    try:
+        TOOL_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        target = TOOL_OUTPUT_DIR / f"{prefix}-{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}-{time.time_ns() % 1000000}.log"
+        target.write_text(text, encoding="utf-8")
+        where = f"Full output ({len(text):,} characters) saved to {target}; read_file it with offset/limit or search it."
+    except OSError:
+        where = f"Full output was {len(text):,} characters."
+    head = limit // 3
+    tail = limit - head
+    return f"{text[:head]}\n…[{len(text) - limit:,} characters omitted. {where}]…\n{text[-tail:]}"
+
+
+def _session_key(conversation_id: str | None, spec: sandbox.SandboxSpec | None) -> tuple:
+    state = runtime_mgr.current()
+    owner = conversation_id or f"task-{id(state)}"
+    return (owner, str(workspace.current()), spec.key() if spec else None)
+
+
+async def _run_shell_command(args: dict, conversation_id: str | None) -> str:
+    command = str(args["command"])
+    try:
+        timeout = int(args.get("timeout") or DEFAULT_COMMAND_TIMEOUT)
+    except (TypeError, ValueError):
+        timeout = DEFAULT_COMMAND_TIMEOUT
+    timeout = max(1, min(timeout, MAX_COMMAND_TIMEOUT))
+    spec = _sandbox_var.get()
+    wrapper = (lambda argv, cwd: sandbox.wrap(argv, spec, cwd)) if spec else None
+    session = await bash_session.get_session(_session_key(conversation_id, spec), str(workspace.current()), wrapper)
+    result = await session.run(command, timeout)
+    output = _spill(result.output.rstrip("\n"), "command")
+    notes = []
+    if result.restarted:
+        notes.append("The shell had restarted before this command; exported variables and functions were reset.")
+    if result.timed_out:
+        status = f"❌ Timed out after {timeout}s; the command was killed and a fresh shell will start in {result.cwd}."
+    elif result.shell_exited:
+        status = f"❌ exit {result.exit_code} (the shell exited; the next command starts a new shell in {result.cwd})"
+    elif result.exit_code == 0:
+        status = "✅ exit 0"
+    else:
+        status = f"❌ exit {result.exit_code}"
+    if result.cwd != str(workspace.current()):
+        notes.append(f"cwd: {result.cwd}")
+    if spec and (result.exit_code or result.timed_out):
+        hint = sandbox.explain_failure(result.output, spec)
+        if hint:
+            notes.append(hint.strip())
+    body = output or "(no output)"
+    return "\n".join([status, body, *notes])
+
+
+def _sandbox_hint(text: str) -> str:
+    return sandbox.explain_failure(text, _sandbox_var.get())
 
 
 TOOL_SCHEMAS.append(DISCOVERY_SCHEMA)
@@ -821,52 +913,80 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             return ("" if result["ready"] else "Error: model is not ready. ") + json.dumps(result)
 
         elif name == "read_file":
-            r = await asyncio.to_thread(files.read_file, args["path"], max_chars=args.get("max_chars", 8000))
+            read_args = {"max_chars": args.get("max_chars") or min(files.DEFAULT_READ_CHARS, context_mgr.tool_result_cap())}
+            for key in ("offset", "limit"):
+                if args.get(key) is not None:
+                    read_args[key] = args[key]
+            r = await asyncio.to_thread(files.read_file, _path_arg(args), **read_args)
             return r.content if r.success else f"Error: {r.error}"
 
         elif name == "write_file":
+            path = _path_arg(args)
             r = files.write_file(
-                args["path"],
+                path,
                 args["content"],
                 overwrite=args.get("overwrite", False),
             )
             if not r.success:
                 return f"Error: {r.error}"
+            _record_change(path, getattr(r, "diff", None))
             if getattr(r, "diff", None):
-                _last_diff_var.set({"path": args["path"], "diff": r.diff})
                 return f"{r.content}\n\n--- diff ---\n{r.diff[:3000]}"
             return r.content
 
         elif name == "edit_file":
+            path = _path_arg(args)
             r = files.edit_file(
-                args["path"],
+                path,
                 args["old_string"],
                 args["new_string"],
                 replace_all=args.get("replace_all", False),
             )
             if not r.success:
                 return f"Error: {r.error}"
+            _record_change(path, getattr(r, "diff", None))
             if getattr(r, "diff", None):
-                _last_diff_var.set({"path": args["path"], "diff": r.diff})
                 return f"{r.content}\n\n--- diff ---\n{r.diff[:3000]}"
             return r.content
+
+        elif name == "multi_edit":
+            path = _path_arg(args)
+            r = files.multi_edit(path, args["edits"])
+            if not r.success:
+                return f"Error: {r.error}"
+            _record_change(path, r.diff)
+            return f"{r.content}\n\n--- diff ---\n{(r.diff or '')[:3000]}"
+
+        elif name == "apply_patch":
+            patch_text = args.get("patch") or args.get("input") or ""
+            try:
+                result = await asyncio.to_thread(patching.apply_patch, patch_text, lambda item: str(workspace.resolve(item)))
+            except patching.PatchError as error:
+                return f"Error: patch not applied (no files were changed): {error}"
+            for (label, diff), path in zip(result.diffs, result.changed):
+                _record_change(path, diff)
+            shown = "\n".join(diff for _, diff in result.diffs)
+            return f"{result.summary}\n\n--- diff ---\n{shown[:4000]}"
 
         elif name == "create_project":
             r = files.create_project(
                 name=args["name"],
-                base_path=args.get("base_path"),
+                base_path=_path_arg(args, "base_path"),
                 files_dict=args.get("files_dict") or {},
             )
+            if r.success and r.path:
+                for filename in (args.get("files_dict") or {}):
+                    _record_change(str(Path(r.path) / filename), None)
             return r.content if r.success else f"Error: {r.error}"
 
         elif name == "list_dir":
-            r = await asyncio.to_thread(files.list_dir, args.get("path", "."))
+            r = await asyncio.to_thread(files.list_dir, _path_arg(args))
             return r.content if r.success else f"Error: {r.error}"
 
         elif name == "download_url":
             r = files.download_url(
                 url=args["url"],
-                path=args.get("path"),
+                path=_path_arg(args) if args.get("path") else str(workspace.current() / (Path(args["url"].split("?")[0]).name or "downloaded.file")),
                 overwrite=args.get("overwrite", False),
             )
             return r.content if r.success else f"Error: {r.error}"
@@ -879,13 +999,7 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             return r.page_content if r.success else f"Error: {r.error}"
 
         elif name == "run_command":
-            command = args["command"]
-            r = await shell.run(command, timeout=args.get("timeout", 30), override=True)
-            if r.blocked:
-                return f"❌ Blocked: {r.error}"
-            output = r.stdout or r.stderr or "(no output)"
-            status = "✅" if r.success else f"❌ exit {r.returncode}"
-            return f"{status}\n{output}"
+            return await _run_shell_command(args, conversation_id)
 
         elif name == "diagnose_system":
             mode = args.get("mode", "overview")
@@ -904,14 +1018,16 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
         elif name == "search_code":
             r = await asyncio.to_thread(codesearch.search_code,
                 pattern=args["pattern"],
-                path=args.get("path", "."),
+                path=_path_arg(args),
                 glob=args.get("glob"),
                 case_sensitive=args.get("case_sensitive", False),
+                max_matches=max(1, min(int(args.get("max_matches") or 100), 500)),
+                context=max(0, min(int(args.get("context") or 0), 5)),
             )
             return codesearch.format_search_result(r)
 
         elif name == "find_files":
-            r = await asyncio.to_thread(codesearch.find_files, pattern=args["pattern"], path=args.get("path", "."))
+            r = await asyncio.to_thread(codesearch.find_files, pattern=args["pattern"], path=_path_arg(args))
             return codesearch.format_find_files_result(r)
 
         elif name == "list_skills":
@@ -933,22 +1049,25 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
 
         elif name == "run_tests":
             r = await testing.run_tests(
-                path=args.get("path", "."),
+                path=_path_arg(args),
                 command=args.get("command"),
-                timeout=args.get("timeout", 180),
+                timeout=max(1, min(int(args.get("timeout") or 180), MAX_COMMAND_TIMEOUT)),
+                sandbox=_sandbox_var.get(),
             )
             if r.error and not r.command:
                 return f"Error: {r.error}"
             status = "✅" if r.success else "❌"
             header = f"{status} {r.framework or 'tests'} ({r.command}): {r.summary}"
             body = f"\n{r.output_tail}" if r.output_tail else ""
-            return header + body
+            return header + body + ("" if r.success else _sandbox_hint(r.output_tail or ""))
 
         elif name == "execute_code":
             r = await testing.execute_code(
                 code=args["code"],
                 language=args.get("language", "python"),
-                timeout=args.get("timeout", 30),
+                timeout=max(1, min(int(args.get("timeout") or 30), MAX_COMMAND_TIMEOUT)),
+                cwd=str(workspace.current()),
+                sandbox=_sandbox_var.get(),
             )
             if r.error and not r.stdout and not r.stderr:
                 return f"Error: {r.error}"
@@ -971,6 +1090,9 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
 
             if conversation_id:
                 memory.set_plan(conversation_id, cleaned)
+            state = runtime_mgr.current()
+            if state is not None:
+                state.latest_plan = cleaned
 
             done = sum(1 for it in cleaned if it["status"] == "completed")
             icon = {"completed": "✓", "in_progress": "→", "pending": "☐"}
@@ -981,25 +1103,25 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
         elif name == "git_status":
             if git_ops is None:
                 return "Error: git_ops module not available"
-            r = await asyncio.to_thread(git_ops.git_status, args.get("path", "."))
+            r = await asyncio.to_thread(git_ops.git_status, _path_arg(args))
             return git_ops.format_git_result(r)
 
         elif name == "git_diff":
             if git_ops is None:
                 return "Error: git_ops module not available"
-            r = await asyncio.to_thread(git_ops.git_diff, args.get("path", "."), staged=args.get("staged", False))
+            r = await asyncio.to_thread(git_ops.git_diff, _path_arg(args), staged=args.get("staged", False))
             return git_ops.format_git_result(r)
 
         elif name == "git_log":
             if git_ops is None:
                 return "Error: git_ops module not available"
-            r = await asyncio.to_thread(git_ops.git_log, args.get("path", "."), n=args.get("n", 10))
+            r = await asyncio.to_thread(git_ops.git_log, _path_arg(args), n=args.get("n", 10))
             return git_ops.format_git_result(r)
 
         elif name == "git_commit":
             if git_ops is None:
                 return "Error: git_ops module not available"
-            path = args.get("path", ".")
+            path = _path_arg(args)
             if args.get("add_all"):
                 git_ops.git_add(path)
             r = git_ops.git_commit(path, args.get("message", ""))
@@ -1034,7 +1156,7 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
                 return "Error: packages module not available"
             r = await packages.npm_install(
                 package=args.get("package"),
-                path=args.get("path", "."),
+                path=_path_arg(args),
                 dev=args.get("dev", False),
             )
             return packages.format_package_result(r)
@@ -1044,11 +1166,14 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
                 return "Error: semantic module not available"
             r = await asyncio.to_thread(semantic.semantic_search,
                 query=args["query"],
-                path=args.get("path", "."),
+                path=_path_arg(args),
                 glob=args.get("glob"),
                 max_matches=args.get("max_matches", 40),
             )
             return semantic.format_semantic_result(r)
+
+        elif name == "spawn_agent":
+            return await _run_subagent(args, conversation_id)
 
         elif name == "rollback_plan":
             from core import plan_manager
@@ -1089,10 +1214,19 @@ async def _call_tool(name: str, args: dict, conversation_id: str | None = None) 
         return f"⛔ {pre.reason}"
 
     _last_diff_var.set(None)
+    _extra_diffs_var.set(None)
+    _changed_paths_var.set(None)
     result = await _dispatch_tool(name, args, conversation_id=conversation_id)
 
     if conversation_id:
         _track_verification_state(name, args, result, conversation_id)
+
+    changed = _changed_paths_var.get()
+    if changed:
+        try:
+            result += await diagnostics.report(changed)
+        except Exception:  # diagnostics are advisory
+            logger.debug("diagnostics failed", exc_info=True)
 
     post = hooks.run_post_tool_hooks(name, args, result, conversation_id)
     if post.note:
@@ -1160,10 +1294,15 @@ def _track_verification_state(name: str, args: dict, result: str, conversation_i
     low = (result or "").lower()
     failed = any(marker in low for marker in _TOOL_FAILURE_MARKERS)
 
-    if name in ("write_file", "edit_file") and not failed:
+    if name in ("write_file", "edit_file", "multi_edit") and not failed:
         path = args.get("path", "")
         if testing.is_code_file(path):
             memory.mark_dirty(conversation_id, path)
+
+    elif name == "apply_patch" and not failed:
+        for target in permissions.write_targets(name, args):
+            if testing.is_code_file(str(target)):
+                memory.mark_dirty(conversation_id, workspace.display(target))
 
     elif name == "create_project" and not failed:
         for fname in (args.get("files_dict") or {}):
