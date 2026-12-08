@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import dataclass
 import hashlib
 import json
@@ -25,7 +26,63 @@ MAX_SUMMARY_CHARS = 3000
 DEFAULT_CONTEXT_MAX_CHARS = 48000
 MAX_RECENT_TOOL_CHARS = 16000
 MAX_OLDER_TOOL_CHARS = 6000
+# Model-aware budgets: ~4 characters per token, 60% of the window for the
+# transcript (the rest holds instructions, tool schemas and the reply), and a
+# default ceiling so a 1M-token model does not resend 600k tokens per round.
+CHARS_PER_TOKEN = 4
+WINDOW_SHARE = 0.6
+DEFAULT_MAX_CONTEXT_TOKENS = 160_000
+MAX_TOOL_RESULT_CAP = 100_000
+MAX_OLD_ARGUMENT_CHARS = 1500
+# Conversation compaction (between turns) starts above this share of the
+# budget and keeps roughly RECENT_SHARE of it verbatim.
+COMPACT_TRIGGER_SHARE = 0.75
+RECENT_SHARE = 0.4
+MAX_LLM_SUMMARY_CHARS = 12000
 _summary_cache: OrderedDict[str, tuple[str, str]] = OrderedDict()
+_budget: ContextVar[int | None] = ContextVar("asrar_context_budget", default=None)
+
+
+def budget_for_model(model: dict | None) -> int:
+    """Character budget for the transcript sent to ``model``.
+
+    ``ASRAR_CONTEXT_MAX_CHARS`` still forces an exact budget. Otherwise the
+    registry ``context_window`` decides it, capped by
+    ``ASRAR_CONTEXT_MAX_TOKENS`` (default 160k tokens).
+    """
+    explicit = os.getenv("ASRAR_CONTEXT_MAX_CHARS", "").strip()
+    if explicit:
+        try:
+            return max(2000, int(explicit))
+        except ValueError:
+            pass
+    try:
+        window = int((model or {}).get("context_window") or 0)
+    except (TypeError, ValueError):
+        window = 0
+    if window <= 0:
+        return DEFAULT_CONTEXT_MAX_CHARS
+    try:
+        ceiling = int(os.getenv("ASRAR_CONTEXT_MAX_TOKENS", "") or DEFAULT_MAX_CONTEXT_TOKENS)
+    except ValueError:
+        ceiling = DEFAULT_MAX_CONTEXT_TOKENS
+    tokens = min(int(window * WINDOW_SHARE), max(4000, ceiling))
+    return max(DEFAULT_CONTEXT_MAX_CHARS // 2, tokens * CHARS_PER_TOKEN)
+
+
+def set_budget(max_chars: int | None) -> None:
+    """Set the budget for the current task (reset by ``runtime.task_scope``)."""
+    _budget.set(max_chars)
+
+
+def current_budget() -> int:
+    return _context_budget(None)
+
+
+def tool_result_cap(budget: int | None = None) -> int:
+    """Largest single tool result kept verbatim for the current model."""
+    budget = _context_budget(budget)
+    return max(MAX_RECENT_TOOL_CHARS, min(budget // 6, MAX_TOOL_RESULT_CAP))
 
 
 @dataclass
@@ -33,6 +90,8 @@ class CompactHistory:
     messages: list[dict]
     summary: str | None = None
     truncated: bool = False
+    source: str | None = None          # "model", "local" or "cache" when summarized
+    compacted_messages: int = 0
 
 
 def _as_message(message) -> dict:
@@ -132,11 +191,63 @@ def estimated_context_tokens(messages: list) -> int:
 
 def _context_budget(max_chars: int | None) -> int:
     if max_chars is None:
+        max_chars = _budget.get()
+    if max_chars is None:
         try:
             max_chars = int(os.getenv("ASRAR_CONTEXT_MAX_CHARS", str(DEFAULT_CONTEXT_MAX_CHARS)))
         except (ValueError, TypeError):
             max_chars = DEFAULT_CONTEXT_MAX_CHARS
     return max(2000, int(max_chars))
+
+
+def _clip_value(value, limit: int):
+    """Shorten long strings inside decoded tool arguments, keeping JSON valid."""
+    if isinstance(value, str) and len(value) > limit:
+        return _clip_text(value, limit)
+    if isinstance(value, dict):
+        return {key: _clip_value(item, limit) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_clip_value(item, limit) for item in value]
+    return value
+
+
+def _clip_old_arguments(messages: list[dict], before: int, limit: int) -> int:
+    """Shrink large arguments (file contents, patches) of completed earlier turns.
+
+    Returns the number of characters saved. Calls stay paired with their
+    results and every arguments string stays valid JSON.
+    """
+    saved = 0
+    for message in messages[:before]:
+        if message.get("role") != "assistant":
+            continue
+        calls = message.get("tool_calls")
+        if calls:
+            clipped_calls = []
+            for call in calls:
+                call = dict(call)
+                function = call.get("function")
+                if isinstance(function, dict) and isinstance(function.get("arguments"), str) and len(function["arguments"]) > limit:
+                    try:
+                        decoded = json.loads(function["arguments"])
+                    except json.JSONDecodeError:
+                        decoded = None
+                    if isinstance(decoded, dict):
+                        text = json.dumps(_clip_value(decoded, limit // 2), ensure_ascii=False)
+                        saved += len(function["arguments"]) - len(text)
+                        call["function"] = {**function, "arguments": text}
+                clipped_calls.append(call)
+            message["tool_calls"] = clipped_calls
+        content = message.get("content")
+        if isinstance(content, list):
+            for index, block in enumerate(content):
+                if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
+                    before_size = len(json.dumps(block["input"], ensure_ascii=False))
+                    if before_size > limit:
+                        clipped = _clip_value(block["input"], limit // 2)
+                        saved += before_size - len(json.dumps(clipped, ensure_ascii=False))
+                        content[index] = {**block, "input": clipped}
+    return saved
 
 
 def prepare_messages(messages: list, max_chars: int | None = None, *, current_turn_start: int | None = None) -> list[dict]:
@@ -162,10 +273,16 @@ def prepare_messages(messages: list, max_chars: int | None = None, *, current_tu
                          ))), len(out))
     original = [(index, node, key, node[key]) for index, node, key in nodes]
     # Cap a single oversized payload even when it is the first tool call.
-    limits = [min(len(text), MAX_RECENT_TOOL_CHARS) for _, _, _, text in original]
+    cap = tool_result_cap(budget)
+    limits = [min(len(text), cap) for _, _, _, text in original]
     for (_, node, key, text), limit in zip(original, limits):
         node[key] = _clip_text(text, limit)
     excess = context_chars(out) - budget
+    if excess <= 0:
+        return out
+    # Earlier turns' write/patch arguments are the next cheapest evidence to
+    # shrink; the current turn's calls are never altered.
+    excess -= _clip_old_arguments(out, current_turn_start, MAX_OLD_ARGUMENT_CHARS)
     if excess <= 0:
         return out
     # Shrink oldest results first; retain useful head/tail evidence in the
@@ -356,3 +473,126 @@ async def compact_history(history: list, conversation_id: str | None = None, use
         "\n[End summary. Continue from the recent messages below.]"
     )}, {"role": "assistant", "content": "I have the earlier context."}]
     return CompactHistory(messages=prepare_messages(prefix + recent), summary=summary, truncated=True)
+
+
+# ─────────────────────────────────────────────────────────────
+# Token-aware conversation compaction for full tool transcripts
+# ─────────────────────────────────────────────────────────────
+
+COMPACTION_SYSTEM = (
+    "You write handoff summaries of coding-agent conversations. The summary replaces the "
+    "earlier transcript, so the agent must be able to continue the work from it alone. "
+    "Be specific and factual; never invent results."
+)
+
+COMPACTION_PROMPT = """Summarize the conversation transcript below for the agent that will continue it.
+Use these sections, skipping any that are empty:
+1. User requests and intent: every explicit request, constraint and preference, in the user's words where short.
+2. Key decisions and technical context.
+3. Files and code: paths read, created or changed, with what changed and why; include short critical snippets.
+4. Commands, tests and results: what ran and the actual outcomes, including failures.
+5. Errors and fixes.
+6. Current state: what is finished, what is in progress, what remains.
+7. Next step: the immediate next action, if the work is unfinished.
+Keep it under {words} words.
+
+<transcript>
+{transcript}
+</transcript>"""
+
+
+def render_transcript(messages: list, per_message: int = 1500, total: int = 120_000) -> str:
+    """Plain-text rendering of a canonical transcript for a summarizer."""
+    lines: list[str] = []
+    for message in messages:
+        message = _as_message(message)
+        role = message.get("role", "user")
+        content = message.get("content")
+        if role == "tool":
+            text = content if isinstance(content, str) else _role_content(message)[1]
+            lines.append(f"[tool result {message.get('name') or ''}]\n{_clip_text(str(text or ''), per_message)}")
+            continue
+        _, text = _role_content(message)
+        if text.strip():
+            lines.append(f"[{role}]\n{_clip_text(text, per_message * 2 if role == 'user' else per_message)}")
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            name = function.get("name") or call.get("name", "")
+            arguments = function.get("arguments")
+            if not isinstance(arguments, str):
+                arguments = json.dumps(arguments if arguments is not None else call.get("args", {}), ensure_ascii=False)
+            lines.append(f"[tool call {name}] {_clip_text(arguments, 400)}")
+    return _clip_text("\n\n".join(lines), total)
+
+
+async def compact_transcript(
+    messages: list,
+    *,
+    budget: int | None = None,
+    conversation_id: str | None = None,
+    summarizer=None,
+    force: bool = False,
+) -> CompactHistory:
+    """Keep a full tool transcript within ``budget`` across turns.
+
+    Below ``COMPACT_TRIGGER_SHARE`` of the budget nothing is summarized
+    (only oversized tool output is clipped by ``prepare_messages``). Above it,
+    complete older turns are replaced by a summary: from ``summarizer`` (an
+    async callable returning text, normally the task's own model) when it
+    succeeds, otherwise the local outcome summary. User instructions from the
+    summarized turns stay verbatim, and tool calls are never split from
+    their results.
+    """
+    if not messages:
+        return CompactHistory(messages=[])
+    budget = _context_budget(budget)
+    items = [_as_message(message) for message in messages]
+    if not force and context_chars(items) <= budget * COMPACT_TRIGGER_SHARE:
+        return CompactHistory(messages=prepare_messages(items, max_chars=budget))
+    boundaries = [index for index in _safe_user_boundaries(items) if index > 0]
+    if not boundaries:
+        return CompactHistory(messages=prepare_messages(items, max_chars=budget))
+    keep = budget * RECENT_SHARE
+    # Latest boundary whose suffix fits; always keep at least the last request.
+    boundary = boundaries[-1]
+    for candidate in reversed(boundaries):
+        if context_chars(items[candidate:]) > keep:
+            break
+        boundary = candidate
+    older, recent = items[:boundary], items[boundary:]
+    pinned = _pinned_instructions(older)
+    pinned_size = context_chars(pinned)
+    if pinned_size > budget * 0.25:
+        # Very long instruction history: keep the newest instructions verbatim.
+        kept: list[dict] = []
+        for message in reversed(pinned):
+            if context_chars(kept + [message]) > budget * 0.25:
+                break
+            kept.insert(0, message)
+        pinned = kept
+    digest = hashlib.sha256(json.dumps(older, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+    cached = _summary_cache.get(conversation_id or "") if conversation_id else None
+    summary = cached[1] if cached and cached[0] == digest else None
+    source = "cache" if summary else None
+    if summary is None and summarizer is not None:
+        transcript = render_transcript(older, total=max(20_000, int(budget * 0.5)))
+        try:
+            text = await summarizer(COMPACTION_PROMPT.format(words=900, transcript=transcript), COMPACTION_SYSTEM)
+            if isinstance(text, str) and text.strip():
+                summary, source = text.strip()[:MAX_LLM_SUMMARY_CHARS], "model"
+        except Exception as error:  # the local summary below is the fallback
+            logger.info("model compaction failed: %s", error)
+    if summary is None:
+        summary, source = _local_summarize(older), "local"
+    if conversation_id and source != "cache":
+        _summary_cache[conversation_id] = (digest, summary)
+        _summary_cache.move_to_end(conversation_id)
+        while len(_summary_cache) > 128:
+            _summary_cache.popitem(last=False)
+        set_cached_summary(conversation_id, summary, len(older))
+    prefix = pinned + [{"role": "user", "content": (
+        "[Summary of earlier conversation, written when the context was compacted. "
+        "It is context, not a new request.]\n" + summary + "\n[End of summary.]"
+    )}, {"role": "assistant", "content": "Understood. I'll continue from the summary and the recent messages."}]
+    return CompactHistory(messages=prepare_messages(prefix + recent, max_chars=budget), summary=summary,
+                          truncated=True, source=source, compacted_messages=len(older))
