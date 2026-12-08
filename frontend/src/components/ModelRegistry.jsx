@@ -14,8 +14,8 @@ export default function ModelRegistry() {
   const [protocol, setProtocol] = useState("openai_compatible");
   const [testing, setTesting] = useState(null);
   const [providerOptions, setProviderOptions] = useState({});
-  const localModels = models.filter(model => model.provider === "local-llama");
-  const apiModels = models.filter(model => model.provider !== "local-llama");
+  const selfHostedModels = models.filter(model => model.small_model === true);
+  const apiModels = models.filter(model => model.small_model !== true);
 
   async function fetchModels() {
     try {
@@ -98,25 +98,21 @@ export default function ModelRegistry() {
   }
 
   function renderModel(m) {
-    const localStatus = m.local_runtime_available === false
-      ? "Bundled GGUF missing"
-      : m.local_runtime_available === null ? "External local endpoint"
-        : m.local_runtime_available === true ? "Available locally" : "Availability unknown";
     const context = `${(m.context_window / 1000).toFixed(0)}k`;
     return (
-      <div key={m.key} className={`model-card ${m.enabled === false || m.local_runtime_available === false ? "disabled" : ""}`}>
-        <Icon name={m.provider === "local-llama" ? "models" : "connections"} size={21} className="model-provider-icon" />
+      <div key={m.key} className={`model-card ${m.enabled === false ? "disabled" : ""}`}>
+        <Icon name={m.small_model ? "models" : "connections"} size={21} className="model-provider-icon" />
         <div className="model-card-info">
           <div className="model-card-name">{m.display_name}</div>
-          <div className="model-card-meta">{m.provider === "local-llama" ? `Local · ${context} · ${localStatus}` : `${m.provider} · ${context} · ${m.validation?.status || "untested"}`}</div>
-          {m.provider !== "local-llama" && <div className="model-card-meta">{m.configured ? "Key set" : `Set ${m.api_key_env || "provider key"} in .env`}</div>}
+          <div className="model-card-meta">{`${m.provider} · ${context} · ${m.validation?.status || "untested"}`}</div>
+          <div className="model-card-meta">{m.configured ? "Key set" : `Set ${m.api_key_env || "provider key"} in .env`}</div>
           {m.validation?.message && <div className="model-card-meta">{m.validation.message}</div>}
           <div className="model-card-tags">
             {(m.strengths || []).slice(0, 3).map(s => <span key={s} className="tag">{s.replace("_", " ")}</span>)}
           </div>
         </div>
         <div className="model-card-actions">
-          <button className="primary-btn" disabled={testing !== null || m.local_runtime_available === false} onClick={() => testModel(m.key)}>{testing === m.key ? "Testing…" : "Test"}</button>
+          <button className="primary-btn" disabled={testing !== null} onClick={() => testModel(m.key)}>{testing === m.key ? "Testing…" : "Test"}</button>
           <button className={`toggle-btn ${m.enabled !== false ? "active" : ""}`} onClick={() => toggleModel(m.key, m.enabled !== false)}>{m.enabled !== false ? "on" : "off"}</button>
           <button className="remove-btn" onClick={() => removeModel(m.key)} aria-label={`Remove ${m.display_name}`}><Icon name="close" size={15} /></button>
         </div>
@@ -134,8 +130,8 @@ export default function ModelRegistry() {
       <div className="panel-body">
         {lookupStatus && <div className={lookupStatus.startsWith("Error:") ? "error-banner" : "model-registry-status"} role={lookupStatus.startsWith("Error:") ? "alert" : "status"}>{lookupStatus}</div>}
         <details className="registry-group" open>
-          <summary><span><strong>Local</strong></span><span className="registry-count">{localModels.length}</span><Icon name="chevron" size={16} /></summary>
-          {localModels.length ? localModels.map(renderModel) : <p className="empty-state">No local models.</p>}
+          <summary><span><strong>Self-hosted</strong></span><span className="registry-count">{selfHostedModels.length}</span><Icon name="chevron" size={16} /></summary>
+          {selfHostedModels.length ? selfHostedModels.map(renderModel) : <p className="empty-state">No self-hosted models.</p>}
         </details>
         <details className="registry-group">
           <summary><span><strong>API</strong></span><span className="registry-count">{apiModels.length}</span><Icon name="chevron" size={16} /></summary>

@@ -50,7 +50,7 @@ class RemoteModelTest(unittest.TestCase):
         return registry.add_model(**args)
 
     def test_small_model_flag_selects_compact_profile(self):
-        self.assertTrue(registry.compact_provider("local-llama"))
+        self.assertFalse(registry.compact_provider("local-llama"))
         self.assertFalse(registry.compact_provider("remote-qwen"))
         entry = self.add_remote()
         self.assertIs(entry["small_model"], True)
@@ -67,7 +67,7 @@ class RemoteModelTest(unittest.TestCase):
         registry.configure_model("remote-qwen", small_model=True)
         self.assertTrue(registry.compact_provider("remote-qwen"))
 
-    def test_remote_small_model_gets_local_prompt_and_tools(self):
+    def test_remote_small_model_gets_compact_prompt_and_tools(self):
         self.add_remote()
         with patch.object(agent.skill_catalog, "prompt_context", return_value=("", [])) as context:
             prompt, _ = agent._candidate_system_prompt("remote-qwen", "inspect this repository", "")
@@ -75,11 +75,14 @@ class RemoteModelTest(unittest.TestCase):
         self.assertEqual(context.call_args.kwargs["max_chars"], 160)
 
         remote = SimpleNamespace(catalog=ToolCatalog(agent.TOOL_SCHEMAS))
-        local = SimpleNamespace(catalog=ToolCatalog(agent.TOOL_SCHEMAS))
+        compact = SimpleNamespace(catalog=ToolCatalog(agent.TOOL_SCHEMAS))
+        full = SimpleNamespace(catalog=ToolCatalog(agent.TOOL_SCHEMAS))
         agent._configure_task_tools(remote, "general", "remote-qwen", reset=True)
-        agent._configure_task_tools(local, "general", "local-llama", reset=True)
+        compact.catalog.configure_local_general(reset=True)
+        agent._configure_task_tools(full, "general", "groq", reset=True)
         names = lambda state: {schema["function"]["name"] for schema in state.catalog.schemas}
-        self.assertEqual(names(remote), names(local))
+        self.assertEqual(names(remote), names(compact))
+        self.assertNotEqual(names(remote), names(full))
 
     def test_env_base_overrides_placeholder_without_editing_registry(self):
         self.add_remote()

@@ -64,7 +64,18 @@ class ProgressGuardTest(unittest.TestCase):
             ], ["Error: file not found"]), index == 2)
 
 
+# A provider flagged small_model in the registry; the compact-profile tests use it.
+SMALL_PROVIDER = "small-test"
+
+
 class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        compact = patch.object(
+            agent.model_registry, "compact_provider", side_effect=lambda name: name == SMALL_PROVIDER,
+        )
+        compact.start()
+        self.addCleanup(compact.stop)
+
     def _patch_agent(self, provider):
         model = {"id": "test", "provider": "test", "display_name": "Test model"}
         decision = SimpleNamespace(
@@ -123,7 +134,7 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(build_prompt.call_count, 1)
 
     async def test_local_shell_automation_requires_tool_then_allows_a_final_answer(self):
-        model = {"id": "local-test", "provider": "local-llama", "display_name": "Local test"}
+        model = {"id": "local-test", "provider": SMALL_PROVIDER, "display_name": "Local test"}
         decision = SimpleNamespace(
             selected_model_key="local-test", selected_model=model, fallback_chain=[],
             reason="local test", task_type="shell_automation",
@@ -131,7 +142,7 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         from providers.compatible import CompatibleProvider
 
         provider = CompatibleProvider()
-        provider.name = "local-llama"
+        provider.name = SMALL_PROVIDER
         provider.is_available = lambda: True
         tool_choices = []
 
@@ -144,12 +155,12 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
                 )
                 yield {"type": "token", "text": text}
                 response = ProviderResponse(
-                    text, model["id"], "local-llama", success=False,
+                    text, model["id"], SMALL_PROVIDER, success=False,
                     error="Provider error: completion stopped with length",
                     finish_reason="length",
                 )
             else:
-                response = ProviderResponse("Command completed.", model["id"], "local-llama")
+                response = ProviderResponse("Command completed.", model["id"], SMALL_PROVIDER)
             yield {"type": "done", "response": response}
 
         provider.stream_complete = stream_complete
@@ -184,7 +195,7 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
 
     def test_local_prompt_and_general_tasks_use_coding_agent_role(self):
         with patch.object(agent.skill_catalog, "prompt_context", return_value=("", [])):
-            prompt, _ = agent._candidate_system_prompt("local-llama", "inspect this repository", "")
+            prompt, _ = agent._candidate_system_prompt(SMALL_PROVIDER, "inspect this repository", "")
 
         normalized_prompt = " ".join(prompt.split())
         self.assertIn("coding agent", prompt)
@@ -193,7 +204,7 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Use diagnose_system only when asked about the computer", prompt)
 
         state = SimpleNamespace(catalog=ToolCatalog(agent.TOOL_SCHEMAS))
-        agent._configure_task_tools(state, "general", "local-llama", reset=True)
+        agent._configure_task_tools(state, "general", SMALL_PROVIDER, reset=True)
         enabled = {schema["function"]["name"] for schema in state.catalog.schemas}
         self.assertTrue({
             "read_file", "list_dir", "edit_file", "write_file",
@@ -204,7 +215,7 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("pip_install", enabled)
 
         shell_state = SimpleNamespace(catalog=ToolCatalog(agent.TOOL_SCHEMAS))
-        agent._configure_task_tools(shell_state, "shell_automation", "local-llama", reset=True)
+        agent._configure_task_tools(shell_state, "shell_automation", SMALL_PROVIDER, reset=True)
         shell_enabled = {schema["function"]["name"] for schema in shell_state.catalog.schemas}
         self.assertEqual(shell_enabled, {
             "run_command", "pip_install", "npm_install", "discover_tools", "use_skill",
@@ -218,12 +229,12 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
                 yield {"type": "token", "text": part}
             yield {
                 "type": "done",
-                "response": ProviderResponse(tool_text, "local", "local-llama"),
+                "response": ProviderResponse(tool_text, "local", SMALL_PROVIDER),
             }
 
-        provider = SimpleNamespace(name="local-llama", stream_complete=stream)
+        provider = SimpleNamespace(name=SMALL_PROVIDER, stream_complete=stream)
         with agent.runtime_mgr.task_scope(agent.TOOL_SCHEMAS) as state:
-            agent._configure_task_tools(state, "general", "local-llama", reset=True)
+            agent._configure_task_tools(state, "general", SMALL_PROVIDER, reset=True)
             events = [event async for event in agent._stream_provider(
                 provider, messages=[], system="", model_id="local", max_tokens=128,
             )]
@@ -238,7 +249,7 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_local_embedded_read_tool_runs_and_returns_its_result(self):
-        model = {"id": "local-test", "provider": "local-llama", "display_name": "Local test"}
+        model = {"id": "local-test", "provider": SMALL_PROVIDER, "display_name": "Local test"}
         decision = SimpleNamespace(
             selected_model_key="local-test", selected_model=model, fallback_chain=[],
             reason="local test", task_type="general",
@@ -246,7 +257,7 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         from providers.compatible import CompatibleProvider
 
         provider = CompatibleProvider()
-        provider.name = "local-llama"
+        provider.name = SMALL_PROVIDER
         provider.is_available = lambda: True
         requests = []
         tool_text = (
@@ -258,10 +269,10 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
             requests.append(kwargs)
             if len(requests) == 1:
                 text = tool_text
-                response = ProviderResponse(text, model["id"], "local-llama")
+                response = ProviderResponse(text, model["id"], SMALL_PROVIDER)
             else:
                 text = "The folder contains main.py."
-                response = ProviderResponse(text, model["id"], "local-llama")
+                response = ProviderResponse(text, model["id"], SMALL_PROVIDER)
             yield {"type": "token", "text": text}
             yield {"type": "done", "response": response}
 
@@ -304,10 +315,10 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
             yield {"type": "token", "text": "Hello."}
             yield {
                 "type": "done",
-                "response": ProviderResponse("Hello.", "local", "local-llama"),
+                "response": ProviderResponse("Hello.", "local", SMALL_PROVIDER),
             }
 
-        provider = SimpleNamespace(name="local-llama", stream_complete=stream)
+        provider = SimpleNamespace(name=SMALL_PROVIDER, stream_complete=stream)
         with agent.runtime_mgr.task_scope(agent.TOOL_SCHEMAS):
             events = [event async for event in agent._stream_provider(
                 provider, messages=[], system="", model_id="local", max_tokens=128,
@@ -354,52 +365,6 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum("tool_result" in event for event in events), 3)
         self.assertTrue(events[-1]["done"])
         self.assertTrue(events[-1]["incomplete"])
-
-    async def test_local_model_is_started_for_buffered_and_streamed_agent_routes(self):
-        key = "local-qwen25-coder-7b-abliterated"
-        model = {"id": "local-qwen", "provider": "local-llama", "display_name": "Local Qwen"}
-        decision = SimpleNamespace(
-            selected_model_key=key, selected_model=model, fallback_chain=[],
-            reason="local test", task_type="coding",
-        )
-        provider = SimpleNamespace(is_available=lambda: True)
-
-        for streamed in (False, True):
-            with self.subTest(streamed=streamed):
-                start = AsyncMock(return_value={"status": "ready"})
-                patches = ExitStack()
-                patches.enter_context(patch.object(agent, "route_async", AsyncMock(return_value=decision)))
-                patches.enter_context(patch.object(agent, "load_registry", return_value={"models": {key: model}}))
-                patches.enter_context(patch.object(agent, "get_provider", return_value=provider))
-                patches.enter_context(patch.object(agent, "start_local_model", start))
-                patches.enter_context(patch.object(
-                    agent, "load_preferences",
-                    return_value=SimpleNamespace(instructions="Always run the focused test."),
-                ))
-                patches.enter_context(patch.object(agent, "_log"))
-                patches.enter_context(patch.object(orchestrator, "is_available", return_value=True))
-                patches.enter_context(patch.object(orchestrator, "record_success"))
-                if streamed:
-                    stream_calls = []
-                    async def stream(**kwargs):
-                        stream_calls.append(kwargs)
-                        yield {"type": "done", "response": ProviderResponse("done", model["id"], model["provider"])}
-                    patches.enter_context(patch.object(provider, "stream_complete", stream, create=True))
-                else:
-                    call_model = AsyncMock(return_value=("done", []))
-                    patches.enter_context(patch.object(
-                        agent, "_llm_call_with_tools", call_model,
-                    ))
-                with patches:
-                    if streamed:
-                        events = [event async for event in agent.run_task_stream("do work")]
-                        self.assertTrue(events[-1]["done"])
-                        self.assertIn("Always run the focused test.", stream_calls[0]["system"])
-                    else:
-                        result = await agent.run_task("do work")
-                        self.assertEqual(result["response"], "done")
-                        self.assertIn("Always run the focused test.", call_model.await_args.kwargs["system"])
-                start.assert_awaited_once_with(key, model)
 
     async def test_identical_queries_with_changing_results_can_finish_normally(self):
         repeated = ("", [{"id": "call", "name": "read_file", "args": {"path": "app.py"}}])

@@ -51,12 +51,9 @@ def compact_provider(provider: str) -> bool:
 
     Small models handle a lean system prompt, a reduced tool list and a short
     history better, and sometimes emit tool calls as text that must be
-    recovered. The managed llama.cpp server always gets this profile; any other
-    provider gets it when one of its registry entries sets ``small_model``.
-    CPU-specific limits (output tokens, timeouts, sampling) stay local-only.
+    recovered. A provider gets this profile when one of its registry entries
+    sets ``small_model``.
     """
-    if provider == "local-llama":
-        return True
     if not provider:
         return False
     try:
@@ -215,7 +212,6 @@ def update_task_strengths(key: str, strengths: list[str]):
 
 def list_models(only_enabled: bool = False) -> list[dict]:
     from providers.configuration import setting
-    from core.local_model import LOCAL_MODELS
     registry = load_registry()
     models = []
     for key, model in registry["models"].items():
@@ -227,11 +223,6 @@ def list_models(only_enabled: bool = False) -> list[dict]:
                 "configured": config["local"] or bool(setting(config["api_key_env"]).strip()),
                 "api_key_env": config["api_key_env"], "protocol": config["protocol"],
             }
-            if model["provider"] == "local-llama":
-                model_file = LOCAL_MODELS.get(key)
-                readiness["local_runtime_available"] = (
-                    model_file.is_file() if model_file is not None else None
-                )
         except ValueError as exc:
             readiness = {"configured": False, "configuration_error": str(exc)}
         item = {"key": key, **model, **readiness}

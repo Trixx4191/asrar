@@ -94,15 +94,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [forceModel, setForceModel] = useState(() => localStorage.getItem("asrar_force_model") || null);
-  const [localModelStarting, setLocalModelStarting] = useState(false);
-  const [localModelStatus, setLocalModelStatus] = useState(null);
-  const [localModelStopping, setLocalModelStopping] = useState(false);
   const runtime = preferences?.runtime || "codex";
 
-  const refreshLocalModelStatus = useCallback(async () => {
-    try { setLocalModelStatus(await api("/models/local/status")); }
-    catch { setLocalModelStatus(null); }
-  }, []);
 
   const refreshConnection = useCallback(async () => {
     try {
@@ -156,47 +149,25 @@ export default function App() {
       await api("/health"); setBackendOk(true);
       const settings = await api("/connections/preferences");
       setPreferences(settings); setError("");
-      await Promise.all([refreshModels(), refreshConnection(), refreshClaude(), refreshKimi(), refreshMuse(), refreshLocalModelStatus()]);
+      await Promise.all([refreshModels(), refreshConnection(), refreshClaude(), refreshKimi(), refreshMuse()]);
     } catch (e) { setBackendOk(false); setError(e.message); }
-  }, [refreshModels, refreshConnection, refreshClaude, refreshKimi, refreshMuse, refreshLocalModelStatus]);
+  }, [refreshModels, refreshConnection, refreshClaude, refreshKimi, refreshMuse]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     const timer = setInterval(async () => {
       try {
         await api("/health");
         setBackendOk(true);
-        await refreshLocalModelStatus();
       }
       catch { setBackendOk(false); }
     }, 15000);
     return () => clearInterval(timer);
-  }, [refreshLocalModelStatus]);
+  }, []);
   useEffect(() => {
     if (view === "models") refreshModels();
     if (view === "connections") { refreshConnection(); refreshClaude(); refreshKimi(); refreshMuse(); }
   }, [view, refreshModels, refreshConnection, refreshClaude, refreshKimi, refreshMuse]);
   useEffect(() => { localStorage.setItem("asrar_force_model", forceModel || ""); }, [forceModel]);
-  useEffect(() => {
-    const selected = models.find(model => model.key === forceModel);
-    if (runtime !== "api" || selected?.provider !== "local-llama" || selected.local_runtime_available !== true) {
-      setLocalModelStarting(false);
-      return;
-    }
-
-    let active = true;
-    setLocalModelStarting(true);
-    api(`/models/${encodeURIComponent(selected.key)}/start`, { method: "POST" })
-      .catch(e => {
-        if (active) setError(`Could not start ${selected.display_name}: ${e.message}`);
-      })
-      .finally(() => {
-        if (active) {
-          setLocalModelStarting(false);
-          refreshLocalModelStatus();
-        }
-      });
-    return () => { active = false; };
-  }, [forceModel, models, runtime, refreshLocalModelStatus]);
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: light)");
     const apply = () => {
@@ -219,29 +190,8 @@ export default function App() {
   async function useRuntime(value) {
     if (await changeSettings({ runtime: value })) setView("chat");
   }
-  const localModel = models.find(model => model.provider === "local-llama"
-    && model.enabled !== false && model.local_runtime_available !== false);
-  async function stopLocalModel() {
-    setLocalModelStopping(true);
-    try {
-      await api("/models/local/stop", { method: "POST" });
-      await refreshLocalModelStatus();
-    } catch (e) {
-      setError(`Could not stop the local model: ${e.message}`);
-    } finally {
-      setLocalModelStopping(false);
-    }
-  }
-  async function useLocalAgent() {
-    if (!localModel) {
-      setView("models");
-      setError("No local model found. Check Models.");
-      return;
-    }
-    if (await changeSettings({ runtime: "api" })) {
-      setForceModel(localModel.key);
-      setView("chat");
-    }
+  async function useApiAgent() {
+    if (await changeSettings({ runtime: "api" })) setView("chat");
   }
   const selectedConnection = runtime === "muse" ? museConnection : runtime === "kimi" ? kimiConnection : runtime === "claude" ? claudeConnection : runtime === "codex" ? connection : null;
   const subscriptionName = runtime === "muse" ? "Meta" : runtime === "kimi" ? "Kimi" : runtime === "claude" ? "Claude" : "ChatGPT";
@@ -302,22 +252,18 @@ export default function App() {
             <div><span className="workspace-path" title={preferences?.workspace}>{preferences?.workspace?.split(/[\\/]/).pop() || "Loading…"}</span></div>
             <div className="toolbar-controls">
               <select aria-label="Connection" disabled={busy || !preferences} value={runtime} onChange={e => changeSettings({ runtime: e.target.value })}>
-                <option value="codex">ChatGPT</option><option value="claude">Claude</option><option value="muse">Muse</option><option value="kimi">Kimi</option><option value="api">Local / API</option>
+                <option value="codex">ChatGPT</option><option value="claude">Claude</option><option value="muse">Muse</option><option value="kimi">Kimi</option><option value="api">API</option>
               </select>
               {runtime !== "api" ? <SubscriptionControls runtime={runtime} models={runtime === "muse" ? museModels : runtime === "kimi" ? kimiModels : runtime === "claude" ? claudeModels : codexModels} preferences={preferences} connected={selectedConnection?.connected} busy={busy} onChange={changeSettings} /> :
                 <>
                   <select aria-label="API model" disabled={busy} value={forceModel || ""} onChange={e => setForceModel(e.target.value || null)}>
-                    <option value="">Auto-select model</option>{models.filter(m => m.enabled !== false).map(m => <option key={m.key} value={m.key} disabled={m.provider === "local-llama" && m.local_runtime_available === false}>{m.display_name}{m.provider === "local-llama" && m.local_runtime_available === false ? " · GGUF missing" : ""}</option>)}
+                    <option value="">Auto-select model</option>{models.filter(m => m.enabled !== false).map(m => <option key={m.key} value={m.key}>{m.display_name}</option>)}
                   </select>
-                  {localModelStarting && <span className="model-start-status" role="status">Starting…</span>}
-                  {localModelStatus?.running && <button className="local-model-stop" aria-label="Stop local model" title={`Stop ${models.find(model => model.key === localModelStatus.model_key)?.display_name || "local model"}`} disabled={localModelStopping} onClick={stopLocalModel}>
-                    <Icon name="stop" size={13} /><span>{localModelStopping ? "Stopping" : "Stop"}</span>
-                  </button>}
                 </>}
               <button className="access-chip" onClick={() => setView("settings")}>Settings</button>
             </div>
           </div>
-          {runtime !== "api" && !selectedConnection?.connected && <div className="onboarding-strip"><span>Choose how to work</span><div className="onboarding-actions"><button className="secondary-btn" onClick={() => setView("connections")}>Connect</button><button className="primary-btn" disabled={!localModel} onClick={useLocalAgent}>Use local</button></div></div>}
+          {runtime !== "api" && !selectedConnection?.connected && <div className="onboarding-strip"><span>Choose how to work</span><div className="onboarding-actions"><button className="secondary-btn" onClick={() => setView("connections")}>Connect</button><button className="primary-btn" onClick={useApiAgent}>Use API models</button></div></div>}
           <Chat forceModel={forceModel} models={models} onForceModelChange={setForceModel} onModelsChanged={refreshModels} preferences={preferences} connection={selectedConnection} onConnect={() => setView("connections")} onBusyChange={setBusy} />
         </div>
         {view === "connections" && <Connections connection={connection} refresh={refreshConnection} onUseCodex={() => useRuntime("codex")} onOpenModels={() => setView("models")} claudeConnection={claudeConnection} refreshClaude={refreshClaude} onUseClaude={() => useRuntime("claude")} kimiConnection={kimiConnection} refreshKimi={refreshKimi} onUseKimi={() => useRuntime("kimi")} museConnection={museConnection} refreshMuse={refreshMuse} onUseMuse={async () => {
@@ -332,6 +278,6 @@ export default function App() {
         {view === "settings" && <Settings resolvedTheme={resolvedTheme} appearance={appearance} onAppearanceChange={changes => setAppearance(old => ({ ...old, ...changes }))} onAppearanceReset={() => { setAppearance(DEFAULT_APPEARANCE); setWallpaper("lilies"); }} wallpaperStorageError={wallpaperStorageError} onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpapers={wallpapers} wallpaper={wallpaper} onWallpaperChange={setWallpaper} preferences={preferences} onSave={saveSettings} models={codexModels} claudeModels={claudeModels} museModels={museModels} kimiModels={kimiModels} />}
       </main>
     </div>
-    <div className="status-bar"><span className="status-dot" style={{ background: backendOk === false ? "var(--red)" : backendOk ? "var(--green)" : "var(--yellow)" }} /><span>{backendOk === false ? "Offline" : backendOk ? "Connected" : "Connecting…"}</span><span className="status-runtime">{runtime !== "api" ? subscriptionName : forceModel === localModel?.key ? "Local" : "Local / API"}</span></div>
+    <div className="status-bar"><span className="status-dot" style={{ background: backendOk === false ? "var(--red)" : backendOk ? "var(--green)" : "var(--yellow)" }} /><span>{backendOk === false ? "Offline" : backendOk ? "Connected" : "Connecting…"}</span><span className="status-runtime">{runtime !== "api" ? subscriptionName : "API"}</span></div>
   </div>;
 }

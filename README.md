@@ -4,7 +4,7 @@
 
 A local agentic AI assistant. It routes each task to a configured model,
 plans multi-step work, edits files with reviewable diffs, and routes tool
-requests to local or subscription-backed models. Asrār does not add approval
+requests to API, self-hosted, or subscription-backed models. Asrār does not add approval
 gates for file, shell, package, process, Git, or network actions.
 
 Full behavior spec and version history: [`ASRAR.md`](./ASRAR.md).
@@ -53,49 +53,11 @@ cd frontend
 npm install
 ```
 
-### Local offline model
-
-Asrar can run LFM3-1.7B and Qwen2.5 Coder 7B Instruct Abliterated Q4_K_M
-locally through llama.cpp. In the Workspace model picker, choose either local model; Asrar
-starts it automatically and swaps the single local server when you switch. Agent routing
-also starts a local model when it selects one automatically.
-Both selections use Asrār's shared agent loop, conversation context, tool
-discovery, multi-step tool execution, and verification flow. The GGUF files
-are stored under `models/` and are ignored by Git.
-Vulkan disables flash attention by default; Radeon Vega 8 uses eight GPU layers
-and smaller 512/128 prompt batches to avoid exhausting shared memory. This
-reduces measured Qwen generation time on Vega 8 versus CPU-only inference.
-Other GPUs use llama.cpp's layer and batch defaults. Set `LLAMA_GPU_LAYERS`,
-`LLAMA_FLASH_ATTN`, `LLAMA_BATCH_SIZE`, or `LLAMA_UBATCH_SIZE` to override.
-If GPU startup fails, Asrar retries with the CPU runtime. The default context adapts to system RAM
-(4K up to 8 GiB, then 8K/16K/32K at 16/32 GiB thresholds); set `LLAMA_CTX_SIZE`
-to override it. For manual server maintenance (normal switching is done in the
-Workspace picker), pass the selected model key:
-
-```bash
-bash scripts/local_model.sh start local-qwen25-coder-7b-abliterated
-bash scripts/local_model.sh status local-qwen25-coder-7b-abliterated
-bash scripts/local_model.sh logs local-qwen25-coder-7b-abliterated
-bash scripts/local_model.sh stop local-qwen25-coder-7b-abliterated
-```
-
-The local server listens on `127.0.0.1:9931`; both enabled local model entries
-connect at `http://127.0.0.1:9931/v1` using the OpenAI-compatible protocol.
-No credential value is needed. By default, Asrar uses four CPU threads. On Linux
-x64 with a Vulkan-capable GPU, install the optional accelerated runtime with
-`bash scripts/install_llama_vulkan.sh`; Asrar detects it and offloads model layers
-automatically, while retaining the CPU runtime as a fallback. Set
-`LLAMA_CTX_SIZE`, `LLAMA_THREADS`, or `LLAMA_PARALLEL` when starting the script
-to adjust context, CPU threads, or simultaneous requests. The default is one
-parallel slot to preserve memory for Asrar and other desktop tasks. If you
-change `LLAMA_HOST` or `LLAMA_PORT`, update the model API bases in Asrar's Models
-settings to match.
-
 ### Remote model on a free Kaggle GPU
 
-`remote-qwen` (**Qwen3.5 9B Abliterated (Kaggle GPU)**) runs the same kind of
-abliterated model on Kaggle's free T4 GPUs and reaches Asrār over an
-authenticated HTTPS tunnel. Import `scripts/kaggle/asrar_remote_qwen.ipynb` into
+`remote-qwen` (**Qwen3.5 9B Abliterated (Kaggle GPU)**) runs an abliterated
+Qwen model on Kaggle's free T4 GPUs and reaches Asrār over an authenticated
+HTTPS tunnel. Select it with **Connection: API** and the model picker. Import `scripts/kaggle/asrar_remote_qwen.ipynb` into
 Kaggle, then use `scripts/remote_model.py` locally. Setup and per-session steps
 are in [Model connections → Remote model on Kaggle](MODEL_CONNECTIONS.md#remote-model-on-kaggle).
 
@@ -131,7 +93,7 @@ All 13 bundled skills are adapted for Asrār’s tools. GitHub workflows use an
 installed authenticated `gh` CLI; they do not assume Codex or Copilot APIs.
 
 **MCP integrations** — Asrār connects stdio, Streamable HTTP, and legacy SSE
-MCP servers from the shared API/local-model agent loop. Use the MCP servers
+MCP servers from the shared API agent loop. Use the MCP servers
 page or copy `config/mcp_servers.json.example` to
 `config/mcp_servers.json`. Stdio arguments are passed directly (not through a
 shell). Local environment references use `${NAME}`; remote bearer auth uses a
@@ -266,9 +228,6 @@ Base URL: `http://127.0.0.1:8000`
 | `GET` | `/models/providers` | Supported provider presets and protocols |
 | `PATCH` | `/models/{key}` | Update an existing model connection |
 | `POST` | `/models/{key}/test` | Test authentication, completion, and streamed tool results |
-| `POST` | `/models/{key}/start` | Start the managed local model server on selection |
-| `GET` | `/models/local/status` | Check whether an Asrār-managed local model is running |
-| `POST` | `/models/local/stop` | Stop the Asrār-managed local model server |
 | `DELETE` | `/models/{key}` | Remove a model from the registry |
 | `PATCH` | `/models/{key}/toggle` | Enable/disable a model |
 | `GET` | `/tasks` | Task-history endpoint |

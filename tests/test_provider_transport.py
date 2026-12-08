@@ -156,7 +156,7 @@ class ProviderTransportTest(unittest.IsolatedAsyncioTestCase):
             'function': {'name': 'run_command', 'parameters': {'type': 'object'}},
         }
         args = self.arguments()
-        args.update(provider_name='local-llama', tools=[tool], tool_choice='required')
+        args.update(provider_name='remote-qwen', tools=[tool], tool_choice='required')
         await openai_complete(**args)
         self.assertEqual(json.loads(self.requests[-1].content)['tool_choice'], 'required')
 
@@ -165,7 +165,7 @@ class ProviderTransportTest(unittest.IsolatedAsyncioTestCase):
             '[DONE]',
         ]))
         args = self.arguments()
-        args.update(provider_name='local-llama', tools=[tool], tool_choice='required')
+        args.update(provider_name='remote-qwen', tools=[tool], tool_choice='required')
         events = [event async for event in openai_stream(**args)]
         self.assertTrue(events[-1]['response'].success)
         self.assertEqual(json.loads(self.requests[-1].content)['tool_choice'], 'required')

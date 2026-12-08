@@ -59,15 +59,7 @@ Per-model connection fields are stored in `config/models.json`:
 }
 ```
 
-## Local models
-
-Asrar includes **LFM3-1.7B (Local)** and **Qwen2.5 Coder 7B Instruct
-Abliterated Q4_K_M (Local)** as selectable models. Selecting one starts it automatically through
-the project-local llama.cpp server at `http://127.0.0.1:9931/v1`; switching
-models replaces the active server so both large models are not held in memory.
-Manual selection uses Asrār's shared agent loop, including its normal tool
-discovery and execution flow. The local connection needs no credential value.
-GGUF files and runtimes under `models/` and `bin/` are ignored by Git.
+## Credentials and endpoints
 
 The credential value stays out of the registry, model tool arguments, and
 model-list responses. Missing credential variables get an empty `.env`
@@ -104,9 +96,8 @@ One-time setup:
 
 Each session:
 
-1. **Run All** in Kaggle. The notebook installs llama.cpp `b12776` (the same
-   release as the local Vulkan runtime) from its official CUDA build, or builds
-   it from source if the prebuilt binary cannot see the GPU. It then downloads
+1. **Run All** in Kaggle. The notebook installs llama.cpp `b12776` from its
+   official CUDA build, or builds it from source if the prebuilt binary cannot see the GPU. It then downloads
    the model and starts the server bound to localhost. It refuses to expose the
    server unless an unauthenticated request gets HTTP 401. Then it opens the tunnel.
 2. Run the printed command locally:
@@ -119,18 +110,17 @@ Each session:
 
 `REMOTE_QWEN_API_BASE` overrides the placeholder `https://remote-qwen.invalid/v1`
 saved in `config/models.json`, so per-session URLs never change the registry.
-In automatic routing, `remote-qwen` ranks after the local models, so a stopped
-Kaggle session does not delay normal tasks. Raise its priority if you want it
+In automatic routing, `remote-qwen` ranks after the hosted API models, so a
+stopped Kaggle session does not delay normal tasks. Raise its priority if you want it
 picked first.
 
 ### Small-model profile
 
-A registry entry with `"small_model": true` gets the same agent profile as the
-managed llama.cpp models: the compact system prompt, a reduced tool list, a short
-history, and recovery of tool calls written as text. CPU-specific limits stay
-local-only: 1024 output tokens, long timeouts, and LFM3 sampling. Self-hosted
-small models wait up to 60 seconds for the first streamed token, instead of
-15 seconds for hosted APIs. The flag applies to the whole provider name.
+A registry entry with `"small_model": true` gets a compact agent profile: a
+shorter system prompt, a reduced tool list, a short history, and recovery of
+tool calls written as text. It also waits up to 60 seconds for the first streamed
+token, instead of 15 seconds for hosted APIs. The flag applies to the whole
+provider name. The Models panel lists these entries under **Self-hosted**.
 
 ## Credential changes and Claude diagnosis
 
@@ -180,7 +170,6 @@ as failures rather than successful empty answers.
 | `POST /models` | Register an exact ID and configuration |
 | `PATCH /models/{key}` | Update specified connection fields |
 | `POST /models/{key}/test` | Validate the current connection |
-| `POST /models/{key}/start` | Start the managed local model server |
 
 The registration endpoints validate by default. An API client can pass
 `"validate": false` to save an untested connection. Raw `api_key` fields are

@@ -192,54 +192,6 @@
         "tested_at": "2026-10-20T22:36:17.706636"
       }
     },
-    "local-lfm3-1.7b": {
-      "id": "LFM3-1.7B",
-      "provider": "local-llama",
-      "display_name": "LFM3-1.7B (Local)",
-      "strengths": [
-        "general",
-        "fast_chat",
-        "analysis",
-        "coding",
-        "document_work",
-        "summarization"
-      ],
-      "context_window": 32768,
-      "api_base": "http://127.0.0.1:9931/v1",
-      "free": true,
-      "priority": 2,
-      "protocol": "openai_compatible",
-      "api_key_env": "LOCAL_LLAMA_API_KEY",
-      "enabled": true,
-      "added_at": "2026-11-26T04:05:59.556507",
-      "validation": {
-        "status": "ready",
-        "ready": true,
-        "message": "Authentication, model completion, and streamed tool-result round trip passed",
-        "tested_at": "2026-11-26T04:12:44.380121"
-      }
-    },
-    "local-qwen25-coder-7b-abliterated": {
-      "id": "Qwen2.5-Coder-7B-Instruct-abliterated-Q4_K_M",
-      "provider": "local-llama",
-      "display_name": "Qwen2.5 Coder 7B Instruct Abliterated Q4_K_M (Local)",
-      "strengths": [
-        "coding",
-        "analysis",
-        "general"
-      ],
-      "context_window": 32768,
-      "api_base": "http://127.0.0.1:9931/v1",
-      "free": true,
-      "priority": 2,
-      "protocol": "openai_compatible",
-      "api_key_env": "LOCAL_LLAMA_API_KEY",
-      "enabled": true,
-      "added_at": "2026-11-26T13:25:00.000000",
-      "validation": {
-        "status": "untested"
-      }
-    },
     "remote-qwen": {
       "id": "remote-qwen",
       "provider": "remote-qwen",
@@ -277,20 +229,16 @@
       "groq-code",
       "deepseek-coder",
       "openai-gpt-4.1",
-      "local-qwen25-coder-7b-abliterated",
-      "local-lfm3-1.7b",
       "remote-qwen"
     ],
     "document_work": [
       "groq-code",
       "claude-haiku",
-      "gemini-flash",
-      "local-lfm3-1.7b"
+      "gemini-flash"
     ],
     "fast_chat": [
       "groq-fast",
-      "mistral-small",
-      "local-lfm3-1.7b"
+      "mistral-small"
     ],
     "pc_diagnosis": [
       "groq-code",
@@ -304,15 +252,12 @@
       "deepseek-r1",
       "claude-haiku",
       "openai-gpt-4.1",
-      "local-qwen25-coder-7b-abliterated",
-      "local-lfm3-1.7b",
       "remote-qwen"
     ],
     "summarization": [
       "groq-fast",
       "claude-haiku",
-      "mistral-small",
-      "local-lfm3-1.7b"
+      "mistral-small"
     ],
     "multimodal": [
       "gemini-flash"
@@ -321,8 +266,6 @@
       "groq-fast",
       "gemini-flash",
       "openai-gpt-4.1",
-      "local-qwen25-coder-7b-abliterated",
-      "local-lfm3-1.7b",
       "remote-qwen"
     ]
   }
