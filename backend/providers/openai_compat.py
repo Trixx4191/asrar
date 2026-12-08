@@ -13,6 +13,33 @@ from .configuration import redact_secrets
 from .base import Message, ProviderResponse
 
 
+# Reasoning effort, in each service's own request field. Only providers with a
+# known field get one; strict servers reject parameters they do not know.
+OFF_EFFORTS = {"off", "none", "disabled", "disable"}
+EFFORT_PROVIDERS = {"openai", "groq"}
+SKIP_EFFORT_PROVIDERS = {"deepseek", "mistral", "kimi", "qwen"}
+
+
+def reasoning_fields(provider_name: str, effort: str | None) -> dict:
+    value = str(effort or "").strip().lower()
+    if not value:
+        return {}
+    if provider_name in EFFORT_PROVIDERS:
+        return {"reasoning_effort": "none" if value in OFF_EFFORTS else value}
+    if provider_name == "openrouter":
+        return {"reasoning": {"enabled": False} if value in OFF_EFFORTS else {"effort": value}}
+    if provider_name in SKIP_EFFORT_PROVIDERS:
+        return {}
+    # Self-hosted chat-completions servers (llama.cpp, vLLM) toggle thinking
+    # for Qwen-style templates through chat_template_kwargs.
+    return {"chat_template_kwargs": {"enable_thinking": value not in OFF_EFFORTS}}
+
+
+def _cache_read_tokens(usage: dict) -> int:
+    details = usage.get("prompt_tokens_details") if isinstance(usage.get("prompt_tokens_details"), dict) else {}
+    return token_count(details.get("cached_tokens")) or token_count(usage.get("prompt_cache_hit_tokens"))
+
+
 async def openai_complete(
     *,
     base_url: str,
@@ -26,6 +53,7 @@ async def openai_complete(
     provider_name: str,
     tool_choice: str | dict | None = None,
     timeout: float = 90,
+    reasoning_effort: str | None = None,
 ) -> ProviderResponse:
     all_messages = []
     if system:
@@ -51,6 +79,7 @@ async def openai_complete(
         body["tool_choice"] = tool_choice or "auto"
     if temperature is not None:
         body["temperature"] = temperature
+    body.update(reasoning_fields(provider_name, reasoning_effort))
     try:
         async with provider_client(provider_name, base_url, headers, timeout) as client:
             r = await client.post(f"{base_url}/chat/completions", headers=headers, json=body)
@@ -76,6 +105,7 @@ async def openai_complete(
                 provider=provider_name,
                 input_tokens=data.get("usage", {}).get("prompt_tokens", 0),
                 output_tokens=data.get("usage", {}).get("completion_tokens", 0),
+                cache_read_tokens=_cache_read_tokens(data.get("usage") or {}),
                 tool_calls=tool_calls,
                 finish_reason=choice.get("finish_reason"),
             )
@@ -98,6 +128,7 @@ async def openai_stream(
     provider_name: str,
     tool_choice: str | dict | None = None,
     timeout: float = 90,
+    reasoning_effort: str | None = None,
 ) -> AsyncIterator[dict]:
     all_messages = []
     if system:
@@ -123,12 +154,13 @@ async def openai_stream(
         body["tool_choice"] = tool_choice or "auto"
     if temperature is not None:
         body["temperature"] = temperature
+    body.update(reasoning_fields(provider_name, reasoning_effort))
     text = ""
     tool_calls_acc: dict[int, dict] = {}
     finish_reason = None
     completed = False
     stream_error = None
-    input_tokens = output_tokens = 0
+    input_tokens = output_tokens = cache_read = 0
     try:
         async with provider_client(provider_name, base_url, headers, timeout) as client:
             async with client.stream(
@@ -159,6 +191,7 @@ async def openai_stream(
                             input_tokens = token_count(usage["prompt_tokens"])
                         if "completion_tokens" in usage:
                             output_tokens = token_count(usage["completion_tokens"])
+                        cache_read = _cache_read_tokens(usage) or cache_read
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue  # Usage-only streaming frames contain no choices.
@@ -233,6 +266,7 @@ async def openai_stream(
             finish_reason=finish_reason,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cache_read_tokens=cache_read,
             success=stream_error is None,
             error=stream_error,
         ),
