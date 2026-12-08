@@ -165,6 +165,44 @@ def init_db() -> None:
             )
         """)
 
+        # Full canonical transcript of each API-runtime turn (assistant tool
+        # calls and tool results included), replayed into the next turn.
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS transcript (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                user_message_id INTEGER NOT NULL,
+                seq             INTEGER NOT NULL,
+                message         TEXT NOT NULL,
+                created_at      TEXT NOT NULL
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_transcript_conv ON transcript(conversation_id, user_message_id, seq)")
+
+        # Per-conversation settings: the model pinned for automatic routing.
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS conversation_settings (
+                conversation_id  TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+                pinned_model_key TEXT,
+                updated_at       TEXT NOT NULL
+            )
+        """)
+
+        # Workspace checkpoints (shadow git commits) for undoing agent turns.
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS checkpoints (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                workspace       TEXT NOT NULL,
+                commit_sha      TEXT NOT NULL,
+                label           TEXT,
+                user_message_id INTEGER,
+                created_at      TEXT NOT NULL,
+                restored_at     TEXT
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_checkpoints_conv ON checkpoints(conversation_id)")
+
         # Pending actions — human-gated approval for destructive commands.
         # A PreToolUse block on run_command creates a row here instead of
         # trusting the model's self-reported confirmed=true flag. Only a
@@ -238,7 +276,7 @@ def get_messages_full(conversation_id: str) -> list[dict]:
     """History with model/task_type/tool_calls metadata, for re-hydrating the frontend UI."""
     with _conn() as c:
         rows = c.execute(
-            """SELECT role, content, model, task_type, tool_calls, created_at
+            """SELECT id, role, content, model, task_type, tool_calls, created_at
                FROM messages WHERE conversation_id = ? ORDER BY id ASC""",
             (conversation_id,),
         ).fetchall()
@@ -640,3 +678,142 @@ def resolve_pending_action(action_id: str, status: str) -> bool:
 
 # Initialize on import so every module that touches memory gets the schema.
 init_db()
+
+
+# ─────────────────────────────────────────────────────────────
+# Full turn transcripts (API runtime)
+# ─────────────────────────────────────────────────────────────
+
+MAX_STORED_TOOL_CHARS = 30000
+STEER_TASK_TYPE = "steer"
+
+
+def _storable(message: dict) -> dict:
+    """JSON-safe copy of a canonical message with oversized tool output clipped."""
+    item = {key: value for key, value in message.items() if value is not None}
+    content = item.get("content")
+    if item.get("role") == "tool" and isinstance(content, str) and len(content) > MAX_STORED_TOOL_CHARS:
+        half = MAX_STORED_TOOL_CHARS // 2
+        item["content"] = (content[:half] + f"\n…[{len(content)} characters; middle not stored]…\n"
+                           + content[-half:])
+    return item
+
+
+def save_transcript(conversation_id: str, user_message_id: int, messages: list[dict]) -> None:
+    """Store one turn's canonical messages, replacing any earlier copy."""
+    now = _now()
+    rows = [(conversation_id, user_message_id, index, json.dumps(_storable(message), ensure_ascii=False, default=str), now)
+            for index, message in enumerate(messages)]
+    with _conn() as c:
+        c.execute("DELETE FROM transcript WHERE conversation_id = ? AND user_message_id = ?",
+                  (conversation_id, user_message_id))
+        c.executemany(
+            "INSERT INTO transcript (conversation_id, user_message_id, seq, message, created_at) VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+
+
+def get_history(conversation_id: str) -> list[dict]:
+    """Conversation history for the agent: full transcripts where stored.
+
+    Turns saved before transcripts existed (or by subscription runtimes)
+    fall back to their plain user and assistant messages.
+    """
+    try:
+        with _conn() as c:
+            rows = c.execute(
+                "SELECT id, role, content, task_type FROM messages WHERE conversation_id = ? ORDER BY id ASC",
+                (conversation_id,),
+            ).fetchall()
+            stored = c.execute(
+                "SELECT user_message_id, message FROM transcript WHERE conversation_id = ? ORDER BY user_message_id, seq",
+                (conversation_id,),
+            ).fetchall()
+    except sqlite3.Error:
+        return []
+    turns: dict[int, list[dict]] = {}
+    for row in stored:
+        try:
+            turns.setdefault(row["user_message_id"], []).append(json.loads(row["message"]))
+        except (json.JSONDecodeError, TypeError):
+            continue
+    history: list[dict] = []
+    index = 0
+    while index < len(rows):
+        row = rows[index]
+        if row["role"] == "user" and row["id"] in turns:
+            history.extend(turns[row["id"]])
+            index += 1
+            # The transcript already holds this turn's steering and answer.
+            while index < len(rows) and (rows[index]["role"] != "user" or rows[index]["task_type"] == STEER_TASK_TYPE):
+                index += 1
+            continue
+        history.append({"role": row["role"], "content": row["content"]})
+        index += 1
+    return history
+
+
+# ─────────────────────────────────────────────────────────────
+# Per-conversation settings
+# ─────────────────────────────────────────────────────────────
+
+def get_pinned_model(conversation_id: str) -> str | None:
+    try:
+        with _conn() as c:
+            row = c.execute("SELECT pinned_model_key FROM conversation_settings WHERE conversation_id = ?",
+                            (conversation_id,)).fetchone()
+    except sqlite3.Error:
+        return None
+    return row["pinned_model_key"] if row else None
+
+
+def set_pinned_model(conversation_id: str, model_key: str | None) -> None:
+    try:
+        with _conn() as c:
+            c.execute(
+                """INSERT INTO conversation_settings (conversation_id, pinned_model_key, updated_at)
+                   VALUES (?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET
+                   pinned_model_key = excluded.pinned_model_key, updated_at = excluded.updated_at""",
+                (conversation_id, model_key, _now()),
+            )
+    except sqlite3.Error:
+        pass  # unknown conversation (e.g. deleted mid-turn)
+
+
+# ─────────────────────────────────────────────────────────────
+# Workspace checkpoints
+# ─────────────────────────────────────────────────────────────
+
+def _checkpoint_row(row) -> dict:
+    return {"id": row["id"], "conversation_id": row["conversation_id"], "workspace": row["workspace"],
+            "commit": row["commit_sha"], "label": row["label"], "user_message_id": row["user_message_id"],
+            "created_at": row["created_at"], "restored_at": row["restored_at"]}
+
+
+def add_checkpoint(conversation_id: str, workspace: str, commit: str, label: str,
+                   user_message_id: int | None) -> int:
+    with _conn() as c:
+        cur = c.execute(
+            """INSERT INTO checkpoints (conversation_id, workspace, commit_sha, label, user_message_id, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (conversation_id, workspace, commit, label, user_message_id, _now()),
+        )
+        return cur.lastrowid
+
+
+def get_checkpoint(checkpoint_id: int) -> dict | None:
+    with _conn() as c:
+        row = c.execute("SELECT * FROM checkpoints WHERE id = ?", (checkpoint_id,)).fetchone()
+    return _checkpoint_row(row) if row else None
+
+
+def list_checkpoints(conversation_id: str) -> list[dict]:
+    with _conn() as c:
+        rows = c.execute("SELECT * FROM checkpoints WHERE conversation_id = ? ORDER BY id ASC",
+                         (conversation_id,)).fetchall()
+    return [_checkpoint_row(row) for row in rows]
+
+
+def mark_checkpoint_restored(checkpoint_id: int) -> None:
+    with _conn() as c:
+        c.execute("UPDATE checkpoints SET restored_at = ? WHERE id = ?", (_now(), checkpoint_id))
