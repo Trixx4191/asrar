@@ -24,7 +24,10 @@ trees or build output.
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
+import shutil
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -48,6 +51,7 @@ class Match:
     path: str
     line: int
     text: str
+    context: bool = False   # a surrounding line, not a match
 
 
 @dataclass
@@ -79,12 +83,83 @@ def _walk(root: Path):
     yield from os.walk(root)
 
 
+RG_TIMEOUT = 30
+
+
+def _rg_excludes() -> list[str]:
+    args = []
+    for name in sorted(SKIP_DIRS):
+        args += ["--glob", f"!{name}/"]
+    return args
+
+
+def _rg_search(pattern: str, root: Path, glob: str | None, max_matches: int,
+               case_sensitive: bool, context: int) -> SearchResult | None:
+    """Search with ripgrep; None means "use the Python fallback"."""
+    executable = shutil.which("rg")
+    if not executable:
+        return None
+    command = [executable, "--json", "--no-require-git", "--sort", "path", "--max-filesize", "2M",
+               "--max-columns", "1000", *_rg_excludes()]
+    command.append("--case-sensitive" if case_sensitive else "--ignore-case")
+    if context:
+        command += ["--context", str(context)]
+    if glob:
+        command += ["--glob", glob]
+    command += ["--regexp", pattern]
+    cwd = root if root.is_dir() else root.parent
+    if root.is_file():
+        command.append(root.name)
+    matches: list[Match] = []
+    truncated = False
+    searched = 0
+    try:
+        process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    try:
+        for raw in process.stdout:
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            kind = event.get("type")
+            data = event.get("data") or {}
+            if kind in {"match", "context"}:
+                if kind == "match" and len([m for m in matches if not m.context]) >= max_matches:
+                    truncated = True
+                    break
+                file_path = (data.get("path") or {}).get("text") or ""
+                text = (data.get("lines") or {}).get("text") or ""
+                matches.append(Match(path=file_path, line=int(data.get("line_number") or 0),
+                                     text=text.rstrip("\n").strip()[:200], context=kind == "context"))
+            elif kind == "summary":
+                searched = int(((data.get("stats") or {}).get("searches")) or 0)
+    finally:
+        if truncated:
+            process.kill()
+        try:
+            _, error = process.communicate(timeout=RG_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            error = ""
+    if process.returncode == 2 and not matches and "regex" in (error or "").lower():
+        return None  # Python-only syntax (lookaround, backreferences): use re
+    if truncated:
+        while matches and matches[-1].context:
+            matches.pop()
+    files = {match.path for match in matches}
+    return SearchResult(success=True, matches=matches, files_searched=searched or len(files), truncated=truncated)
+
+
 def search_code(
     pattern: str,
     path: str = ".",
     glob: str | None = None,
     max_matches: int = 100,
     case_sensitive: bool = False,
+    context: int = 0,
 ) -> SearchResult:
     root = Path(path).expanduser().resolve()
     if not root.exists():
@@ -95,6 +170,10 @@ def search_code(
         regex = re.compile(pattern, flags)
     except re.error as e:
         return SearchResult(success=False, error=f"Invalid regex pattern: {e}")
+
+    fast = _rg_search(pattern, root, glob, max_matches, case_sensitive, max(0, min(int(context or 0), 5)))
+    if fast is not None:
+        return fast
 
     matches: list[Match] = []
     files_searched = 0
@@ -135,12 +214,32 @@ def search_code(
     return SearchResult(success=True, matches=matches, files_searched=files_searched, truncated=truncated)
 
 
+def _rg_files(root: Path) -> list[str] | None:
+    executable = shutil.which("rg")
+    if not executable:
+        return None
+    try:
+        completed = subprocess.run([executable, "--files", "--no-require-git", *_rg_excludes()], cwd=root,
+                                   capture_output=True, text=True, timeout=RG_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode not in (0, 1):
+        return None
+    return completed.stdout.splitlines()
+
+
 def find_files(pattern: str, path: str = ".", max_results: int = 200) -> FindFilesResult:
     root = Path(path).expanduser().resolve()
     if not root.exists():
         return FindFilesResult(success=False, error=f"Path does not exist: {path}")
     if not root.is_dir():
         return FindFilesResult(success=False, error=f"Not a directory: {path}")
+
+    listed = _rg_files(root)
+    if listed is not None:
+        hits = sorted(rel for rel in listed
+                      if fnmatch.fnmatch(Path(rel).name, pattern) or fnmatch.fnmatch(rel, pattern))
+        return FindFilesResult(success=True, paths=hits[:max_results], truncated=len(hits) > max_results)
 
     results: list[str] = []
     truncated = False
@@ -164,11 +263,12 @@ def format_search_result(r: SearchResult) -> str:
     for m in r.matches:
         by_file.setdefault(m.path, []).append(m)
 
-    lines = [f"{len(r.matches)} match(es) in {len(by_file)} file(s) (searched {r.files_searched} total):"]
+    count = sum(1 for m in r.matches if not m.context)
+    lines = [f"{count} match(es) in {len(by_file)} file(s) (searched {r.files_searched} total):"]
     for path, ms in by_file.items():
         lines.append(f"\n{path}:")
         for m in ms:
-            lines.append(f"  {m.line}: {m.text}")
+            lines.append(f"  {m.line}{'-' if m.context else ':'} {m.text}")
 
     if r.truncated:
         lines.append("\n(truncated — narrow the pattern or glob for more complete results)")
