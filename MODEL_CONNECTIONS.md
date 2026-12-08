@@ -86,6 +86,52 @@ endpoint. A native Anthropic ID such as `claude-haiku-4-5` uses Anthropic.
 A Claude-branded model can be served by different companies; their keys
 are not interchangeable.
 
+## Remote model on Kaggle
+
+`remote-qwen` serves **Huihui Qwen3.5 9B abliterated** (Q4_K_M GGUF) from a free
+Kaggle GPU session through llama.cpp's OpenAI-compatible server and a Cloudflare
+quick tunnel. The notebook defaults to that model and lists a 4B (closer to a
+3B model) and a Q6_K alternative in its settings cell.
+
+One-time setup:
+
+1. `venv/bin/python scripts/remote_model.py key` creates `REMOTE_QWEN_API_KEY`
+   in `.env` and prints it.
+2. In Kaggle, create a notebook with **File → Import Notebook** from
+   `scripts/kaggle/asrar_remote_qwen.ipynb`. Add a secret named
+   `REMOTE_QWEN_API_KEY` with that value (**Add-ons → Secrets**) and attach it.
+3. Session options: **GPU T4 x2** and **Internet on** (phone-verified account).
+
+Each session:
+
+1. **Run All** in Kaggle. The notebook installs llama.cpp `b12776` (the same
+   release as the local Vulkan runtime) from its official CUDA build, or builds
+   it from source if the prebuilt binary cannot see the GPU. It then downloads
+   the model and starts the server bound to localhost. It refuses to expose the
+   server unless an unauthenticated request gets HTTP 401. Then it opens the tunnel.
+2. Run the printed command locally:
+   `venv/bin/python scripts/remote_model.py url https://<name>.trycloudflare.com`.
+   That stores `REMOTE_QWEN_API_BASE` in `.env`, checks the key and the endpoint,
+   and runs the same connection test as **Models → Test**.
+3. Choose **Qwen3.5 9B Abliterated (Kaggle GPU)** in the model picker. Keep
+   the Kaggle tab open; the last cell restarts a dropped tunnel and prints the
+   new URL. Interrupt it and stop the session when done to save GPU quota.
+
+`REMOTE_QWEN_API_BASE` overrides the placeholder `https://remote-qwen.invalid/v1`
+saved in `config/models.json`, so per-session URLs never change the registry.
+In automatic routing, `remote-qwen` ranks after the local models, so a stopped
+Kaggle session does not delay normal tasks. Raise its priority if you want it
+picked first.
+
+### Small-model profile
+
+A registry entry with `"small_model": true` gets the same agent profile as the
+managed llama.cpp models: the compact system prompt, a reduced tool list, a short
+history, and recovery of tool calls written as text. CPU-specific limits stay
+local-only: 1024 output tokens, long timeouts, and LFM3 sampling. Self-hosted
+small models wait up to 60 seconds for the first streamed token, instead of
+15 seconds for hosted APIs. The flag applies to the whole provider name.
+
 ## Credential changes and Claude diagnosis
 
 Restart the backend once to load this code upgrade. Afterward, each new

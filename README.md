@@ -91,6 +91,14 @@ parallel slot to preserve memory for Asrar and other desktop tasks. If you
 change `LLAMA_HOST` or `LLAMA_PORT`, update the model API bases in Asrar's Models
 settings to match.
 
+### Remote model on a free Kaggle GPU
+
+`remote-qwen` (**Qwen3.5 9B Abliterated (Kaggle GPU)**) runs the same kind of
+abliterated model on Kaggle's free T4 GPUs and reaches Asrār over an
+authenticated HTTPS tunnel. Import `scripts/kaggle/asrar_remote_qwen.ipynb` into
+Kaggle, then use `scripts/remote_model.py` locally. Setup and per-session steps
+are in [Model connections → Remote model on Kaggle](MODEL_CONNECTIONS.md#remote-model-on-kaggle).
+
 The frontend dependencies include the official Codex CLI. After starting Asrār,
 open **Accounts → Sign in with ChatGPT**, finish sign-in in your browser, then
 choose **Use in chat**. Device-code sign-in is also available if your account

@@ -239,6 +239,28 @@
       "validation": {
         "status": "untested"
       }
+    },
+    "remote-qwen": {
+      "id": "remote-qwen",
+      "provider": "remote-qwen",
+      "display_name": "Qwen3.5 9B Abliterated (Kaggle GPU)",
+      "strengths": [
+        "coding",
+        "analysis",
+        "general"
+      ],
+      "context_window": 32768,
+      "api_base": "https://remote-qwen.invalid/v1",
+      "free": true,
+      "priority": 2,
+      "protocol": "openai_compatible",
+      "api_key_env": "REMOTE_QWEN_API_KEY",
+      "enabled": true,
+      "added_at": "2026-12-08T15:40:13.685821",
+      "validation": {
+        "status": "untested"
+      },
+      "small_model": true
     }
   },
   "task_model_map": {
@@ -253,7 +275,8 @@
       "deepseek-coder",
       "openai-gpt-4.1",
       "local-qwen25-coder-7b-abliterated",
-      "local-lfm3-1.7b"
+      "local-lfm3-1.7b",
+      "remote-qwen"
     ],
     "document_work": [
       "groq-code",
@@ -279,7 +302,8 @@
       "claude-haiku",
       "openai-gpt-4.1",
       "local-qwen25-coder-7b-abliterated",
-      "local-lfm3-1.7b"
+      "local-lfm3-1.7b",
+      "remote-qwen"
     ],
     "summarization": [
       "groq-fast",
@@ -295,7 +319,8 @@
       "gemini-flash",
       "openai-gpt-4.1",
       "local-qwen25-coder-7b-abliterated",
-      "local-lfm3-1.7b"
+      "local-lfm3-1.7b",
+      "remote-qwen"
     ]
   }
 }
