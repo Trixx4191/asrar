@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 GROUPS = {
-    "files": {"read_file", "list_dir", "write_file", "edit_file", "create_project"},
+    "files": {"read_file", "list_dir", "write_file", "edit_file", "multi_edit", "apply_patch", "create_project"},
     "code": {"search_code", "find_files", "run_command", "run_tests", "execute_code", "semantic_search"},
     "web": {"web_search", "fetch_page", "download_url"},
     "git": {"git_status", "git_diff", "git_log", "git_commit"},
@@ -12,6 +12,7 @@ GROUPS = {
     "skills": {"list_skills", "use_skill"},
     "mcp": set(),
     "planning": {"update_plan", "rollback_plan"},
+    "agents": {"spawn_agent"},
 }
 DISCOVERY_SCHEMA = {
     "type": "function",
@@ -34,17 +35,17 @@ LOCAL_GENERAL_CODING_TOOLS = {
 LOCAL_SHELL_TOOLS = {"run_command", "pip_install", "npm_install", "discover_tools", "use_skill"}
 
 PROFILES = {
-    "coding": {"files", "code", "planning"},
+    "coding": {"files", "code", "planning", "agents"},
     "document_work": {"files", "planning"},
     "web_research": {"web"},
     "pc_diagnosis": {"system"},
     "shell_automation": {"code", "packages", "planning"},
-    "analysis": {"files", "code"},
+    "analysis": {"files", "code", "agents"},
     "summarization": set(),
     "fast_chat": set(),
     "deep_reasoning": set(),
     "multimodal": {"files"},
-    "general": {"files", "code", "planning"},
+    "general": {"files", "code", "planning", "agents"},
 }
 
 
@@ -57,6 +58,9 @@ class ToolCatalog:
         self._dynamic_schemas: list[dict] = []
         self._dynamic_groups: dict[str, set[str]] = {}
         self.enabled = {"discover_tools", "use_skill"}
+        # Hidden for this task regardless of discovery (plan mode, read-only
+        # mode, subagents). Permission checks still run for any call.
+        self.blocked: set[str] = set()
 
     def configure(self, task_type: str, *, reset: bool = False) -> None:
         if reset:
@@ -85,7 +89,7 @@ class ToolCatalog:
         # Retain catalog order so unchanged menus have a stable cache prefix.
         return [
             schema for schema in [*self._schemas, *self._dynamic_schemas]
-            if schema["function"]["name"] in self.enabled
+            if schema["function"]["name"] in self.enabled and schema["function"]["name"] not in self.blocked
         ]
 
     def add_dynamic_tools(self, category: str, schemas: list[dict]) -> None:
