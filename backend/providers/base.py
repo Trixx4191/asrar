@@ -19,6 +19,9 @@ class Message:
     name: str | None = None
     tool_call_id: str | None = None
     tool_calls: list[dict] | None = None
+    # Provider-native reasoning blocks (e.g. Anthropic thinking with its
+    # signature) that must be returned with the assistant turn they belong to.
+    reasoning: list[dict] | None = None
 
 
 @dataclass
@@ -32,6 +35,9 @@ class ProviderResponse:
     error: str | None = None
     tool_calls: list[dict] = field(default_factory=list)
     finish_reason: str | None = None
+    reasoning: list[dict] | None = None
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass

@@ -218,7 +218,7 @@ READ_ONLY_TOOLS = {
 }
 
 
-async def run_tool_calls(tool_calls: list[dict], call_tool_fn) -> list[str]:
+async def run_tool_calls(tool_calls: list[dict], call_tool_fn, parallel_safe=None) -> list[str]:
     """Execute one turn's tool calls. Consecutive read-only calls run
     concurrently via asyncio.gather; anything else (write_file, edit_file,
     run_command, run_tests, execute_code, create_project, update_plan)
@@ -237,13 +237,14 @@ async def run_tool_calls(tool_calls: list[dict], call_tool_fn) -> list[str]:
     Returns results in the SAME order as tool_calls, regardless of which
     ones ran concurrently, so callers can zip them back to tool_use ids.
     """
+    safe = parallel_safe or (lambda call: call["name"] in READ_ONLY_TOOLS)
     results: list[str | None] = [None] * len(tool_calls)
     i = 0
     while i < len(tool_calls):
-        if tool_calls[i]["name"] in READ_ONLY_TOOLS:
+        if safe(tool_calls[i]):
             batch_start = i
             batch = []
-            while i < len(tool_calls) and tool_calls[i]["name"] in READ_ONLY_TOOLS:
+            while i < len(tool_calls) and safe(tool_calls[i]):
                 batch.append((i, tool_calls[i]))
                 i += 1
             batch_results = await asyncio.gather(

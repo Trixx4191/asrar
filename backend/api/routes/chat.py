@@ -2,6 +2,7 @@
 Route: /chat
 POST /chat        — full response (uses agent loop, returns when done)
 POST /chat/stream — SSE streaming via shared run_task_stream (no duplicated loop)
+POST /chat/steer  — add a message to a running API-runtime task
 POST /chat/approve — human-gated destructive command approval
 """
 
@@ -17,8 +18,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from core.agent import run_task, run_task_stream
-from core import memory
+from core.agent import run_task, run_task_stream, TaskOptions
+from core import memory, steering
 from tools import shell
 
 router = APIRouter()
@@ -38,6 +39,10 @@ class ChatRequest(BaseModel):
     muse_model: str | None = None
     muse_effort: str | None = None
     context_files: list[str] = Field(default_factory=list, max_length=8)
+    # API runtime only: plan without changing anything, or use a different
+    # permission mode for this message than the saved preference.
+    plan_mode: bool = False
+    permission_mode: Literal["read-only", "ask", "workspace-write", "full-access"] | None = None
 
 
 def check_conversation(conversation_id, runtime):
@@ -69,14 +74,16 @@ async def chat(req: ChatRequest):
     conversation_id = req.conversation_id or memory.create_conversation(
         title=memory.auto_title(req.message)
     )
-    history = memory.get_messages(conversation_id)
-    memory.add_message(conversation_id, "user", req.message)
+    history = memory.get_history(conversation_id)
+    user_message_id = memory.add_message(conversation_id, "user", req.message)
 
     result = await run_task(
         user_input=req.message,
         history=history,
         force_model=req.force_model,
         conversation_id=conversation_id,
+        options=TaskOptions(user_message_id=user_message_id, plan_mode=req.plan_mode,
+                            permission_mode=req.permission_mode),
     )
 
     memory.add_message(
@@ -187,8 +194,8 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
                     yield f"data: {json.dumps(event)}\n\n"
             return
 
-        history = memory.get_messages(conversation_id)
-        memory.add_message(conversation_id, "user", req.message)
+        history = memory.get_history(conversation_id)
+        user_message_id = memory.add_message(conversation_id, "user", req.message)
 
         final_text = ""
         final_tool_calls: list = []
@@ -201,6 +208,8 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
                 history=history,
                 force_model=req.force_model,
                 conversation_id=conversation_id,
+                options=TaskOptions(user_message_id=user_message_id if isinstance(user_message_id, int) else None,
+                                    plan_mode=req.plan_mode, permission_mode=req.permission_mode),
             )) as task_events:
                 async for event in task_events:
                     if "error" in event:
@@ -236,3 +245,19 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
     return StreamingResponse(generator(), media_type="text/event-stream", headers={
         "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
     })
+
+
+class SteerRequest(BaseModel):
+    conversation_id: str
+    message: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/steer")
+async def steer(req: SteerRequest):
+    """Queue a message for a running API-runtime task (injected at the next step)."""
+    if not memory.get_conversation(req.conversation_id):
+        raise HTTPException(404, "Conversation not found")
+    if not steering.push(req.conversation_id, req.message):
+        raise HTTPException(409, "No task is running in this chat; send the message normally.")
+    memory.add_message(req.conversation_id, "user", req.message, task_type=memory.STEER_TASK_TYPE)
+    return {"queued": True}

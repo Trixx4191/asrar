@@ -39,6 +39,9 @@ class TaskRuntime:
     permission_mode: str = "full-access"
     depth: int = 0
     subagent_runs: int = 0
+    model_key: str | None = None
+    latest_plan: list | None = None
+    last_reasoning: list | None = None
 
     async def discover_mcp_tools(self) -> None:
         if not self._mcp_started:

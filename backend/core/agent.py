@@ -28,8 +28,10 @@ import itertools
 import re
 from contextlib import aclosing
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from datetime import datetime
+from typing import Any
 
 ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT / "backend" / "core"))
@@ -1349,11 +1351,11 @@ def _to_google_tools(schemas: list[dict]) -> list[dict]:
 # ─────────────────────────────────────────────────────────────
 
 def _provider_messages(messages: list[dict]) -> list[Message]:
-    # Preserve native content blocks and tool ids across every iteration.
+    # Preserve native content blocks, tool ids and reasoning blocks across rounds.
     return [Message(
         role=m.get("role", "user"), content=m.get("content") or "",
         name=m.get("name"), tool_call_id=m.get("tool_call_id"),
-        tool_calls=m.get("tool_calls"),
+        tool_calls=m.get("tool_calls"), reasoning=m.get("reasoning"),
     ) for m in messages]
 
 
@@ -1444,11 +1446,13 @@ async def _llm_call_with_tools(provider, model_id, messages, system, provider_na
     try:
         completion_args = dict(
             messages=_provider_messages(prepared), model_id=model_id,
-            system=system, max_tokens=4096,
+            system=system, max_tokens=_max_output_tokens(state.model) if state and state.model else 4096,
             tools=tools,
         )
         if tool_choice is not None:
             completion_args["tool_choice"] = tool_choice
+        if state and state.provider_options:
+            completion_args.update(state.provider_options)
         response = await provider.complete(**completion_args)
         if model_registry.compact_provider(provider_name) and response.success and not response.tool_calls:
             pseudo_call = _recover_local_text_tool_call(
@@ -1459,6 +1463,7 @@ async def _llm_call_with_tools(provider, model_id, messages, system, provider_na
                 response.tool_calls = [pseudo_call]
         if state:
             state.observe(response)
+            state.last_reasoning = getattr(response, "reasoning", None) or None
     except Exception as exc:
         return f"Provider error: {type(exc).__name__}", []
     finally:
@@ -1556,6 +1561,8 @@ async def _stream_provider(provider, *, messages, system, tool_choice=None, **kw
     stream_args = dict(messages=_provider_messages(prepared), system=system, tools=tools, **kwargs)
     if tool_choice is not None:
         stream_args["tool_choice"] = tool_choice
+    if state and state.provider_options:
+        stream_args.update(state.provider_options)
     stream = provider.stream_complete(**stream_args)
     is_local = model_registry.compact_provider(getattr(provider, "name", ""))
     pending_tokens = []
@@ -1627,6 +1634,7 @@ async def _stream_provider(provider, *, messages, system, tool_choice=None, **kw
                         pending_tokens.clear()
                 if state:
                     state.observe(response)
+                    state.last_reasoning = getattr(response, "reasoning", None) or None
             yield event
     finally:
         await stream.aclose()
@@ -1639,7 +1647,7 @@ def _is_provider_error_text(text: str) -> bool:
 
 
 # ─────────────────────────────────────────────────────────────
-# Agentic loop
+# Agentic loop — one engine for buffered and streaming tasks
 # ─────────────────────────────────────────────────────────────
 
 def _log(entry: dict):
@@ -1648,135 +1656,336 @@ def _log(entry: dict):
         f.write(json.dumps({**entry, "ts": datetime.now().isoformat()}) + "\n")
 
 
-async def _run_task(
-    user_input: str,
-    history: list[Message] | None = None,
-    force_model: str | None = None,
-    conversation_id: str | None = None,
-) -> dict:
-    """
-    Main entry point.
-    Returns: { response, model_used, task_type, routing_reason, tool_calls }
+@dataclass
+class TaskOptions:
+    """Per-request settings beyond the message itself."""
+    workspace: str | None = None
+    permission_mode: str | None = None     # None: the user's saved preference
+    plan_mode: bool = False
+    user_message_id: int | None = None     # links the saved transcript and checkpoints
+    approver: Any = None                   # async (tool, args, summary) -> "allow" | "allow_chat" | "deny"
+    subagent: bool = False
 
-    If conversation_id is given, routing goes through the supervisor:
-    sticky to the same model while a clarifying question is open, fresh
-    classification otherwise. Without a conversation_id, this falls back
-    to plain per-call routing (e.g. for standalone/CLI use).
-    """
-    custom_instructions = load_preferences().instructions.strip()
-    history = history or []
 
-    # 1. Classify + route (hybrid + sticky when conversation exists)
-    hist_for_route = None
-    if history:
-        hist_for_route = [
-            {"role": getattr(m, "role", m.get("role") if isinstance(m, dict) else "user"),
-             "content": getattr(m, "content", m.get("content") if isinstance(m, dict) else "")}
-            for m in history
-        ]
+VERIFY_NUDGE = (
+    "Before you finish: you changed {changed} but haven't verified "
+    "it/them yet. Run run_tests (or execute_code if there's no test "
+    "suite), fix anything that fails, then give your real final "
+    "answer. If there's genuinely no way to verify this, say so "
+    "explicitly instead of skipping it."
+)
+
+PLAN_MODE_PROMPT = """Plan mode is on. Investigate with read-only tools (read, search, list, and read-only
+commands), then reply with a concrete implementation plan: the goal, the files to change and how,
+the order of steps, risks, and how the result will be verified. Do not make any changes; file edits
+and state-changing commands are blocked. The user will review the plan and turn plan mode off to
+have it implemented."""
+
+SUBAGENT_PROMPT = """You are a subagent working for another Asrār agent. Complete the delegated task below
+on your own; nobody will answer questions. Your final message is returned to the parent agent as
+your entire result, so make it a self-contained report: what you found or did, with file paths and
+line numbers, and anything left unresolved. Be concise and factual."""
+
+PERMISSION_PROMPTS = {
+    "read-only": "Read only: file changes are blocked; commands run in a read-only sandbox when available.",
+    "ask": "Ask: file changes and commands each wait for the user's approval.",
+    "workspace-write": "Workspace write: edits inside the workspace are allowed; commands run in a sandbox where only the workspace and /tmp are writable (use escalate=true to request running one outside it).",
+    "full-access": "Full access: tools run without approval.",
+}
+
+
+def _history_dicts(history) -> list[dict]:
+    rows = []
+    for item in history or []:
+        if isinstance(item, dict):
+            rows.append(item)
+            continue
+        row = {"role": getattr(item, "role", "user"), "content": getattr(item, "content", "")}
+        for key in ("name", "tool_call_id", "tool_calls"):
+            value = getattr(item, key, None)
+            if value is not None:
+                row[key] = value
+        rows.append(row)
+    return rows
+
+
+def _route_history(history: list[dict]) -> list[dict] | None:
+    plain = [{"role": m.get("role"), "content": m.get("content")} for m in history
+             if m.get("role") in {"user", "assistant"} and isinstance(m.get("content"), str) and m.get("content")]
+    return plain or None
+
+
+async def _route(user_input: str, force_model: str | None, conversation_id: str | None, history: list[dict]):
+    routing_history = _route_history(history)
     if conversation_id:
         try:
-            decision = await supervisor.decide_route_async(
-                conversation_id, user_input, force_model=force_model, history=hist_for_route
+            return await supervisor.decide_route_async(
+                conversation_id, user_input, force_model=force_model, history=routing_history,
             )
-        except Exception:
-            decision = supervisor.decide_route(conversation_id, user_input, force_model=force_model)
-    else:
-        try:
-            decision = await route_async(user_input, force_model=force_model, history=hist_for_route)
-        except Exception:
-            decision = route(user_input, force_model=force_model)
+        except AttributeError:
+            return supervisor.decide_route(conversation_id, user_input, force_model=force_model)
+    try:
+        return await route_async(user_input, force_model=force_model, history=routing_history)
+    except Exception:
+        return route(user_input, force_model=force_model)
 
+
+_UNUSABLE_STATUSES = {"failed", "timeout", "tool_calling_unverified"}
+
+
+def _apply_pin(decision, conversation_id: str | None, force_model: str | None) -> bool:
+    """Keep the model that already did agentic work in this conversation.
+
+    Switching models mid-task loses provider-specific state and prompt-cache
+    reuse, and different models disagree about half-finished plans. Manual
+    selection always wins; a pinned model that is unavailable is skipped.
+    """
+    if (not conversation_id or force_model or getattr(decision, "sticky", False)
+            or os.getenv("ASRAR_PIN_MODEL", "1") == "0"):
+        return False
+    pinned = memory.get_pinned_model(conversation_id)
+    if not pinned or pinned == decision.selected_model_key:
+        return bool(pinned)
+    try:
+        registry = load_registry()
+        from core.router import get_available_models
+        available = get_available_models(registry)
+    except Exception:
+        return False
+    model = registry.get("models", {}).get(pinned)
+    if not model or pinned not in available or model.get("validation", {}).get("status") in _UNUSABLE_STATUSES:
+        return False
+    chain = [decision.selected_model_key, *list(decision.fallback_chain or [])]
+    decision.fallback_chain = [key for key in dict.fromkeys(chain) if key != pinned]
+    decision.selected_model_key = pinned
+    decision.selected_model = model
+    decision.reason = f"Kept {model.get('display_name', pinned)} for this conversation. {decision.reason}"
+    return True
+
+
+def _environment_prompt(mode: str, options: TaskOptions, sandbox_ok: bool) -> str:
+    root = workspace.current()
+    lines = [
+        "# Environment",
+        f"Workspace: {root}",
+        f"Platform: {sys.platform}; shell: bash",
+        f"Date: {datetime.now():%Y-%m-%d}",
+        f"Permission mode: {permissions.MODE_LABELS.get(mode, mode)}. {PERMISSION_PROMPTS.get(mode, '')}",
+    ]
+    if mode in {"read-only", "workspace-write"} and not sandbox_ok:
+        lines.append("The command sandbox (bubblewrap) is unavailable, so commands need the user's approval.")
+    try:
+        if (root / ".git").exists():
+            lines.append("The workspace is a git repository.")
+    except OSError:
+        pass
+    text = "\n".join(lines)
+    project = instructions.load(root)
+    if project:
+        text += "\n\n" + project
+    if options.plan_mode:
+        text += "\n\n" + PLAN_MODE_PROMPT
+    if options.subagent:
+        text += "\n\n" + SUBAGENT_PROMPT
+    return text
+
+
+def _blocked_tools(mode: str, options: TaskOptions, sandbox_ok: bool) -> set[str]:
+    """Tools hidden from the menu because the mode would refuse them anyway."""
+    blocked = set()
+    if mode == "read-only":
+        blocked |= permissions.WRITE_TOOLS
+        blocked |= permissions.EXEC_TOOLS - (permissions.SANDBOXABLE if sandbox_ok else set())
+    if options.subagent:
+        blocked |= {"spawn_agent", "update_plan", "rollback_plan"}
+    return blocked
+
+
+def _summarizer(provider, model: dict):
+    """Compaction summaries come from the task's own model."""
+    if not callable(getattr(provider, "complete", None)):
+        return None
+
+    async def summarize(prompt: str, system: str) -> str | None:
+        response = await asyncio.wait_for(provider.complete(
+            messages=[Message(role="user", content=prompt)], model_id=model["id"],
+            system=system, max_tokens=3000,
+        ), timeout=120)
+        state = runtime_mgr.current()
+        if state:
+            state.observe(response)
+        return response.content if getattr(response, "success", False) else None
+    return summarize
+
+
+def _assistant_message(text: str, tool_calls: list[dict]) -> dict:
+    message = {
+        "role": "assistant",
+        "content": text or "",
+        "tool_calls": [{
+            "id": tc["id"],
+            "type": "function",
+            "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])},
+            "thought_signature": tc.get("thought_signature"),
+        } for tc in tool_calls],
+    }
     state = runtime_mgr.current()
-    _configure_task_tools(
-        state, decision.task_type, decision.selected_model.get("provider", ""),
-    )
+    reasoning = getattr(state, "last_reasoning", None) if state else None
+    if reasoning:
+        message["reasoning"] = reasoning
+        state.last_reasoning = None
+    return message
+
+
+def _decision_text(decision: str) -> str:
+    return {"allow": "allowed", "allow_chat": "allowed for this chat", "deny": "denied"}.get(decision, decision)
+
+
+async def _run_subagent(args: dict, conversation_id: str | None) -> str:
+    parent = runtime_mgr.current()
+    if parent is None:
+        return "Error: subagents need an active task."
+    if parent.depth >= 1:
+        return "Error: subagents cannot start further subagents."
+    task = str(args.get("task") or "").strip()
+    if not task:
+        return "Error: spawn_agent needs a task."
+    mode = "worker" if args.get("mode") == "worker" else "explore"
+    sub_mode = "read-only" if mode == "explore" or parent.permission_mode in {"read-only", "ask"} else parent.permission_mode
+    model_key = getattr(parent, "model_key", None)
+    options = TaskOptions(workspace=str(workspace.current()), permission_mode=sub_mode, subagent=True)
+    with runtime_mgr.task_scope(TOOL_SCHEMAS, depth=parent.depth + 1, permission_mode=sub_mode) as child:
+        try:
+            result = await _run_task(task, [], model_key, None, options=options)
+        finally:
+            await child.close()
+            await bash_session.close_sessions(f"task-{id(child)}")
+    parent.absorb(child)
+    tools_used = [call["tool"] for call in result.get("tool_calls", [])]
+    summary = f"{len(tools_used)} tool call{'s' if len(tools_used) != 1 else ''}"
+    if tools_used:
+        summary += ": " + ", ".join(dict.fromkeys(tools_used))
+    status = "incomplete" if result.get("incomplete") else "finished"
+    label = args.get("description") or mode
+    return f"Subagent ({label}) {status} after {summary}.\n\n{result.get('response', '')}"
+
+
+async def _agent_events(
+    user_input: str,
+    history: list | None = None,
+    force_model: str | None = None,
+    conversation_id: str | None = None,
+    *,
+    streaming: bool = True,
+    options: TaskOptions | None = None,
+):
+    """The agent loop. Yields UI events; buffered callers keep only the last.
+
+      {"meta": True, "model", "provider", "task_type", "reason", ...}
+      {"notice": "..."}                      context compaction and similar
+      {"token": "..."}                       streamed answer text
+      {"tool_start": name, "tool_call_id", "args"}
+      {"question_required": True, "runtime": "api", "kind": "approval", ...}
+      {"approval_resolved": True, "action_id", "decision"}
+      {"checkpoint": {...}}                  workspace snapshot before the first change
+      {"tool_result": name, "tool_call_id", "preview", "success"}
+      {"diff": True, "path", "unified_diff"}
+      {"plan": [...]}                        update_plan
+      {"steer": True, "messages": [...]}     user messages injected mid-run
+      {"nudge": True, "files": [...]}
+      {"done": True, "response", "tool_calls", ...} or {"error": "..."}
+    """
+    options = options or TaskOptions()
+    started_at = time.perf_counter()
+    first_token_ms = None
+    preferences = load_preferences()
+    custom_instructions = preferences.instructions.strip()
+    history = _history_dicts(history)
+    state = runtime_mgr.current()
+
+    try:
+        decision = await _route(user_input, force_model, conversation_id, history)
+    except Exception as error:
+        yield {"error": f"Routing failed: {error}"}
+        return
+    pinned = _apply_pin(decision, conversation_id, force_model)
+    routing_ms = round((time.perf_counter() - started_at) * 1000, 2)
+
+    mode = "read-only" if options.plan_mode else (options.permission_mode or getattr(preferences, "permission_mode", "full-access"))
+    if mode not in permissions.MODE_LABELS:
+        mode = "full-access"
+    sandbox_ok = mode in {"read-only", "workspace-write"} and sandbox.available()
+    if state is not None:
+        state.permission_mode = mode
+        state.conversation_id = conversation_id
+    environment = _environment_prompt(mode, options, sandbox_ok)
+    blocked = _blocked_tools(mode, options, sandbox_ok)
+
+    _configure_task_tools(state, decision.task_type, decision.selected_model.get("provider", ""))
     system_prompt, requested_skills = _candidate_system_prompt(
         decision.selected_model.get("provider", ""), user_input, custom_instructions,
     )
     if conversation_id:
         for skill_name in requested_skills:
             memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
-    compact = await context_mgr.compact_history(history, conversation_id=conversation_id)
-    compact_messages = list(compact.messages)
     registry = load_registry()
-    candidate_keys = [decision.selected_model_key] + decision.fallback_chain
-    final_text = ""
-    all_tool_calls: list[dict] = []
+    candidate_keys = [decision.selected_model_key] + list(decision.fallback_chain or [])
     last_error = None
-    success = False
     raced_attempts: set[str] = set()
     raced_results: dict[str, tuple] = {}
 
-
-    # Speculative race for fast_chat: fire top-2 models, first good answer wins
+    # Optional speculative race for buffered quick answers: the first good
+    # answer from the top two models wins (ASRAR_SPECULATIVE_RACE=1).
     if (
-        os.getenv("ASRAR_SPECULATIVE_RACE", "0") == "1"
+        not streaming
+        and os.getenv("ASRAR_SPECULATIVE_RACE", "0") == "1"
         and decision.task_type in ("fast_chat", "summarization")
         and not force_model
         and len(candidate_keys) >= 2
-        and conversation_id is None  # keep streaming path sequential for event ordering
+        and conversation_id is None
     ):
-        race_keys = candidate_keys[:2]
-        race_fns = []
-        race_meta = []
-        for mk in race_keys:
-            model = registry["models"].get(mk)
+        race_fns, race_meta = [], []
+        for key in candidate_keys[:2]:
+            model = registry["models"].get(key)
             if not model:
                 continue
             try:
-                prov = get_provider(model["provider"], model=model)
+                candidate = get_provider(model["provider"], model=model)
             except Exception:
                 continue
-            if not prov.is_available() or not orchestrator.is_available(model["provider"]):
+            if not candidate.is_available() or not orchestrator.is_available(model["provider"]):
                 continue
-            msgs = list(compact_messages)
-            msgs.append({"role": "user", "content": user_input})
+            race_messages = [*history, {"role": "user", "content": user_input}]
 
-            def _make(key=mk, p=prov, mid=model["id"], pn=model["provider"], ms=msgs):
+            def _make(key=key, provider=candidate, model_id=model["id"], provider_name=model["provider"], messages=race_messages):
                 async def _call():
                     raced_attempts.add(key)
                     try:
-                        result = await _llm_call_with_tools(p, mid, ms, system_prompt, pn)
+                        result = await _llm_call_with_tools(provider, model_id, messages, system_prompt, provider_name)
                     except Exception as exc:
                         result = (f"Provider error: {type(exc).__name__}", [])
                     raced_results[key] = result
                     return result
                 return _call
             race_fns.append(_make())
-            race_meta.append((mk, model))
-
+            race_meta.append((key, model))
         if len(race_fns) >= 2:
             race_winner_key = None
             try:
-                idx, result = await orchestrator.race_models(race_fns, timeout=20.0)
-                text, tool_calls = result
+                index, (text, tool_calls) = await orchestrator.race_models(race_fns, timeout=20.0)
                 if not _is_provider_error_text(text) and (text or tool_calls):
-                    race_winner_key = race_meta[idx][0]
+                    race_winner_key = race_meta[index][0]
                 if text and not _is_provider_error_text(text) and not tool_calls:
-                    mk, model = race_meta[idx]
+                    key, model = race_meta[index]
                     orchestrator.record_success(model["provider"])
-                    decision.selected_model = model
-                    decision.selected_model_key = mk
                     decision.reason += f" [raced top-{len(race_fns)}; winner={model['display_name']}]"
-                    if conversation_id:
-                        supervisor.after_response(
-                            conversation_id, mk, model, decision.task_type, text, []
-                        )
-                    return {
-                        "response": text,
-                        "model_used": model["display_name"],
-                        "task_type": decision.task_type,
-                        "routing_reason": decision.reason,
-                        "tool_calls": [],
-                    }
+                    yield {"done": True, "response": text, "model_used": model["display_name"],
+                           "task_type": decision.task_type, "routing_reason": decision.reason,
+                           "tool_calls": [], "incomplete": False}
+                    return
             except Exception as exc:
                 last_error = f"Speculative requests did not complete: {type(exc).__name__}"
-
-            # Reuse completed responses containing tools. Failed or cancelled
-            # candidates have already spent their initial request budget; only
-            # untried candidates may receive a fresh initial request below.
-            useful_race_keys = set()
+            useful = set()
             for key, raced_model in race_meta:
                 if key not in raced_attempts:
                     continue
@@ -1784,169 +1993,291 @@ async def _run_task(
                 if response is not None:
                     text, tool_calls = response
                     if not _is_provider_error_text(text) and (text or tool_calls):
-                        useful_race_keys.add(key)
+                        useful.add(key)
                         continue
                     last_error = f"{raced_model['display_name']}: {text or 'empty response'}"
                     if _is_provider_error_text(text):
                         orchestrator.record_failure(raced_model["provider"])
-            candidate_keys = [key for key in candidate_keys
-                              if key not in raced_attempts or key in useful_race_keys]
+            candidate_keys = [key for key in candidate_keys if key not in raced_attempts or key in useful]
             if race_winner_key in candidate_keys:
                 candidate_keys.remove(race_winner_key)
                 candidate_keys.insert(0, race_winner_key)
 
+    steerable = bool(conversation_id) and not options.subagent
+    checkpoint = None
+    checkpoint_taken = False
+    compaction_notice_sent = False
+
     for model_key in candidate_keys:
-        model = registry["models"].get(model_key)
+        model = registry.get("models", {}).get(model_key)
         if not model:
             continue
-        candidate_system_prompt = system_prompt if model_key == decision.selected_model_key else None
-        _configure_task_tools(state, decision.task_type, model.get("provider", ""), reset=True)
         try:
-            provider = get_provider(model["provider"], model=model)
+            provider = get_provider(model.get("provider", ""), model=model)
         except Exception:
             continue
         if not provider.is_available():
             continue
-        if model_key not in raced_results and not orchestrator.is_available(model["provider"]):
+        provider_name = model.get("provider", "")
+        if model_key not in raced_results and not orchestrator.is_available(provider_name):
             last_error = f"{model['display_name']}: provider circuit open (too many recent failures)"
             continue
-        if candidate_system_prompt is None:
-            candidate_system_prompt, _ = _candidate_system_prompt(
-                model.get("provider", ""), user_input, custom_instructions,
-            )
 
-        attempt_messages = (
-            _local_context_history(compact_messages)
-            if model_registry.compact_provider(model.get("provider", "")) else list(compact_messages)
+        if model_key == decision.selected_model_key:
+            candidate_system_prompt, candidate_skills = system_prompt, requested_skills
+        else:
+            candidate_system_prompt, candidate_skills = _candidate_system_prompt(
+                provider_name, user_input, custom_instructions,
+            )
+        candidate_system_prompt = candidate_system_prompt + "\n\n" + environment
+        _configure_task_tools(state, decision.task_type, provider_name, reset=True)
+        compact_model = model_registry.compact_provider(provider_name)
+        budget = context_mgr.budget_for_model(model)
+        context_mgr.set_budget(budget)
+        if state is not None:
+            state.catalog.blocked = set(blocked)
+            state.model = model
+            state.model_key = model_key
+            state.provider_options = _provider_options(model)
+
+        # Earlier turns: full transcripts, summarized when they outgrow the budget.
+        compacted = await context_mgr.compact_transcript(
+            history, budget=budget, conversation_id=conversation_id,
+            summarizer=_summarizer(provider, model) if conversation_id else None,
         )
-        attempt_messages.append({"role": "user", "content": user_input})
+        prior = compacted.messages
+        if compacted.truncated and not compaction_notice_sent:
+            compaction_notice_sent = True
+            source = "a model-written" if compacted.source == "model" else "a"
+            yield {"notice": f"Context compacted: {compacted.compacted_messages} earlier messages were replaced by {source} summary to fit {model['display_name']}'s context window.",
+                   "compaction": {"messages": compacted.compacted_messages, "source": compacted.source}}
+        messages: list[dict] = _local_context_history(prior) if compact_model else list(prior)
+        messages.append({"role": "user", "content": user_input})
+        turn_start = len(messages) - 1
         attempt_tool_calls: list[dict] = []
         attempt_text = ""
         attempt_failed = False
         attempt_incomplete = False
         progress = ToolProgressGuard()
 
+        yield {
+            "meta": True,
+            "model": model["display_name"],
+            "provider": provider_name,
+            "task_type": decision.task_type,
+            "reason": decision.reason,
+            "sticky": getattr(decision, "sticky", False),
+            "pinned": pinned and model_key == decision.selected_model_key,
+            "classification_source": getattr(decision, "classification_source", "keyword"),
+            "skills_loaded": candidate_skills,
+            "routing_ms": routing_ms,
+            "confidence": getattr(decision, "confidence", None),
+            "permission_mode": mode,
+            "plan_mode": options.plan_mode,
+            "workspace": str(workspace.current()),
+        }
+
         max_rounds = _max_tool_rounds()
         for iteration in _tool_rounds(max_rounds):
-            if iteration == 0 and model_key in raced_results:
-                text, tool_calls = raced_results.pop(model_key)
-            else:
-                text, tool_calls = await orchestrator.call_with_retry(
-                    lambda: _llm_call_with_tools(
-                        provider=provider,
-                        model_id=model["id"],
-                        messages=attempt_messages,
-                        system=candidate_system_prompt,
-                        provider_name=model["provider"],
-                        **_tool_choice_kwargs(
-                            decision.task_type, iteration,
-                            explicit_intent=getattr(decision, "explicit_intent", False),
-                            sticky=getattr(decision, "sticky", False),
-                        ),
-                    ),
-                    on_retry=lambda attempt, delay, err: _log({
-                        "retry": True, "model": model["display_name"],
-                        "attempt": attempt + 1, "delay": delay, "error": err[:200],
-                    }),
-                )
+            if steerable and iteration:
+                queued = steering.take(conversation_id)
+                if queued:
+                    messages.append(steering.as_user_message(queued))
+                    yield {"steer": True, "messages": queued}
 
-            if _is_provider_error_text(text) and not tool_calls:
-                last_error = f"{model['display_name']}: {text}"
+            text = ""
+            tool_calls: list[dict] = []
+            choice = _tool_choice_kwargs(
+                decision.task_type, iteration,
+                explicit_intent=getattr(decision, "explicit_intent", False),
+                sticky=getattr(decision, "sticky", False),
+            )
+            use_stream = streaming and hasattr(provider, "stream_complete") and getattr(
+                getattr(provider, "capabilities", None), "streaming", True
+            )
+            try:
+                if iteration == 0 and model_key in raced_results:
+                    text, tool_calls = raced_results.pop(model_key)
+                elif use_stream:
+                    def native_stream(**kwargs):
+                        return _stream_provider(provider, **kwargs)
+                    request_stream = orchestrator.stream_with_retry(
+                        native_stream,
+                        # Self-hosted small models (e.g. a Kaggle GPU tunnel) can
+                        # spend longer in prompt prefill than hosted APIs.
+                        first_event_timeout=60 if compact_model else _first_event_timeout(messages),
+                        idle_timeout=45 if compact_model else 90,
+                        messages=messages, model_id=model["id"], system=candidate_system_prompt,
+                        max_tokens=_max_output_tokens(model), **choice,
+                    )
+                    async with aclosing(request_stream) as provider_events:
+                        async for event in provider_events:
+                            kind = event.get("type")
+                            if kind == "token":
+                                token = event.get("text") or ""
+                                text += token
+                                if token:
+                                    if first_token_ms is None:
+                                        first_token_ms = round((time.perf_counter() - started_at) * 1000, 2)
+                                        yield {"timing": True, "routing_ms": routing_ms, "time_to_first_token_ms": first_token_ms}
+                                    yield {"token": token}
+                            elif kind == "done":
+                                response = event.get("response")
+                                if response is not None:
+                                    if not getattr(response, "success", True):
+                                        error = getattr(response, "error", None) or "stream failed"
+                                        last_error = f"{model['display_name']}: {error}"
+                                        attempt_failed = True
+                                        orchestrator.record_failure(provider_name)
+                                        break
+                                    text = response.content or text
+                                    tool_calls = list(response.tool_calls or [])
+                else:
+                    text, tool_calls = await orchestrator.call_with_retry(
+                        lambda: _llm_call_with_tools(
+                            provider=provider,
+                            model_id=model["id"],
+                            messages=messages,
+                            system=candidate_system_prompt,
+                            provider_name=provider_name,
+                            **choice,
+                        ),
+                        on_retry=lambda attempt, delay, err: _log({
+                            "retry": True, "model": model["display_name"],
+                            "attempt": attempt + 1, "delay": delay, "error": str(err)[:200],
+                        }),
+                    )
+                    if _is_provider_error_text(text) and not tool_calls:
+                        last_error = f"{model['display_name']}: {text}"
+                        attempt_failed = True
+                        orchestrator.record_failure(provider_name)
+                    elif streaming and text:
+                        if first_token_ms is None:
+                            first_token_ms = round((time.perf_counter() - started_at) * 1000, 2)
+                        for index in range(0, len(text), 12):
+                            yield {"token": text[index:index + 12]}
+            except Exception as error:
+                last_error = f"{model['display_name']}: {error}"
                 attempt_failed = True
-                orchestrator.record_failure(model["provider"])
+                orchestrator.record_failure(provider_name)
+            if attempt_failed:
                 break
 
             if not tool_calls:
                 if conversation_id and (not max_rounds or iteration < max_rounds - 1):
-                    vstate = memory.get_verification_state(conversation_id)
-                    if vstate["dirty"] and not vstate["nudged"]:
+                    verification = memory.get_verification_state(conversation_id)
+                    if verification["dirty"] and not verification["nudged"] and not options.plan_mode:
                         memory.set_nudged(conversation_id)
-                        _log({"verification_nudge": True, "dirty_files": vstate["dirty_files"]})
-                        attempt_messages.append({"role": "assistant", "content": text or ""})
-                        changed = ", ".join(vstate["dirty_files"][:5]) or "the file(s) you changed"
-                        attempt_messages.append({
-                            "role": "user",
-                            "content": (
-                                f"Before you finish: you changed {changed} but haven't verified "
-                                "it/them yet. Run run_tests (or execute_code if there's no test "
-                                "suite), fix anything that fails, then give your real final "
-                                "answer. If there's genuinely no way to verify this, say so "
-                                "explicitly instead of skipping it."
-                            ),
-                        })
+                        _log({"verification_nudge": True, "dirty_files": verification["dirty_files"]})
+                        yield {"nudge": True, "files": verification["dirty_files"][:5]}
+                        messages.append({"role": "assistant", "content": text or ""})
+                        changed = ", ".join(verification["dirty_files"][:5]) or "the file(s) you changed"
+                        messages.append({"role": "user", "content": VERIFY_NUDGE.format(changed=changed)})
                         continue
-                attempt_text = text
+                if steerable and (not max_rounds or iteration < max_rounds - 1):
+                    queued = steering.take(conversation_id)
+                    if queued:
+                        messages.append({"role": "assistant", "content": text or ""})
+                        messages.append(steering.as_user_message(queued))
+                        yield {"steer": True, "messages": queued}
+                        continue
+                attempt_text = text or ""
                 break
 
-            if model["provider"] == "anthropic":
-                asst_content = []
-                if text:
-                    asst_content.append({"type": "text", "text": text})
-                for tc in tool_calls:
-                    asst_content.append({
-                        "type": "tool_use",
-                        "id": tc["id"],
-                        "name": tc["name"],
-                        "input": tc["args"],
-                    })
-                attempt_messages.append({"role": "assistant", "content": asst_content})
-            else:
-                attempt_messages.append({
-                    "role": "assistant",
-                    "content": text or "",
-                    "tool_calls": [
-                        {
-                            "id": tc["id"],
-                            "type": "function",
-                            "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])},
-                            "thought_signature": tc.get("thought_signature"),
-                        }
-                        for tc in tool_calls
-                    ],
-                })
+            messages.append(_assistant_message(text, tool_calls))
+            for tc in tool_calls:
+                yield {"tool_start": tc["name"], "tool_call_id": tc["id"], "args": tc["args"]}
 
-            tool_results = await orchestrator.run_tool_calls(
-                tool_calls,
-                lambda name, args, idx: _call_tool(name, args, conversation_id=conversation_id),
-            )
+            # Permission checks happen before anything runs; approvals are
+            # requested one at a time, in call order.
+            verdicts: dict[int, permissions.Decision] = {}
+            for index, tc in enumerate(tool_calls):
+                call_args = tc["args"] if isinstance(tc["args"], dict) else {}
+                verdict = permissions.decide(mode, tc["name"], call_args,
+                                             conversation_id=conversation_id, sandbox_available=sandbox_ok)
+                if verdict.sandbox and call_args.get("escalate"):
+                    verdict = permissions.Decision("ask", permissions.describe(tc["name"], call_args) + " (outside the sandbox)")
+                if verdict.action == "ask":
+                    answer = "deny"
+                    detail = json.dumps(tc["args"], ensure_ascii=False, indent=2)[:4000]
+                    if streaming and conversation_id and not options.subagent:
+                        action_id, future = approvals.request(conversation_id, tc["name"])
+                        yield approvals.question_event(action_id, tc["name"], verdict.reason, detail, mode)
+                        try:
+                            answer = await future
+                        finally:
+                            approvals.discard(action_id)
+                        yield {"approval_resolved": True, "action_id": action_id, "decision": answer}
+                    elif options.approver is not None:
+                        try:
+                            answer = await options.approver(tc["name"], tc["args"], verdict.reason)
+                        except Exception:
+                            answer = "deny"
+                    if conversation_id:
+                        memory.log_event(conversation_id, "approval", {"tool": tc["name"], "decision": answer})
+                    if answer == "allow_chat":
+                        permissions.grant_for_chat(conversation_id, tc["name"])
+                    if answer in {"allow", "allow_chat"}:
+                        verdict = permissions.Decision("allow", _decision_text(answer))
+                    else:
+                        reason = ("The user denied this action." if streaming and conversation_id
+                                  else "It needs the user's approval, which is not available for this task.")
+                        verdict = permissions.Decision("deny", f"{reason} Do not retry it unchanged; adjust the plan or explain what is blocked.")
+                verdicts[index] = verdict
 
-            for tc, result in zip(tool_calls, tool_results):
-                logger.info(f"Tool call: {tc['name']}({tc['args']})")
-                tool_success = not any(m in result.lower() for m in _TOOL_FAILURE_MARKERS)
+            # One workspace snapshot per turn, before its first change.
+            if (conversation_id and not checkpoint_taken and getattr(preferences, "checkpoints", True)
+                    and not options.subagent
+                    and any(verdicts[i].action == "allow" and permissions.tool_class(tc["name"]) != permissions.READ
+                            for i, tc in enumerate(tool_calls))):
+                checkpoint_taken = True
+                label = f"Before: {user_input.strip().splitlines()[0][:80] if user_input.strip() else 'agent turn'}"
+                try:
+                    checkpoint = await asyncio.to_thread(
+                        checkpoints.snapshot, conversation_id, str(workspace.current()), label, options.user_message_id,
+                    )
+                except Exception:
+                    logger.warning("checkpoint failed", exc_info=True)
+                    checkpoint = None
+                if checkpoint is not None:
+                    yield {"checkpoint": {"id": checkpoint.id, "label": checkpoint.label,
+                                          "workspace": checkpoint.workspace, "created_at": checkpoint.created_at}}
+
+            diffs_by_index: dict[int, list[dict]] = {}
+
+            async def _run_one(name, args, index):
+                verdict = verdicts.get(index) or permissions.Decision("allow")
+                if verdict.action != "allow":
+                    return f"⛔ Not run: {verdict.reason}"
+                token = _sandbox_var.set(
+                    sandbox.SandboxSpec(verdict.sandbox, str(workspace.current()),
+                                        network=getattr(preferences, "command_network", True))
+                    if verdict.sandbox else None
+                )
+                try:
+                    result = await _call_tool(name, args, conversation_id=conversation_id)
+                finally:
+                    _sandbox_var.reset(token)
+                found = get_last_diffs()
+                if found:
+                    diffs_by_index[index] = found
+                return result
+
+            tool_results = await orchestrator.run_tool_calls(tool_calls, _run_one, parallel_safe=_parallel_safe)
+
+            for index, (tc, result) in enumerate(zip(tool_calls, tool_results)):
+                tool_success = not any(marker in result.lower() for marker in _TOOL_FAILURE_MARKERS)
                 attempt_tool_calls.append({
-                    "tool": tc["name"],
-                    "args": tc["args"],
-                    "result": result[:500],
-                    "success": tool_success,
+                    "tool": tc["name"], "args": tc["args"], "result": result[:500], "success": tool_success,
                 })
-                _log({
-                    "tool": tc["name"],
-                    "args": {k: str(v)[:100] for k, v in tc["args"].items()},
-                    "result_preview": result[:200],
-                })
-
-                if model["provider"] == "anthropic":
-                    attempt_messages.append({
-                        "role": "user",
-                        "content": [{
-                            "type": "tool_result",
-                            "tool_use_id": tc["id"],
-                            "content": result,
-                        }],
-                    })
-                elif model["provider"] == "google":
-                    attempt_messages.append({
-                        "role": "tool",
-                        "name": tc["name"],
-                        "content": result,
-                    })
-                else:
-                    attempt_messages.append({
-                        "role": "tool",
-                        "tool_call_id": tc["id"],
-                        "name": tc["name"],
-                        "content": result,
-                    })
+                _log({"tool": tc["name"], "args": {k: str(v)[:100] for k, v in tc["args"].items()},
+                      "result_preview": result[:200]})
+                yield {"tool_result": tc["name"], "tool_call_id": tc["id"], "preview": result[:300], "success": tool_success}
+                for diff in diffs_by_index.get(index, []):
+                    yield {"diff": True, "path": workspace.display(diff["path"]), "unified_diff": diff["diff"]}
+                if tc["name"] == "update_plan" and state is not None and getattr(state, "latest_plan", None) is not None:
+                    yield {"plan": state.latest_plan}
+                messages.append({"role": "tool", "tool_call_id": tc["id"], "name": tc["name"], "content": result})
 
             if _stalled_tool_round(progress, tool_calls, tool_results):
                 attempt_text = STALLED_TOOL_RESPONSE
@@ -1958,517 +2289,206 @@ async def _run_task(
             attempt_incomplete = True
 
         if attempt_failed:
-            if any(call["tool"] not in orchestrator.READ_ONLY_TOOLS
-                   and call["tool"] not in {"update_plan", "rollback_plan"}
-                   for call in attempt_tool_calls):
-                return {
-                    "response": "❌ Provider failed after executing tools. Work is incomplete; "
-                                "automatic replay was stopped to avoid repeating side effects. " + str(last_error),
-                    "model_used": model["display_name"], "task_type": decision.task_type,
-                    "routing_reason": decision.reason, "tool_calls": attempt_tool_calls,
-                    "incomplete": True,
-                }
-            continue
-
-        if not attempt_text:
-            attempt_text = "No final answer was returned; this task is incomplete."
-            attempt_incomplete = True
-        if conversation_id and memory.get_verification_state(conversation_id)["dirty"]:
-            attempt_text += "\n\nVerification is still outstanding for changed code; this work is not verified."
-            attempt_incomplete = True
-
-        success = True
-        orchestrator.record_success(model["provider"])
-        final_text = attempt_text
-        all_tool_calls = attempt_tool_calls
-        if model_key != candidate_keys[0]:
-            decision.reason += f" Fallbacked to '{model['display_name']}' after an earlier model failed."
-        decision.selected_model = model
-        decision.selected_model_key = model_key
-        break
-
-    if not success:
-        return {
-            "response": f"❌ All selected models failed: {last_error or 'no available models could complete the request.'}",
-            "model_used": None,
-            "task_type": decision.task_type,
-            "routing_reason": decision.reason,
-            "tool_calls": [],
-            "incomplete": True,
-        }
-
-    _log({
-        "task": user_input[:120],
-        "task_type": decision.task_type,
-        "model": decision.selected_model["display_name"],
-        "tools": [t["tool"] for t in all_tool_calls],
-    })
-
-    if conversation_id:
-        supervisor.after_response(
-            conversation_id,
-            decision.selected_model_key,
-            decision.selected_model,
-            decision.task_type,
-            final_text,
-            all_tool_calls,
-        )
-
-    return {
-        "response": final_text,
-        "model_used": decision.selected_model["display_name"],
-        "task_type": decision.task_type,
-        "routing_reason": decision.reason,
-        "tool_calls": all_tool_calls,
-        "incomplete": attempt_incomplete,
-    }
-
-
-
-# ─────────────────────────────────────────────────────────────
-# Streaming agent loop — single source of truth for /chat/stream
-# Yields event dicts; chat.py only serializes them to SSE.
-# ─────────────────────────────────────────────────────────────
-
-async def _run_task_stream(
-    user_input: str,
-    history: list | None = None,
-    force_model: str | None = None,
-    conversation_id: str | None = None,
-):
-    """
-    Async generator of agent events:
-      {"meta": True, "model", "provider", "task_type", "reason", "sticky", ...}
-      {"token": "..."}
-      {"tool_start": name, "args": {...}}
-      {"tool_result": name, "preview": "...", "success": bool}
-      {"diff": True, "path": "...", "unified_diff": "..."}
-      {"nudge": True, "files": [...]}
-      {"done": True, "tool_calls": [...], "response": "..."}
-      {"error": "..."}
-    """
-    started_at = time.perf_counter()
-    first_token_ms = None
-    custom_instructions = load_preferences().instructions.strip()
-    history = history or []
-    hist_dicts = []
-    for m in history:
-        if isinstance(m, dict):
-            hist_dicts.append(m)
-        else:
-            hist_dicts.append({"role": getattr(m, "role", "user"), "content": getattr(m, "content", "")})
-
-    # Route (prefer hybrid async when conversation exists)
-    try:
-        if conversation_id:
-            try:
-                decision = await supervisor.decide_route_async(
-                    conversation_id, user_input, force_model=force_model, history=hist_dicts
-                )
-            except AttributeError:
-                decision = supervisor.decide_route(conversation_id, user_input, force_model=force_model)
-        else:
-            try:
-                decision = await route_async(user_input, force_model=force_model, history=hist_dicts)
-            except Exception:
-                decision = route(user_input, force_model=force_model)
-    except Exception as e:
-        yield {"error": f"Routing failed: {e}"}
-        return
-
-    routing_ms = round((time.perf_counter() - started_at) * 1000, 2)
-    state = runtime_mgr.current()
-    _configure_task_tools(
-        state, decision.task_type, decision.selected_model.get("provider", ""),
-    )
-    system_prompt, requested_skills = _candidate_system_prompt(
-        decision.selected_model.get("provider", ""), user_input, custom_instructions,
-    )
-    if conversation_id:
-        for skill_name in requested_skills:
-            memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
-    compact = await context_mgr.compact_history(history, conversation_id=conversation_id)
-    compact_messages = list(compact.messages)
-    registry = load_registry()
-    candidate_keys = [decision.selected_model_key] + list(decision.fallback_chain or [])
-    all_tool_calls: list[dict] = []
-    last_error = None
-    success = False
-    final_text = ""
-    chosen_model = None
-    chosen_model_key = None
-    provider = None
-    provider_name = None
-    model_id = None
-
-    for model_key in candidate_keys:
-        model = registry.get("models", {}).get(model_key)
-        if not model:
-            continue
-        try:
-            candidate_provider = get_provider(model.get("provider", ""), model=model)
-        except Exception:
-            continue
-        if not candidate_provider.is_available():
-            continue
-        if not orchestrator.is_available(model.get("provider", "")):
-            last_error = f"{model['display_name']}: provider circuit open"
-            continue
-
-        if model_key == decision.selected_model_key:
-            candidate_system_prompt, candidate_requested_skills = system_prompt, requested_skills
-        else:
-            candidate_system_prompt, candidate_requested_skills = _candidate_system_prompt(
-                model.get("provider", ""), user_input, custom_instructions,
-            )
-        _configure_task_tools(state, decision.task_type, model.get("provider", ""), reset=True)
-        provider = candidate_provider
-        chosen_model = model
-        chosen_model_key = model_key
-        provider_name = model["provider"]
-        model_id = model["id"]
-
-        messages: list[dict] = (
-            _local_context_history(compact_messages)
-            if model_registry.compact_provider(provider_name) else list(compact_messages)
-        )
-        messages.append({"role": "user", "content": user_input})
-        attempt_tool_calls: list[dict] = []
-        attempt_text = ""
-        attempt_failed = False
-        attempt_incomplete = False
-        progress = ToolProgressGuard()
-
-        # Emit meta once we pick a working candidate (may update on fallback)
-        yield {
-            "meta": True,
-            "model": model["display_name"],
-            "provider": provider_name,
-            "task_type": decision.task_type,
-            "reason": decision.reason,
-            "sticky": getattr(decision, "sticky", False),
-            "classification_source": getattr(decision, "classification_source", "keyword"),
-            "skills_loaded": candidate_requested_skills,
-            "routing_ms": routing_ms,
-            "confidence": getattr(decision, "confidence", None),
-        }
-
-        max_rounds = _max_tool_rounds()
-        for iteration in _tool_rounds(max_rounds):
-            text = ""
-            tool_calls: list[dict] = []
-
-            # Prefer true streaming via provider.stream_complete when available
-            use_stream = hasattr(provider, "stream_complete") and getattr(
-                getattr(provider, "capabilities", None), "streaming", True
-            )
-
-            try:
-                if use_stream:
-                    # True streaming for any provider with stream_complete
-                    def native_stream(**kwargs):
-                        return _stream_provider(provider, **kwargs)
-                    tool_choice_kwargs = _tool_choice_kwargs(
-                        decision.task_type, iteration,
-                        explicit_intent=getattr(decision, "explicit_intent", False),
-                        sticky=getattr(decision, "sticky", False),
-                    )
-                    stream_kwargs = dict(
-                        messages=messages,
-                        model_id=model_id,
-                        system=candidate_system_prompt,
-                        max_tokens=4096,
-                    )
-                    stream_kwargs.update(tool_choice_kwargs)
-                    request_stream = orchestrator.stream_with_retry(native_stream,
-                        # Self-hosted small models (e.g. a Kaggle GPU tunnel) can
-                        # spend longer in prompt prefill than hosted APIs.
-                        first_event_timeout=60 if model_registry.compact_provider(provider_name) else 15,
-                        idle_timeout=45,
-                        **stream_kwargs,
-                    )
-                    async with aclosing(request_stream) as provider_events:
-                        async for event in provider_events:
-                            et = event.get("type")
-                            if et == "token":
-                                tok = event.get("text") or ""
-                                text += tok
-                                if tok:
-                                    if first_token_ms is None:
-                                        first_token_ms = round((time.perf_counter() - started_at) * 1000, 2)
-                                        yield {"timing": True, "routing_ms": routing_ms, "time_to_first_token_ms": first_token_ms}
-                                    yield {"token": tok}
-                            elif et == "done":
-                                resp = event.get("response")
-                                if resp is not None:
-                                    if not getattr(resp, "success", True):
-                                        err = getattr(resp, "error", None) or "stream failed"
-                                        last_error = f"{model['display_name']}: {err}"
-                                        attempt_failed = True
-                                        orchestrator.record_failure(provider_name)
-                                        break
-                                    text = resp.content or text
-                                    tool_calls = list(resp.tool_calls or [])
-                    if attempt_failed:
-                        break
-                else:
-                    # Buffered call (Anthropic/Google or no stream_complete), then emit tokens
-                    async def _one_call():
-                        return await _llm_call_with_tools(
-                            provider=provider,
-                            model_id=model_id,
-                            messages=messages,
-                            system=candidate_system_prompt,
-                            provider_name=provider_name,
-                            **_tool_choice_kwargs(
-                                decision.task_type, iteration,
-                                explicit_intent=getattr(decision, "explicit_intent", False),
-                                sticky=getattr(decision, "sticky", False),
-                            ),
-                        )
-
-                    text, tool_calls = await orchestrator.call_with_retry(
-                        _one_call,
-                        on_retry=lambda attempt, delay, err: _log({
-                            "retry": True, "model": model["display_name"],
-                            "attempt": attempt + 1, "delay": delay, "error": str(err)[:200],
-                        }),
-                    )
-                    if _is_provider_error_text(text) and not tool_calls:
-                        last_error = f"{model['display_name']}: {text}"
-                        attempt_failed = True
-                        orchestrator.record_failure(provider_name)
-                        break
-                    # Emit collected text as tokens for UI smoothness
-                    chunk = 12
-                    for i in range(0, len(text or ""), chunk):
-                        yield {"token": text[i : i + chunk]}
-            except Exception as e:
-                last_error = f"{model['display_name']}: {e}"
-                attempt_failed = True
-                orchestrator.record_failure(provider_name)
-                break
-
-            if attempt_failed:
-                break
-
-            if not tool_calls:
-                if conversation_id and (not max_rounds or iteration < max_rounds - 1):
-                    vstate = memory.get_verification_state(conversation_id)
-                    if vstate["dirty"] and not vstate["nudged"]:
-                        memory.set_nudged(conversation_id)
-                        _log({"verification_nudge": True, "dirty_files": vstate["dirty_files"]})
-                        yield {"nudge": True, "files": vstate["dirty_files"][:5]}
-                        messages.append({"role": "assistant", "content": text or ""})
-                        changed = ", ".join(vstate["dirty_files"][:5]) or "the file(s) you changed"
-                        messages.append({
-                            "role": "user",
-                            "content": (
-                                f"Before you finish: you changed {changed} but haven't verified "
-                                "it/them yet. Run run_tests (or execute_code if there's no test "
-                                "suite), fix anything that fails, then give your real final "
-                                "answer. If there's genuinely no way to verify this, say so "
-                                "explicitly instead of skipping it."
-                            ),
-                        })
-                        continue
-                attempt_text = text or ""
-                break
-
-            # Append assistant turn
-            if provider_name == "anthropic":
-                asst_content = []
-                if text:
-                    asst_content.append({"type": "text", "text": text})
-                for tc in tool_calls:
-                    asst_content.append({
-                        "type": "tool_use",
-                        "id": tc["id"],
-                        "name": tc["name"],
-                        "input": tc["args"],
-                    })
-                messages.append({"role": "assistant", "content": asst_content})
-            else:
-                messages.append({
-                    "role": "assistant",
-                    "content": text or "",
-                    "tool_calls": [
-                        {
-                            "id": tc["id"],
-                            "type": "function",
-                            "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])},
-                            "thought_signature": tc.get("thought_signature"),
-                        }
-                        for tc in tool_calls
-                    ],
-                })
-
-            for tc in tool_calls:
-                yield {"tool_start": tc["name"], "tool_call_id": tc["id"], "args": tc["args"]}
-
-            diffs_by_index: dict[int, dict] = {}
-
-            async def _run_one(name, args, idx):
-                r = await _call_tool(name, args, conversation_id=conversation_id)
-                d = get_last_diff()
-                if d:
-                    diffs_by_index[idx] = d
-                return r
-
-            tool_results = await orchestrator.run_tool_calls(tool_calls, _run_one)
-
-            for i, (tc, result) in enumerate(zip(tool_calls, tool_results)):
-                tool_success = not any(m in result.lower() for m in _TOOL_FAILURE_MARKERS)
-                attempt_tool_calls.append({
-                    "tool": tc["name"],
-                    "args": tc["args"],
-                    "result": result[:500],
-                    "success": tool_success,
-                })
-                yield {
-                    "tool_result": tc["name"],
-                    "tool_call_id": tc["id"],
-                    "preview": result[:300],
-                    "success": tool_success,
-                }
-
-                diff = diffs_by_index.get(i)
-                if diff:
-                    yield {
-                        "diff": True,
-                        "path": diff["path"],
-                        "unified_diff": diff["diff"],
-                    }
-
-                if provider_name == "anthropic":
-                    messages.append({
-                        "role": "user",
-                        "content": [{
-                            "type": "tool_result",
-                            "tool_use_id": tc["id"],
-                            "content": result,
-                        }],
-                    })
-                elif provider_name == "google":
-                    messages.append({
-                        "role": "tool",
-                        "name": tc["name"],
-                        "content": result,
-                    })
-                else:
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": tc["id"],
-                        "name": tc["name"],
-                        "content": result,
-                    })
-
-            if _stalled_tool_round(progress, tool_calls, tool_results):
-                attempt_text = STALLED_TOOL_RESPONSE
-                attempt_incomplete = True
-                _log({"tool_loop_stopped": True, "model": model["display_name"], "iteration": iteration + 1, "stream": True})
-                break
-        else:
-            attempt_text = _round_limit_response(max_rounds)
-            attempt_incomplete = True
-
-        if attempt_failed:
-            if any(call["tool"] not in orchestrator.READ_ONLY_TOOLS
-                   and call["tool"] not in {"update_plan", "rollback_plan"}
-                   for call in attempt_tool_calls):
+            if any(_mutating(call) for call in attempt_tool_calls):
                 yield {
                     "done": True, "incomplete": True,
                     "response": "❌ Provider failed after executing tools. Work is incomplete; "
                                 "automatic replay was stopped to avoid repeating side effects. " + str(last_error),
                     "model_used": model["display_name"], "task_type": decision.task_type,
                     "routing_reason": decision.reason, "tool_calls": attempt_tool_calls,
+                    "checkpoint": checkpoint.id if checkpoint else None,
                 }
+                _save_turn(conversation_id, options, messages[turn_start:])
                 return
             continue
 
         if not attempt_text:
             attempt_text = "No final answer was returned; this task is incomplete."
             attempt_incomplete = True
-        if conversation_id and memory.get_verification_state(conversation_id)["dirty"]:
+        if conversation_id and memory.get_verification_state(conversation_id)["dirty"] and not options.plan_mode:
             attempt_text += "\n\nVerification is still outstanding for changed code; this work is not verified."
             attempt_incomplete = True
 
-        success = True
         orchestrator.record_success(provider_name)
-        final_text = attempt_text
-        all_tool_calls = attempt_tool_calls
         if model_key != candidate_keys[0]:
             decision.reason += f" Fallbacked to '{model['display_name']}' after an earlier model failed."
         decision.selected_model = model
         decision.selected_model_key = model_key
-        break
-
-    if not success:
+        messages.append({"role": "assistant", "content": attempt_text})
+        _save_turn(conversation_id, options, messages[turn_start:])
+        if conversation_id:
+            supervisor.after_response(conversation_id, model_key, model, decision.task_type,
+                                      attempt_text, attempt_tool_calls)
+            if attempt_tool_calls and not options.subagent:
+                memory.set_pinned_model(conversation_id, model_key)
+        total_ms = round((time.perf_counter() - started_at) * 1000, 2)
+        _log({
+            "task": user_input[:120], "task_type": decision.task_type, "model": model["display_name"],
+            "tools": [t["tool"] for t in attempt_tool_calls], "stream": streaming,
+            "routing_ms": routing_ms, "time_to_first_token_ms": first_token_ms, "total_ms": total_ms,
+        })
         yield {
-            "error": f"No available provider/model. Last error: {last_error}",
+            "done": True,
+            "timings": {"routing_ms": routing_ms, "time_to_first_token_ms": first_token_ms, "total_ms": total_ms},
+            "tool_calls": attempt_tool_calls,
+            "response": attempt_text,
+            "model_used": model["display_name"],
+            "model_key": model_key,
+            "task_type": decision.task_type,
+            "routing_reason": decision.reason,
+            "incomplete": attempt_incomplete,
+            "checkpoint": checkpoint.id if checkpoint else None,
+            "permission_mode": mode,
         }
         return
 
-    if conversation_id:
-        supervisor.after_response(
-            conversation_id,
-            decision.selected_model_key,
-            decision.selected_model,
-            decision.task_type,
-            final_text,
-            all_tool_calls,
-        )
-
-    _log({
-        "task": user_input[:120],
-        "task_type": decision.task_type,
-        "model": decision.selected_model["display_name"],
-        "tools": [t["tool"] for t in all_tool_calls],
-        "stream": True,
-        "routing_ms": routing_ms,
-        "time_to_first_token_ms": first_token_ms,
-        "total_ms": round((time.perf_counter() - started_at) * 1000, 2),
-    })
-
-    yield {
-        "done": True,
-        "timings": {"routing_ms": routing_ms, "time_to_first_token_ms": first_token_ms,
-                    "total_ms": round((time.perf_counter() - started_at) * 1000, 2)},
-        "tool_calls": all_tool_calls,
-        "response": final_text,
-        "model_used": decision.selected_model["display_name"],
-        "task_type": decision.task_type,
-        "routing_reason": decision.reason,
-        "incomplete": attempt_incomplete,
-    }
+    yield {"error": f"No available provider/model. Last error: {last_error}",
+           "routing_reason": decision.reason, "task_type": decision.task_type}
 
 
-async def run_task(user_input, history=None, force_model=None, conversation_id=None) -> dict:
-    """Run a buffered task with isolated tool discovery and usage accounting."""
-    with runtime_mgr.task_scope(TOOL_SCHEMAS) as state:
+DEFAULT_MAX_OUTPUT_TOKENS = 4096
+PROVIDER_OUTPUT_TOKENS = {"anthropic": 16000, "google": 16000, "openai": 16000}
+
+
+def _max_output_tokens(model: dict) -> int:
+    """Reply limit: the registry's max_output_tokens, else a per-provider default."""
+    try:
+        configured = int(model.get("max_output_tokens") or 0)
+    except (TypeError, ValueError):
+        configured = 0
+    if configured > 0:
+        return configured
+    protocol = model.get("protocol") or model.get("provider", "")
+    return PROVIDER_OUTPUT_TOKENS.get(protocol, PROVIDER_OUTPUT_TOKENS.get(model.get("provider", ""), DEFAULT_MAX_OUTPUT_TOKENS))
+
+
+def _provider_options(model: dict) -> dict:
+    """Extra request settings from the registry (only those that are set)."""
+    options = {}
+    effort = str(model.get("reasoning_effort") or "").strip().lower()
+    if effort:
+        options["reasoning_effort"] = effort
+    return options
+
+
+def _first_event_timeout(messages: list[dict]) -> float:
+    """Large prompts take longer to prefill; never retry a slow but healthy request early."""
+    return float(min(120, 30 + context_mgr.context_chars(messages) // 16000))
+
+
+def _mutating(call: dict) -> bool:
+    if call["tool"] == "spawn_agent":
+        return isinstance(call.get("args"), dict) and call["args"].get("mode") == "worker"
+    return permissions.tool_class(call["tool"]) != permissions.READ
+
+
+def _save_turn(conversation_id: str | None, options: TaskOptions, turn: list[dict]) -> None:
+    if conversation_id and options.user_message_id and not options.subagent:
         try:
-            result = await _run_task(user_input, history, force_model, conversation_id)
+            memory.save_transcript(conversation_id, options.user_message_id, turn)
+        except Exception:
+            logger.warning("could not save the turn transcript", exc_info=True)
+
+
+def _parallel_safe(call: dict) -> bool:
+    if call["name"] == "spawn_agent":
+        args = call.get("args") if isinstance(call.get("args"), dict) else {}
+        return args.get("mode", "explore") != "worker"
+    return call["name"] in orchestrator.READ_ONLY_TOOLS
+
+
+async def _run_task_stream(
+    user_input: str,
+    history: list | None = None,
+    force_model: str | None = None,
+    conversation_id: str | None = None,
+    options: TaskOptions | None = None,
+):
+    """Streaming agent events for /chat/stream (see ``_agent_events``)."""
+    async with aclosing(_agent_events(user_input, history, force_model, conversation_id,
+                                      streaming=True, options=options)) as events:
+        async for event in events:
+            yield event
+
+
+async def _run_task(
+    user_input: str,
+    history: list[Message] | None = None,
+    force_model: str | None = None,
+    conversation_id: str | None = None,
+    options: TaskOptions | None = None,
+) -> dict:
+    """Buffered run: { response, model_used, task_type, routing_reason, tool_calls, incomplete }."""
+    final = None
+    async with aclosing(_agent_events(user_input, history, force_model, conversation_id,
+                                      streaming=False, options=options)) as events:
+        async for event in events:
+            if event.get("done") or event.get("error"):
+                final = event
+    if final is None or final.get("error"):
+        error = (final or {}).get("error", "")
+        last = error.split("Last error: ", 1)[1] if "Last error: " in error else error
+        if last in {"", "None"}:
+            last = "no available models could complete the request."
+        return {
+            "response": f"❌ All selected models failed: {last}",
+            "model_used": None,
+            "task_type": (final or {}).get("task_type", "general"),
+            "routing_reason": (final or {}).get("routing_reason", ""),
+            "tool_calls": [],
+            "incomplete": True,
+        }
+    return {key: value for key, value in final.items() if key not in {"done", "timings", "permission_mode"}}
+
+
+async def run_task(user_input, history=None, force_model=None, conversation_id=None, *,
+                   options: TaskOptions | None = None) -> dict:
+    """Run a buffered task with isolated tool discovery and usage accounting."""
+    options = options or TaskOptions()
+    with runtime_mgr.task_scope(TOOL_SCHEMAS) as state, workspace.scope(options.workspace or load_preferences().workspace):
+        if conversation_id and not options.subagent:
+            steering.begin(conversation_id)
+        try:
+            result = await _run_task(user_input, history, force_model, conversation_id, options=options)
             result["usage"] = state.summary()
             if conversation_id:
                 memory.log_event(conversation_id, "runtime_usage", result["usage"])
             return result
         finally:
+            if conversation_id and not options.subagent:
+                steering.end(conversation_id)
             await state.close()
+            await bash_session.close_sessions(f"task-{id(state)}")
 
 
-async def run_task_stream(user_input, history=None, force_model=None, conversation_id=None):
+async def run_task_stream(user_input, history=None, force_model=None, conversation_id=None, *,
+                          options: TaskOptions | None = None):
     """Run a streaming task with the same request policy as buffered tasks."""
-    with runtime_mgr.task_scope(TOOL_SCHEMAS) as state:
-        stream = _run_task_stream(user_input, history, force_model, conversation_id)
+    options = options or TaskOptions()
+    with runtime_mgr.task_scope(TOOL_SCHEMAS) as state, workspace.scope(options.workspace or load_preferences().workspace):
+        steering_open = bool(conversation_id)
+        if steering_open:
+            steering.begin(conversation_id)
+        stream = _run_task_stream(user_input, history, force_model, conversation_id, options)
         try:
             async for event in stream:
                 if event.get("done") or event.get("error"):
                     event = {**event, "usage": state.summary()}
                     if conversation_id:
                         memory.log_event(conversation_id, "runtime_usage", event["usage"])
+                    if steering_open:
+                        steering_open = False
+                        late = steering.end(conversation_id)
+                        if late:
+                            event["unsent_steering"] = late
                 yield event
         finally:
             try:
                 await stream.aclose()
             finally:
+                if steering_open:
+                    steering.end(conversation_id)
+                for action_id in approvals.pending_for(conversation_id or ""):
+                    approvals.discard(action_id)
                 await state.close()
+                await bash_session.close_sessions(f"task-{id(state)}")
