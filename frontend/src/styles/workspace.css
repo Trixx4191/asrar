@@ -343,3 +343,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .permission-modes .check-row { margin-top: 12px; }
 .chat-notice .chat-notice-action { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 .chat-notice .chat-notice-action:disabled { opacity: .45; cursor: default; }
+
+/* The settings body scrolls; its sections must keep their height instead of flex-shrinking
+   (collapsible groups clip their overflow, so shrinking hid them entirely). */
+.settings-page .panel-body > * { flex-shrink: 0; }
