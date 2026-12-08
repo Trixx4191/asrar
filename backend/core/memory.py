@@ -841,3 +841,8 @@ def list_checkpoints(conversation_id: str) -> list[dict]:
 def mark_checkpoint_restored(checkpoint_id: int) -> None:
     with _conn() as c:
         c.execute("UPDATE checkpoints SET restored_at = ? WHERE id = ?", (_now(), checkpoint_id))
+
+
+def clear_checkpoint_restored(checkpoint_id: int) -> None:
+    with _conn() as c:
+        c.execute("UPDATE checkpoints SET restored_at = NULL WHERE id = ?", (checkpoint_id,))

@@ -297,7 +297,7 @@ function restoreSummary(result) {
   const parts = [];
   if (reverted) parts.push(`${reverted} file${reverted === 1 ? "" : "s"} put back`);
   if (removed) parts.push(`${removed} new file${removed === 1 ? "" : "s"} removed`);
-  return `Restored: ${parts.join(", ")}. Your files from just before the restore were snapshotted too.`;
+  return `Restored: ${parts.join(", ")}.`;
 }
 
 // Normalize a tool_calls entry from the DB (key "tool") into the shape
@@ -328,6 +328,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
   const [hasCheckpoints, setHasCheckpoints] = useState(false);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [lastRestore, setLastRestore] = useState(null); // { checkpointId, undoCheckpoint } for "Undo restore"
   const stickToBottom = useRef(true);
   const [search, setSearch] = useState("");
   const chatsMenuRef = useRef(null);
@@ -406,6 +407,8 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
       setPendingApprovals([]);
       setStatusError("");
       setNotice("");
+      setLastRestore(null);
+    setLastRestore(null);
       const mapped = (conv.messages || []).map(m => ({
         id: m.id,
         role: m.role,
@@ -463,6 +466,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
     setPendingApprovals([]);
     setStatusError("");
     setNotice("");
+    setLastRestore(null);
     setHasCheckpoints(false);
     setInput("");
     setContextFiles([]);
@@ -513,6 +517,7 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
     setLastPrompt(text);
     setStatusError("");
     setNotice("");
+    setLastRestore(null);
     turnRuntime.current = runtime;
     stickToBottom.current = true;
     const attached = runtime !== "api" ? contextFiles : [];
@@ -798,20 +803,38 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
     finally { setDecisionBusy(false); }
   }
 
-  function markRestored(checkpointId) {
+  function markRestored(checkpointId, restored = true) {
     setMessages(previous => previous.map(m => m.checkpoint?.id === checkpointId
-      ? { ...m, checkpoint: { ...m.checkpoint, restored: true } } : m));
+      ? { ...m, checkpoint: { ...m.checkpoint, restored } } : m));
+  }
+
+  function showRestore(result) {
+    markRestored(result.restored);
+    setNotice(restoreSummary(result));
+    setLastRestore(result.undo_checkpoint ? { checkpointId: result.restored, undoCheckpoint: result.undo_checkpoint } : null);
+  }
+
+  async function undoRestore() {
+    const cid = conversationIdRef.current;
+    if (!cid || !lastRestore || loading || restoreBusy) return;
+    setRestoreBusy(true); setStatusError("");
+    try {
+      await api(`/conversations/${cid}/checkpoints/${lastRestore.undoCheckpoint}/restore`, { method: "POST" });
+      markRestored(lastRestore.checkpointId, false);
+      setHasCheckpoints(true);
+      setLastRestore(null);
+      setNotice("Restore undone: the files are back to how they were just before it.");
+    } catch (e) { setStatusError(e.message); }
+    finally { setRestoreBusy(false); }
   }
 
   async function restoreCheckpoint(checkpoint) {
     const cid = conversationIdRef.current;
     if (!cid || loading || restoreBusy) return;
-    if (!confirm("Put the workspace files back the way they were before this turn?\n\nFiles from later turns are restored too. Your current files are snapshotted first, so you can still get them back.")) return;
+    if (!confirm("Put the workspace files back the way they were before this turn?\n\nThis also undoes file changes made after it. You can undo the restore afterwards.")) return;
     setRestoreBusy(true); setStatusError("");
     try {
-      const result = await api(`/conversations/${cid}/checkpoints/${checkpoint.id}/restore`, { method: "POST" });
-      markRestored(checkpoint.id);
-      setNotice(restoreSummary(result));
+      showRestore(await api(`/conversations/${cid}/checkpoints/${checkpoint.id}/restore`, { method: "POST" }));
     } catch (e) { setStatusError(e.message); }
     finally { setRestoreBusy(false); }
   }
@@ -819,12 +842,10 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
   async function undoLastChange() {
     const cid = conversationIdRef.current;
     if (!cid || loading || restoreBusy) return;
-    if (!confirm("Undo the agent's latest file changes in this chat?\n\nYour current files are snapshotted first.")) return;
+    if (!confirm("Undo the agent's latest file changes in this chat?\n\nYou can undo the restore afterwards.")) return;
     setRestoreBusy(true); setStatusError("");
     try {
-      const result = await api(`/conversations/${cid}/undo`, { method: "POST" });
-      markRestored(result.restored);
-      setNotice(restoreSummary(result));
+      showRestore(await api(`/conversations/${cid}/undo`, { method: "POST" }));
     } catch (e) {
       if (/nothing to undo/i.test(e.message)) { setHasCheckpoints(false); setNotice(e.message + "."); }
       else setStatusError(e.message);
@@ -933,7 +954,9 @@ export default function Chat({ forceModel, models = [], onForceModelChange, onMo
         {pendingApprovals[0]?.kind === "approval"
           ? <ApprovalBanner key={pendingApprovals[0].action_id} pending={pendingApprovals[0]} onAnswer={answerQuestions} busy={decisionBusy} />
           : pendingApprovals[0]?.questions && <QuestionBanner key={pendingApprovals[0].action_id} pending={pendingApprovals[0]} onAnswer={answerQuestions} busy={decisionBusy} />}
-        {notice && <div className="notice chat-notice" role="status"><span>{notice}</span><button aria-label="Dismiss" onClick={() => setNotice("")}>✕</button></div>}
+        {notice && <div className="notice chat-notice" role="status"><span>{notice}</span>
+          {lastRestore && <button className="chat-notice-action" disabled={loading || restoreBusy} onClick={undoRestore}>Undo restore</button>}
+          <button aria-label="Dismiss" onClick={() => { setNotice(""); setLastRestore(null); }}>✕</button></div>}
         {statusError && (!loading || pendingApprovals.length > 0) && <div className="chat-error" role="alert"><span>{statusError}</span>{lastPrompt && !loading && <button onClick={() => { setInput(lastPrompt); setStatusError(""); }}>Edit & retry prompt</button>}</div>}
 
         <div className="chat-input-area">

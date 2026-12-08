@@ -341,3 +341,5 @@ progress::-moz-progress-bar { background: var(--accent); }
 .permission-modes { border: 0; padding: 0; margin: 18px 0 0; }
 .permission-modes legend { padding: 0; margin-bottom: 2px; }
 .permission-modes .check-row { margin-top: 12px; }
+.chat-notice .chat-notice-action { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.chat-notice .chat-notice-action:disabled { opacity: .45; cursor: default; }

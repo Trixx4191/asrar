@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import threading
 import time
@@ -60,6 +61,11 @@ _too_large: set[str] = set()
 
 class CheckpointError(RuntimeError):
     pass
+
+
+# Label of the snapshot taken just before a restore; restoring it undoes that restore.
+SAFETY_LABEL = "Before restoring checkpoint {id}"
+_SAFETY_LABEL_RE = re.compile(r"^Before restoring checkpoint (\d+)$")
 
 
 def enabled() -> bool:
@@ -204,6 +210,11 @@ def restore(checkpoint: dict) -> dict:
         # HEAD stays on the safety snapshot, so every checkpoint stays reachable.
         _git(repo, workspace, "read-tree", target)
     safety_id = memory.add_checkpoint(checkpoint["conversation_id"], workspace, safety,
-                                      f"Before restoring checkpoint {checkpoint['id']}", None)
+                                      SAFETY_LABEL.format(id=checkpoint["id"]), None)
     memory.mark_checkpoint_restored(checkpoint["id"])
-    return {"restored": checkpoint["id"], "removed": added, "reverted": changed, "undo_checkpoint": safety_id}
+    # Restoring a pre-restore snapshot undoes that restore: its checkpoint can be restored (or undone) again.
+    undone = _SAFETY_LABEL_RE.match(checkpoint.get("label") or "") if checkpoint.get("user_message_id") is None else None
+    if undone:
+        memory.clear_checkpoint_restored(int(undone.group(1)))
+    return {"restored": checkpoint["id"], "removed": added, "reverted": changed, "undo_checkpoint": safety_id,
+            "undid_restore_of": int(undone.group(1)) if undone else None}
