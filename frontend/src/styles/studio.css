@@ -268,6 +268,28 @@
   font-size: 11px;
 }
 
+/* Native dropdown lists cannot be translucent. The theme's base colors are
+   transparent so the wallpaper shows through, and a transparent option
+   background renders as a white popup that hides the dark theme's light text.
+   Give every dropdown list solid, theme-matched colors. */
+.app-shell {
+  --menu-bg: #1c1e24;
+  --menu-text: #f0eee9;
+  --menu-muted: #8a8c94;
+}
+:root[data-theme="light"] .app-shell {
+  --menu-bg: #fffefa;
+  --menu-text: #252722;
+  --menu-muted: #8d9088;
+}
+.app-shell select { color-scheme: dark; }
+:root[data-theme="light"] .app-shell select { color-scheme: light; }
+.app-shell select :is(option, optgroup) {
+  background-color: var(--menu-bg);
+  color: var(--menu-text);
+}
+.app-shell select option:disabled { color: var(--menu-muted); }
+
 .app-shell .access-chip {
   min-height: 36px;
   padding: 8px 12px;
