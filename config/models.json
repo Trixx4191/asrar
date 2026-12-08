@@ -258,7 +258,10 @@
       "enabled": true,
       "added_at": "2026-12-08T15:40:13.685821",
       "validation": {
-        "status": "untested"
+        "status": "ready",
+        "ready": true,
+        "message": "Authentication, model completion, and streamed tool-result round trip passed",
+        "tested_at": "2026-12-08T16:27:20.548917"
       },
       "small_model": true
     }
