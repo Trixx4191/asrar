@@ -32,6 +32,13 @@ class TaskRuntime:
     tool_schema_chars: int = 0
     model_ms: float = 0.0
     started_at: float = field(default_factory=time.perf_counter)
+    # Per-task execution settings read by tool dispatch and provider calls.
+    conversation_id: str | None = None
+    model: dict | None = None
+    provider_options: dict = field(default_factory=dict)
+    permission_mode: str = "full-access"
+    depth: int = 0
+    subagent_runs: int = 0
 
     async def discover_mcp_tools(self) -> None:
         if not self._mcp_started:
@@ -79,6 +86,18 @@ class TaskRuntime:
         if incoming or outgoing:
             self.reported_usage_requests += 1
 
+    def absorb(self, other: "TaskRuntime") -> None:
+        """Add a finished subagent's usage to this task's totals."""
+        self.model_requests += other.model_requests
+        self.input_tokens += other.input_tokens
+        self.output_tokens += other.output_tokens
+        self.reported_usage_requests += other.reported_usage_requests
+        self.estimated_input_tokens += other.estimated_input_tokens
+        self.context_chars_saved += other.context_chars_saved
+        self.tool_schema_chars += other.tool_schema_chars
+        self.model_ms += other.model_ms
+        self.subagent_runs += 1 + other.subagent_runs
+
     def summary(self) -> dict:
         return {
             "model_requests": self.model_requests,
@@ -96,6 +115,7 @@ class TaskRuntime:
             "mcp_servers": sum(item.get("status") == "connected" for item in self.mcp_status),
             "model_ms": round(self.model_ms, 2),
             "total_ms": round((time.perf_counter() - self.started_at) * 1000, 2),
+            "subagent_runs": self.subagent_runs,
         }
 
 
@@ -107,10 +127,12 @@ def current() -> TaskRuntime | None:
 
 
 @contextmanager
-def task_scope(schemas):
-    state = TaskRuntime(ToolCatalog(schemas))
+def task_scope(schemas, **settings):
+    state = TaskRuntime(ToolCatalog(schemas), **settings)
     token = _current.set(state)
+    budget_token = context_mgr._budget.set(None)
     try:
         yield state
     finally:
+        context_mgr._budget.reset(budget_token)
         _current.reset(token)

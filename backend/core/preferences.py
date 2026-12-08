@@ -12,6 +12,14 @@ ROOT = Path(__file__).resolve().parents[2]
 PREFERENCES_PATH = ROOT / "data" / "preferences.json"
 _lock = RLock()
 
+# API-runtime permission modes, from most to least restricted:
+#   read-only        no file changes; commands only in a read-only sandbox
+#   ask              file changes and commands each need the user's approval
+#   workspace-write  edits inside the workspace; commands sandboxed to it
+#   full-access      no gates (Asrar's original behaviour, the default)
+PermissionMode = Literal["read-only", "ask", "workspace-write", "full-access"]
+PERMISSION_MODES = ("read-only", "ask", "workspace-write", "full-access")
+
 
 class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -26,6 +34,9 @@ class Preferences(BaseModel):
     muse_model: str | None = Field(default=None, max_length=160)
     muse_effort: str | None = Field(default=None, max_length=30)
     access_mode: Literal["read-only", "workspace-write"] = "workspace-write"
+    permission_mode: PermissionMode = "full-access"
+    command_network: bool = True
+    checkpoints: bool = True
     network_access: bool = True
     web_search: Literal["disabled", "cached", "live"] = "live"
     instructions: str = Field(default="", max_length=12000)
