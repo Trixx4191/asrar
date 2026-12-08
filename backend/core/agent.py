@@ -1111,13 +1111,14 @@ def _configure_task_tools(state, task_type: str, provider_name: str, *, reset: b
     """Keep simple local chat lean while exposing coding tools for general project requests."""
     if not state:
         return
-    if provider_name == "local-llama" and task_type == "shell_automation":
+    compact = model_registry.compact_provider(provider_name)
+    if compact and task_type == "shell_automation":
         state.catalog.configure_local_shell(reset=reset)
         return
-    if provider_name == "local-llama" and task_type == "general":
+    if compact and task_type == "general":
         state.catalog.configure_local_general(reset=reset)
         return
-    if provider_name == "local-llama" and task_type in {
+    if compact and task_type in {
         "fast_chat", "deep_reasoning", "summarization",
     }:
         state.catalog.configure("summarization", reset=reset)
@@ -1159,7 +1160,7 @@ def _tool_choice_system(system: str, tool_choice: str | None) -> str:
 
 
 def _candidate_system_prompt(provider_name: str, user_input: str, custom_instructions: str) -> tuple[str, list[str]]:
-    is_local = provider_name == "local-llama"
+    is_local = model_registry.compact_provider(provider_name)
     skill_context, requested_skills = skill_catalog.prompt_context(
         user_input, max_chars=160 if is_local else 8000,
     )
@@ -1194,7 +1195,7 @@ async def _llm_call_with_tools(provider, model_id, messages, system, provider_na
         if tool_choice is not None:
             completion_args["tool_choice"] = tool_choice
         response = await provider.complete(**completion_args)
-        if provider_name == "local-llama" and response.success and not response.tool_calls:
+        if model_registry.compact_provider(provider_name) and response.success and not response.tool_calls:
             pseudo_call = _recover_local_text_tool_call(
                 response.content or "", tools, force_tool_call=tool_choice == "required",
             )
@@ -1301,7 +1302,7 @@ async def _stream_provider(provider, *, messages, system, tool_choice=None, **kw
     if tool_choice is not None:
         stream_args["tool_choice"] = tool_choice
     stream = provider.stream_complete(**stream_args)
-    is_local = getattr(provider, "name", "") == "local-llama"
+    is_local = model_registry.compact_provider(getattr(provider, "name", ""))
     pending_tokens = []
     force_tool_call = is_local and tool_choice == "required"
     buffering_tool_call = force_tool_call
@@ -1566,7 +1567,7 @@ async def _run_task(
 
         attempt_messages = (
             _local_context_history(compact_messages)
-            if model.get("provider") == "local-llama" else list(compact_messages)
+            if model_registry.compact_provider(model.get("provider", "")) else list(compact_messages)
         )
         attempt_messages.append({"role": "user", "content": user_input})
         attempt_tool_calls: list[dict] = []
@@ -1882,7 +1883,7 @@ async def _run_task_stream(
 
         messages: list[dict] = (
             _local_context_history(compact_messages)
-            if provider_name == "local-llama" else list(compact_messages)
+            if model_registry.compact_provider(provider_name) else list(compact_messages)
         )
         messages.append({"role": "user", "content": user_input})
         attempt_tool_calls: list[dict] = []
@@ -1932,7 +1933,12 @@ async def _run_task_stream(
                     )
                     stream_kwargs.update(tool_choice_kwargs)
                     request_stream = orchestrator.stream_with_retry(native_stream,
-                        first_event_timeout=120 if provider_name == "local-llama" else 15,
+                        # Self-hosted small models (e.g. a Kaggle GPU tunnel) can
+                        # spend longer in prompt prefill than hosted APIs.
+                        first_event_timeout=(
+                            120 if provider_name == "local-llama"
+                            else 60 if model_registry.compact_provider(provider_name) else 15
+                        ),
                         idle_timeout=90 if provider_name == "local-llama" else 45,
                         **stream_kwargs,
                     )

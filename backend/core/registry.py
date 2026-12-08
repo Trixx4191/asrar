@@ -46,6 +46,29 @@ def save_registry(registry: dict):
             temporary.unlink(missing_ok=True)
 
 
+def compact_provider(provider: str) -> bool:
+    """Whether a provider gets the small-model profile.
+
+    Small models handle a lean system prompt, a reduced tool list and a short
+    history better, and sometimes emit tool calls as text that must be
+    recovered. The managed llama.cpp server always gets this profile; any other
+    provider gets it when one of its registry entries sets ``small_model``.
+    CPU-specific limits (output tokens, timeouts, sampling) stay local-only.
+    """
+    if provider == "local-llama":
+        return True
+    if not provider:
+        return False
+    try:
+        models = load_registry().get("models", {})
+    except (OSError, ValueError):
+        return False
+    return any(
+        isinstance(model, dict) and model.get("provider") == provider and model.get("small_model") is True
+        for model in models.values()
+    )
+
+
 def _sync_task_map(registry: dict, key: str, strengths: list[str]):
     task_map = registry.setdefault("task_model_map", {})
     for candidates in task_map.values():
@@ -86,6 +109,8 @@ def _validated_entry(key: str, entry: dict) -> dict:
     entry["strengths"] = list(dict.fromkeys(strengths))
     if not 0 <= entry.get("priority", 2) <= 100 or entry.get("context_window", 32000) < 1:
         raise ValueError("Priority must be 0–100 and context_window must be positive")
+    if "small_model" in entry and not isinstance(entry["small_model"], bool):
+        raise ValueError("small_model must be true or false")
     config = connection_config(provider, entry)
     if config["protocol"] == "anthropic" and "/" in model_id:
         raise ValueError("Anthropic native model IDs do not use an organization/ prefix; use openrouter for gateway IDs")
@@ -96,14 +121,18 @@ def _validated_entry(key: str, entry: dict) -> dict:
 def add_model(key: str, model_id: str, provider: str, display_name: str,
               strengths: list[str], context_window: int = 32000,
               api_base: str | None = None, free: bool = False, priority: int = 2,
-              protocol: str | None = None, api_key_env: str | None = None) -> dict:
-    entry = _validated_entry(key, {
+              protocol: str | None = None, api_key_env: str | None = None,
+              small_model: bool = False) -> dict:
+    entry = {
         "id": model_id, "provider": provider, "display_name": display_name,
         "strengths": strengths, "context_window": context_window,
         "api_base": api_base, "free": free, "priority": priority,
         "protocol": protocol, "api_key_env": api_key_env, "enabled": True,
         "added_at": datetime.now().isoformat(), "validation": {"status": "untested"},
-    })
+    }
+    if small_model:
+        entry["small_model"] = True
+    entry = _validated_entry(key, entry)
     with _REGISTRY_LOCK:
         registry = load_registry()
         if key in registry["models"]:
@@ -116,7 +145,7 @@ def add_model(key: str, model_id: str, provider: str, display_name: str,
 
 
 def configure_model(key: str, **changes) -> dict:
-    allowed = {"model_id", "provider", "display_name", "strengths", "context_window", "api_base", "free", "priority", "protocol", "api_key_env"}
+    allowed = {"model_id", "provider", "display_name", "strengths", "context_window", "api_base", "free", "priority", "protocol", "api_key_env", "small_model"}
     if set(changes) - allowed:
         raise ValueError("Unsupported model configuration fields")
     if not changes:
