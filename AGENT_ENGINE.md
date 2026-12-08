@@ -1,0 +1,238 @@
+# Asrār's agent engine (API models)
+
+This guide covers how Asrār runs **API models** (Connection: **API** in the
+toolbar): permissions and the sandbox, file checkpoints, plan mode, steering,
+project instructions, subagents, the tools, per-model settings, and the
+headless CLI and eval harness.
+
+ChatGPT, Claude, Kimi and Muse **account connections** run in their own
+official runtimes and follow those apps' approval rules, so most of this page
+does not apply to them.
+
+---
+
+## Permission modes
+
+Choose a mode from the toolbar next to the model picker, or under
+**Settings → Agent permissions & safety**. The engine applies the mode
+before every tool call. The model cannot override it.
+
+| Mode | Reading and searching | File changes | Commands |
+|---|---|---|---|
+| **Read only** | allowed | refused | run in a read-only sandbox |
+| **Ask first** | allowed | each one asks you | each one asks you |
+| **Workspace** | allowed | allowed inside the workspace and `/tmp`; anything else asks | run sandboxed to the workspace; package installs and process kills ask |
+| **Full access** (default) | allowed | allowed | allowed, no sandbox |
+
+When an action needs approval, a sheet shows the command, code, patch or new
+file content and offers three choices:
+
+- **Allow once** runs this one action.
+- **Allow for this chat** stops asking about this tool for the rest of the
+  conversation. The grant ends when you delete the chat or restart the
+  backend.
+- **Deny** tells the agent the action was refused, so it can change course.
+
+**Esc** denies. The sheet takes focus away from the message box, so an
+Enter you meant for the composer cannot approve anything.
+
+## Command sandbox
+
+In **Read only** and **Workspace** modes, `run_command`, `run_tests` and
+`execute_code` run inside [bubblewrap](https://github.com/containers/bubblewrap)
+(`bwrap`):
+
+- The whole filesystem is visible but read-only.
+- In **Workspace** mode, the workspace and `/tmp` are writable.
+- In **Read only** mode nothing is writable. `/tmp` is a private, empty
+  folder.
+- Network access is allowed unless you turn off **Allow network access in
+  the command sandbox** in Settings.
+
+If a command fails because of the sandbox (for example writing to `~/.cache`),
+the agent is told why and can ask to run that one command outside the
+sandbox. The request goes through the approval sheet.
+
+Install bubblewrap with `sudo apt install bubblewrap`. Without it, Read only
+mode refuses commands, and Workspace mode asks before every command.
+
+## Checkpoints and undo
+
+Before the agent first changes files in a turn, Asrār snapshots the
+workspace into a private Git store under `data/checkpoints/`. Your own Git
+repository, index and branches are never touched.
+
+- **Restore files** under an answer puts the workspace back the way it was
+  before that turn. Changes from later turns are undone too.
+- **Undo changes ↶** in the chat toolbar restores the latest turn that has not
+  been restored yet. Press it again to go further back.
+- Every restore first snapshots the current files. **Undo restore** in the
+  notice that follows brings them back.
+
+The following are not snapshotted and are not restored: dependencies, caches
+and build output (`node_modules/`, `venv/`, `dist/`, `build/`, `target/`,
+`__pycache__/` and so on), plus `*.log`, `*.db` and model weights. Asrār also
+skips snapshots for your home folder and for `/`. If a snapshot takes longer
+than about 45 seconds, that workspace is skipped from then on.
+
+To turn checkpoints off, untick **Snapshot files before the agent changes
+them** in Settings. `ASRAR_CHECKPOINTS=0` disables them for the whole
+process.
+
+## Plan mode
+
+Click **○ Plan mode** under the message box before sending. The agent then
+investigates with read-only tools and replies with a plan: the goal, the
+files to change, the order of steps, the risks, and how it will verify the
+result. Nothing is changed. **Implement this plan** under the answer turns
+plan mode off and asks the agent to carry the plan out.
+
+## Steering a running task
+
+While an API task is running, you can still type in the message box. Press
+Enter or **↑** and your note is queued; the agent reads it before its next
+step. The note shows **Note queued**, then **Note delivered**.
+
+A note that arrives after the agent's last step is not delivered. It is
+marked **Not delivered** and returned to the message box, so you can send it
+as a normal message. **■** stops the task.
+
+## Project instructions
+
+Asrār adds instruction files from the workspace and its parent folders to
+the system prompt, the same way Codex and Claude Code do:
+
+- Files are read from the outermost folder inward, so nested files refine
+  broader ones.
+- In each folder only one file is used. The order of preference is
+  `AGENTS.override.md`, then `AGENTS.md`, then `CLAUDE.md`.
+- Personal instructions in `~/.asrar/AGENTS.md` come first.
+- Each file is capped at 12,000 characters and all files together at
+  24,000. When files are trimmed, the nearest ones are kept.
+
+**Settings → Custom instructions** still applies on top.
+
+## Subagents
+
+For broad searches or self-contained pieces of work, the agent can start a
+subagent with `spawn_agent`. The subagent gets its own context and returns
+only its report.
+
+- `explore` subagents are always read-only.
+- `worker` subagents inherit your permission mode. If that mode is Read only
+  or Ask first, a worker runs read-only.
+- Subagents cannot start more subagents. Their token usage counts toward
+  the turn.
+
+## Tools the agent uses
+
+| Tool | Behaviour |
+|---|---|
+| `read_file` | Line-numbered output with paging. A file longer than 2,000 lines (or 60,000 characters) ends with the `offset` to continue from. PDF, DOCX and notebooks are converted to text; binary files are reported rather than decoded. |
+| `search_code`, `find_files` | Use [ripgrep](https://github.com/BurntSushi/ripgrep) when `rg` is installed (it respects `.gitignore`), and fall back to a slower built-in search otherwise. |
+| `edit_file`, `multi_edit` | Exact replacements. `multi_edit` applies several edits to one file all-or-nothing. On a miss, the error shows the closest matching lines, for example when only whitespace or quote characters differ. |
+| `apply_patch` | Codex-format patches (`*** Begin Patch` … `*** End Patch`) that add, update, move and delete files in one step. Nothing is written unless every hunk applies. |
+| `run_command` | A persistent bash session per chat: the working directory, exported variables and functions carry over between calls. stdin is closed, so prompts fail instead of hanging. Variables whose names contain KEY, SECRET, TOKEN, PASSWORD or CREDENTIAL are removed from its environment unless `ASRAR_SHELL_KEEP_SECRETS=1`. |
+| Diagnostics | After an edit, Python (syntax check plus ruff, if installed), JSON, YAML, TOML, JavaScript (`node --check`) and shell (`bash -n`) files are checked. Problems are reported to the agent straight away. |
+
+**Verification.** After changing code, the agent must run a check before
+finishing. That can be `run_tests`, `execute_code`, or a test, build, type
+check or script run through `run_command` (for example `pytest`, `npm test`,
+`cargo check` or `python3 script.py`). Reading or listing files does not
+count. If the agent tries to finish without checking, it is reminded once.
+If it still has not checked, the answer is marked as not verified.
+
+## Models: context, caching, reasoning
+
+- **Context budget.** The transcript sent to a model uses up to 60% of that
+  model's `context_window` from `config/models.json`, capped at 160k tokens.
+  A model without a `context_window` gets 48,000 characters. Change the cap
+  with `ASRAR_CONTEXT_MAX_TOKENS`, or force an exact character budget with
+  `ASRAR_CONTEXT_MAX_CHARS`. When a chat outgrows the budget, earlier
+  messages are replaced by a summary and the answer carries a notice saying
+  so.
+- **Model pinning.** Once a model has used tools in a conversation, the
+  router keeps that model for the rest of the conversation. This preserves
+  its prompt cache and avoids switching models in the middle of a task.
+  Picking a model manually always wins. Set `ASRAR_PIN_MODEL=0` to turn
+  pinning off.
+- **Prompt caching (Claude).** The tool list, the system prompt and the
+  conversation so far are cached between rounds. Each answer's activity line
+  shows how many input tokens came from the cache.
+- **Reasoning effort and reply length.** These are per-model settings, from
+  chat ("configure model claude-sonnet with reasoning effort high") or
+  `PATCH /models/{key}`. See [Model connections](MODEL_CONNECTIONS.md#reasoning-effort-and-reply-length).
+  With **Show task activity** on, Claude's thinking appears in a collapsible
+  **Thought process** block above the answer. Other providers keep their
+  reasoning hidden.
+
+---
+
+## Headless CLI
+
+`scripts/asrar` runs the same engine from a terminal, for scripts, cron jobs
+and CI:
+
+```bash
+scripts/asrar exec "Fix the failing test in tests/test_calc.py" -w ~/code/myproject -p workspace-write
+{ echo "Review this change:"; git diff; } | scripts/asrar exec --plan -m claude-haiku -
+scripts/asrar exec --json "List the TODOs in src/" > events.jsonl
+scripts/asrar models
+```
+
+| Option | Meaning |
+|---|---|
+| `-m MODEL` | Registered model key (see `scripts/asrar models`); default: the router decides |
+| `-w DIR` | Workspace; default: the one in Settings |
+| `-p MODE` | `read-only`, `ask`, `workspace-write` or `full-access` for this run |
+| `--plan` | Plan mode |
+| `-y` | Approve everything the mode would ask about |
+| `--json` | Print every engine event as one JSON line |
+| `-v` | Also print thinking summaries |
+| `-c ID` | Continue an existing chat and save this turn to it |
+| prompt `-` or omitted | Read the task from stdin |
+
+The answer goes to stdout. Tool activity and approval prompts go to stderr.
+In a terminal, approvals ask `[y]es / [a]lways for this run / [N]o`. When
+there is no terminal, or the task came from stdin, they are denied unless you
+pass `-y`. Exit codes: **0** finished, **2**
+finished but incomplete or unverified, **1** error.
+
+## Eval harness
+
+`scripts/asrar eval` measures how well a model drives Asrār on real tasks.
+Each run uses a fresh temporary workspace and database, then scores what
+actually happened to the files:
+
+```bash
+scripts/asrar eval --list
+scripts/asrar eval -m groq-code
+scripts/asrar eval -m claude-haiku --only fix-off-by-one --repeat 3 --keep
+```
+
+Evals call the model for real and cost tokens on paid providers.
+
+Tasks are JSON files in `evals/tasks/`. The format and every check type
+(`command`, `file_contains`, `file_lacks`, `file_exists`, `file_absent`,
+`unchanged`, `no_changes`, `response_contains`, `max_tool_calls`) are
+documented at the top of `evals/runner.py`.
+
+A run passes only when every check passes and the engine did not mark the
+answer incomplete or unverified. Reports go to
+`evals/results/<time>-<model>/report.md` and `report.json`, with pass rate,
+tool calls, tokens (including cache reads) and time. Approvals are denied
+during evals unless you pass `--allow-all`.
+
+---
+
+## Environment variables
+
+| Variable | Default | Effect |
+|---|---|---|
+| `ASRAR_MAX_TOOL_ROUNDS` | `100` | Tool rounds per task before the engine stops (`0` = no cap) |
+| `ASRAR_CHECKPOINTS` | `1` | `0` disables workspace snapshots |
+| `ASRAR_PIN_MODEL` | `1` | `0` lets the router switch models mid-conversation |
+| `ASRAR_CONTEXT_MAX_TOKENS` | `160000` | Cap on the per-model context budget |
+| `ASRAR_CONTEXT_MAX_CHARS` | unset | Forces an exact transcript budget in characters |
+| `ASRAR_SHELL_KEEP_SECRETS` | unset | `1` keeps secret-looking variables in the agent's shell |
+| `ASRAR_ROUTING_MODE` | `fast` | `hybrid` adds a model classifier for routing |
