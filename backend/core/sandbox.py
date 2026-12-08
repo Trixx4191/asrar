@@ -70,7 +70,8 @@ def wrap(argv: list[str], spec: SandboxSpec, cwd: str | None = None) -> list[str
         temp = tempfile.gettempdir()
         command += ["--bind", temp, temp, "--bind", workspace, workspace]
     else:
-        command += ["--tmpfs", "/tmp"]
+        # A private /tmp hides the real one; re-expose a workspace that lives there.
+        command += ["--tmpfs", "/tmp", "--ro-bind", workspace, workspace]
         for path in spec.extra_ro_binds:
             command += ["--ro-bind", path, path]
     if not spec.network:
