@@ -24,6 +24,7 @@ import asyncio
 import json
 import logging
 import contextvars
+import itertools
 import re
 from contextlib import aclosing
 import time
@@ -45,6 +46,7 @@ from core.preferences import load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
 from providers import get_provider
+from providers.configuration import setting
 from providers.base import Message, ProviderResponse
 from tools import web, files, shell, diagnosis, testing, codesearch
 try:
@@ -1017,6 +1019,35 @@ _LOOP_GUARD_TOOLS = {
 }
 
 
+DEFAULT_MAX_TOOL_ROUNDS = 100
+
+
+def _max_tool_rounds() -> int:
+    """Safety cap on model/tool rounds in one task; 0 removes it.
+
+    Loops are stopped much earlier by ToolProgressGuard, so this cap only
+    bounds runaway work that keeps changing. Read from .env on every task so
+    a new value applies without restarting the backend.
+    """
+    raw = setting("ASRAR_MAX_TOOL_ROUNDS", "").strip()
+    try:
+        return max(0, int(raw)) if raw else DEFAULT_MAX_TOOL_ROUNDS
+    except ValueError:
+        return DEFAULT_MAX_TOOL_ROUNDS
+
+
+def _tool_rounds(limit: int):
+    return range(limit) if limit else itertools.count()
+
+
+def _round_limit_response(limit: int) -> str:
+    return (
+        f"Stopped after {limit} tool rounds (the ASRAR_MAX_TOOL_ROUNDS safety limit); "
+        "this task is incomplete. Ask Asrār to continue, or raise ASRAR_MAX_TOOL_ROUNDS "
+        "in .env (0 removes the limit)."
+    )
+
+
 def _stalled_tool_round(progress: ToolProgressGuard, tool_calls: list[dict], results: list[str]) -> bool:
     for call, result in zip(tool_calls, results):
         if call["name"] not in _LOOP_GUARD_TOOLS and not result.lstrip().lower().startswith(_TOOL_FAILURE_MARKERS):
@@ -1559,7 +1590,8 @@ async def _run_task(
         attempt_incomplete = False
         progress = ToolProgressGuard()
 
-        for iteration in range(10):
+        max_rounds = _max_tool_rounds()
+        for iteration in _tool_rounds(max_rounds):
             if iteration == 0 and model_key in raced_results:
                 text, tool_calls = raced_results.pop(model_key)
             else:
@@ -1589,7 +1621,7 @@ async def _run_task(
                 break
 
             if not tool_calls:
-                if conversation_id and iteration < 9:
+                if conversation_id and (not max_rounds or iteration < max_rounds - 1):
                     vstate = memory.get_verification_state(conversation_id)
                     if vstate["dirty"] and not vstate["nudged"]:
                         memory.set_nudged(conversation_id)
@@ -1686,7 +1718,7 @@ async def _run_task(
                 _log({"tool_loop_stopped": True, "model": model["display_name"], "iteration": iteration + 1})
                 break
         else:
-            attempt_text = "Stopped after the tool-round limit; this task is incomplete."
+            attempt_text = _round_limit_response(max_rounds)
             attempt_incomplete = True
 
         if attempt_failed:
@@ -1885,7 +1917,8 @@ async def _run_task_stream(
             "confidence": getattr(decision, "confidence", None),
         }
 
-        for iteration in range(10):
+        max_rounds = _max_tool_rounds()
+        for iteration in _tool_rounds(max_rounds):
             text = ""
             tool_calls: list[dict] = []
 
@@ -1984,7 +2017,7 @@ async def _run_task_stream(
                 break
 
             if not tool_calls:
-                if conversation_id and iteration < 9:
+                if conversation_id and (not max_rounds or iteration < max_rounds - 1):
                     vstate = memory.get_verification_state(conversation_id)
                     if vstate["dirty"] and not vstate["nudged"]:
                         memory.set_nudged(conversation_id)
@@ -2100,7 +2133,7 @@ async def _run_task_stream(
                 _log({"tool_loop_stopped": True, "model": model["display_name"], "iteration": iteration + 1, "stream": True})
                 break
         else:
-            attempt_text = "Stopped after the tool-round limit; this task is incomplete."
+            attempt_text = _round_limit_response(max_rounds)
             attempt_incomplete = True
 
         if attempt_failed:

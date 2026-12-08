@@ -41,6 +41,27 @@ class ProgressGuardTest(unittest.TestCase):
         guard.reset()
         self.assertFalse(guard.stalled(read, ["new contents"]))
 
+    def test_alternating_and_three_round_cycles_are_detected(self):
+        a = [{"name": "read_file", "args": {"path": "a.py"}}]
+        b = [{"name": "list_dir", "args": {"path": "."}}]
+        c = [{"name": "search_code", "args": {"pattern": "x"}}]
+        guard = ToolProgressGuard()
+        sequence = [a, b] * 3
+        outcomes = [guard.stalled(calls, ["same"]) for calls in sequence]
+        self.assertEqual(outcomes, [False] * 5 + [True])
+
+        guard = ToolProgressGuard()
+        sequence = [a, b, c] * 3
+        outcomes = [guard.stalled(calls, ["same"]) for calls in sequence]
+        self.assertEqual(outcomes, [False] * 8 + [True])
+
+    def test_revisiting_a_file_between_new_reads_is_not_a_loop(self):
+        guard = ToolProgressGuard()
+        a = [{"name": "read_file", "args": {"path": "a.py"}}]
+        for index in range(10):
+            self.assertFalse(guard.stalled(a, ["same"]) if index % 2 == 0 else guard.stalled(
+                [{"name": "read_file", "args": {"path": f"other{index}.py"}}], ["text"]))
+
     def test_results_beyond_ui_preview_are_compared(self):
         guard = ToolProgressGuard()
         calls = [{"name": "read_file", "args": {"path": "app.py"}}]
@@ -388,6 +409,7 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         provider = SimpleNamespace(is_available=lambda: True, stream_complete=stream)
         for streamed in [False, True]:
             with self.subTest(streamed=streamed), self._patch_agent(provider), \
+                 patch.object(agent, "_max_tool_rounds", return_value=10), \
                  patch.object(agent, "_llm_call_with_tools", new=completion), \
                  patch.object(agent, "_call_tool", AsyncMock(return_value="running")) as execute:
                 if streamed:
@@ -396,7 +418,67 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
                     result = await agent.run_task("check jobs")
             self.assertEqual(execute.await_count, 10)
             self.assertTrue(result["incomplete"])
-            self.assertIn("tool-round limit", result["response"])
+            self.assertIn("Stopped after 10 tool rounds", result["response"])
+            self.assertIn("ASRAR_MAX_TOOL_ROUNDS", result["response"])
+
+    async def _run_rounds(self, rounds: int, *, streamed: bool, max_rounds: int | None = None):
+        """Drive a task that needs `rounds` distinct tool rounds before answering."""
+        state = {"n": 0}
+
+        def step():
+            state["n"] += 1
+            if state["n"] <= rounds:
+                call = {"id": f"call-{state['n']}", "name": "run_command",
+                        "args": {"command": f"step {state['n']}"}}
+                return "Working", [call]
+            return "All done.", []
+
+        async def completion(**kwargs):
+            return step()
+
+        async def stream(**kwargs):
+            text, calls = step()
+            yield {"type": "done", "response": ProviderResponse(text, "test", "test", tool_calls=calls)}
+
+        provider = SimpleNamespace(is_available=lambda: True, stream_complete=stream)
+        patches = ExitStack()
+        patches.enter_context(self._patch_agent(provider))
+        patches.enter_context(patch.object(agent, "_llm_call_with_tools", new=completion))
+        execute = patches.enter_context(patch.object(
+            agent, "_call_tool", AsyncMock(side_effect=lambda name, args, **kw: f"ran {args['command']}"),
+        ))
+        if max_rounds is not None:
+            patches.enter_context(patch.object(agent, "_max_tool_rounds", return_value=max_rounds))
+        with patches:
+            if streamed:
+                result = [event async for event in agent.run_task_stream("long task")][-1]
+            else:
+                result = await agent.run_task("long task")
+        return result, execute.await_count
+
+    async def test_long_tasks_are_not_cut_off_at_ten_rounds(self):
+        for streamed in [False, True]:
+            with self.subTest(streamed=streamed):
+                result, executed = await self._run_rounds(25, streamed=streamed)
+                self.assertEqual(executed, 25)
+                self.assertFalse(result.get("incomplete"))
+                self.assertEqual(result["response"], "All done.")
+
+    async def test_zero_round_limit_removes_the_cap(self):
+        for streamed in [False, True]:
+            with self.subTest(streamed=streamed):
+                result, executed = await self._run_rounds(120, streamed=streamed, max_rounds=0)
+                self.assertEqual(executed, 120)
+                self.assertFalse(result.get("incomplete"))
+                self.assertEqual(result["response"], "All done.")
+
+    def test_round_limit_setting_parsing(self):
+        cases = {"": agent.DEFAULT_MAX_TOOL_ROUNDS, "250": 250, "0": 0, "-5": 0,
+                 "lots": agent.DEFAULT_MAX_TOOL_ROUNDS}
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw), patch.object(agent, "setting", return_value=raw):
+                self.assertEqual(agent._max_tool_rounds(), expected)
+        self.assertEqual(agent.DEFAULT_MAX_TOOL_ROUNDS, 100)
 
     async def test_synchronous_file_reads_really_overlap_and_release_the_event_loop(self):
         barrier = threading.Barrier(2)

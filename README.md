@@ -22,7 +22,7 @@ Model setup, chat registration, and key troubleshooting: [`MODEL_CONNECTIONS.md`
 | Workspace controls | Choose a starting folder and custom instructions; Asrār tool access is unrestricted |
 | Account and model controls | Discover available Codex models and reasoning efforts, view subscription usage, reconnect, or switch accounts |
 | Multi-model routing | Routes locally by default, honors manual selection, and falls back after provider failures |
-| Agentic tool loop | Reads/writes files, greps the codebase, runs shell commands, browses the web, up to 10 iterations per turn |
+| Agentic tool loop | Reads/writes files, greps the codebase, runs shell commands, browses the web; keeps going until the task is done (safety cap of 100 tool rounds, set `ASRAR_MAX_TOOL_ROUNDS`, `0` = no cap) and stops early only when tool calls repeat in a loop |
 | Self-verification | Runs the project's tests (or a quick script check) after code edits, before saying a task is done |
 | Codebase awareness | Searches file contents and filenames before editing, instead of guessing at structure |
 | Diff review | Shows the exact unified diff for every file edit, not just "done" |
@@ -128,6 +128,9 @@ QWEN_API_KEY=...
 QWEN_API_BASE=...
 KIMI_API_KEY=...
 KIMI_API_BASE=...
+# Optional: tool rounds per task before Asrār stops (default 100, 0 = no cap).
+# Repeating tool loops are stopped earlier regardless of this value.
+ASRAR_MAX_TOOL_ROUNDS=100
 ```
 You don't need all of them — Asrār only routes to providers whose key is
 set. See `config/models.json` for the full model registry and which
