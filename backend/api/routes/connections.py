@@ -190,6 +190,24 @@ async def answer(req: AnswerRequest):
     return {"success": True}
 
 
+@router.post("/api/answer")
+async def api_answer(req: AnswerRequest):
+    """Answer an approval request from Asrār's own engine (API models)."""
+    from core import approvals
+
+    if not approvals.answer(req.conversation_id, req.action_id, req.answers):
+        raise HTTPException(409, "This approval is no longer pending")
+    return {"success": True}
+
+
+@router.get("/api/pending")
+async def api_pending(conversation_id: str):
+    """Approval requests still waiting for an answer (after a page reload)."""
+    from core import approvals
+
+    return {"pending": approvals.pending_events(conversation_id)}
+
+
 @router.get("/preferences")
 async def preferences():
     try:

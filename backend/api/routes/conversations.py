@@ -7,6 +7,9 @@ POST   /conversations          — create a new empty conversation, optional {ti
 GET    /conversations/{id}     — full message history for one conversation
 PATCH  /conversations/{id}     — rename a conversation, body {title}
 DELETE /conversations/{id}     — delete a conversation and its messages
+GET    /conversations/{id}/checkpoints — workspace snapshots taken before agent edits
+POST   /conversations/{id}/checkpoints/{checkpoint_id}/restore — put files back
+POST   /conversations/{id}/undo — restore the latest checkpoint not yet restored
 """
 
 import sys
@@ -14,10 +17,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from core import memory
+from core import checkpoints, memory, permissions
 
 router = APIRouter()
 
@@ -84,4 +89,67 @@ async def delete_conversation(conversation_id: str):
     ok = memory.delete_conversation(conversation_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    permissions.clear_grants(conversation_id)
+    try:
+        from tools import bash_session
+        bash_session.close_sessions(conversation_id)
+    except Exception:
+        pass
     return {"success": True}
+
+
+def _require_conversation(conversation_id: str) -> None:
+    if memory.get_conversation(conversation_id) is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+
+@router.get("/{conversation_id}/checkpoints")
+async def list_checkpoints(conversation_id: str):
+    _require_conversation(conversation_id)
+    return {"checkpoints": list(reversed(memory.list_checkpoints(conversation_id)))}
+
+
+@router.get("/{conversation_id}/checkpoints/{checkpoint_id}")
+async def checkpoint_changes(conversation_id: str, checkpoint_id: int):
+    checkpoint = memory.get_checkpoint(checkpoint_id)
+    if checkpoint is None or checkpoint["conversation_id"] != conversation_id:
+        raise HTTPException(status_code=404, detail="Checkpoint not found")
+    try:
+        changed = await asyncio.to_thread(checkpoints.changed_files, checkpoint)
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=f"Could not compare the checkpoint: {exc}") from exc
+    return {"checkpoint": checkpoint, "changed": changed}
+
+
+async def _restore(checkpoint: dict) -> dict:
+    from core import steering  # a running task must not race the restore
+
+    if steering.running(checkpoint["conversation_id"]):
+        raise HTTPException(status_code=409, detail="Stop the running task before restoring files")
+    try:
+        result = await asyncio.to_thread(checkpoints.restore, checkpoint)
+    except checkpoints.CheckpointError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    memory.log_event(checkpoint["conversation_id"], "checkpoint_restored", {
+        "checkpoint": checkpoint["id"], "removed": len(result["removed"]), "reverted": len(result["reverted"]),
+    })
+    return {"success": True, **result}
+
+
+@router.post("/{conversation_id}/checkpoints/{checkpoint_id}/restore")
+async def restore_checkpoint(conversation_id: str, checkpoint_id: int):
+    checkpoint = memory.get_checkpoint(checkpoint_id)
+    if checkpoint is None or checkpoint["conversation_id"] != conversation_id:
+        raise HTTPException(status_code=404, detail="Checkpoint not found")
+    return await _restore(checkpoint)
+
+
+@router.post("/{conversation_id}/undo")
+async def undo_last_turn(conversation_id: str):
+    """Restore the newest checkpoint the agent took (not a pre-restore snapshot)."""
+    _require_conversation(conversation_id)
+    candidates = [item for item in memory.list_checkpoints(conversation_id)
+                  if not item.get("restored_at") and item.get("user_message_id") is not None]
+    if not candidates:
+        raise HTTPException(status_code=404, detail="There is nothing to undo in this chat")
+    return await _restore(candidates[-1])

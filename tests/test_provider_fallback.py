@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+os.environ.setdefault("ASRAR_CHECKPOINTS", "0")  # tests must never snapshot a real workspace
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'backend'))

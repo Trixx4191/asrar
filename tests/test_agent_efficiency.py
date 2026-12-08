@@ -9,6 +9,8 @@ import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
+import os
+os.environ.setdefault("ASRAR_CHECKPOINTS", "0")  # tests must never snapshot a real workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -485,10 +487,12 @@ class AgentEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         worker_ids = []
         loop_thread = threading.get_ident()
 
-        def read(path, max_chars):
+        def read(path, max_chars=None, **kwargs):
+            # The dispatcher resolves paths against the task workspace and
+            # passes offset/limit, so compare by file name.
             worker_ids.append(threading.get_ident())
             barrier.wait(timeout=2)
-            return SimpleNamespace(success=True, content=path)
+            return SimpleNamespace(success=True, content=Path(path).name)
 
         calls = [{"name": "read_file", "args": {"path": path}} for path in ["first", "second"]]
         # Own the test's workers explicitly, so runner teardown does not need

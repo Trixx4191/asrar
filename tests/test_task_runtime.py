@@ -7,6 +7,8 @@ import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
+import os
+os.environ.setdefault("ASRAR_CHECKPOINTS", "0")  # tests must never snapshot a real workspace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 from core import agent, context, orchestrator, runtime

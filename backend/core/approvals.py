@@ -27,6 +27,7 @@ class Pending:
     conversation_id: str
     tool: str
     future: asyncio.Future
+    event: dict | None = None
 
 
 _pending: dict[str, Pending] = {}
@@ -40,7 +41,7 @@ def request(conversation_id: str, tool: str) -> tuple[str, asyncio.Future]:
 
 
 def question_event(action_id: str, tool: str, summary: str, detail: str, reason: str = "") -> dict:
-    return {
+    event = {
         "question_required": True, "runtime": "api", "kind": "approval", "action_id": action_id,
         "tool": tool, "summary": summary, "detail": detail[:4000], "reason": reason,
         "questions": [{
@@ -53,6 +54,10 @@ def question_event(action_id: str, tool: str, summary: str, detail: str, reason:
             ],
         }],
     }
+    pending = _pending.get(action_id)
+    if pending is not None:
+        pending.event = event  # kept so a reloaded window can show it again
+    return event
 
 
 def answer(conversation_id: str, action_id: str, answers: dict) -> bool:
@@ -76,3 +81,9 @@ def discard(action_id: str) -> None:
 def pending_for(conversation_id: str) -> list[str]:
     return [action_id for action_id, item in _pending.items()
             if item.conversation_id == conversation_id and not item.future.done()]
+
+
+def pending_events(conversation_id: str) -> list[dict]:
+    """The question events still waiting for an answer in a conversation."""
+    return [dict(item.event, conversation_id=conversation_id) for item in _pending.values()
+            if item.conversation_id == conversation_id and not item.future.done() and item.event]

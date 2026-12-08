@@ -86,7 +86,7 @@ def run_post_tool_hooks(name: str, args: dict, result: str, conversation_id: str
 def _checkpoint_before_mutating(name: str, args: dict, conversation_id: str | None) -> HookResult:
     """Save a plan checkpoint before mutating tools so rollback is possible."""
     mutating = {
-        "write_file", "edit_file", "create_project", "run_command",
+        "write_file", "edit_file", "multi_edit", "apply_patch", "create_project", "run_command",
         "pip_install", "npm_install", "git_commit", "git_add",
     }
     if name not in mutating or not conversation_id:
@@ -104,9 +104,13 @@ def _post_tool_rollback_hint(name: str, args: dict, result: str, conversation_id
     """On failure of a mutating tool, mark in-progress plan step and hint rollback."""
     if not conversation_id:
         return HookResult()
-    failed = any(m in (result or "").lower() for m in ("error:", "❌", "failed", "exit "))
+    text = (result or "").lstrip()
+    # Commands report "✅ exit 0" first; their output may mention errors.
+    failed = not text.startswith("✅") and any(
+        m in text.lower() for m in ("error:", "❌", "failed", "exit ")
+    )
     mutating = {
-        "write_file", "edit_file", "create_project", "run_command",
+        "write_file", "edit_file", "multi_edit", "apply_patch", "create_project", "run_command",
         "pip_install", "npm_install", "git_commit",
     }
     if not failed or name not in mutating:
