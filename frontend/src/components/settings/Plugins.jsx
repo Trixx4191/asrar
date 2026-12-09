@@ -32,9 +32,14 @@ function stateOf(plugin) {
 // What enabling a plugin lets it run, for the confirmation sheet.
 function runsMessage(plugin) {
   const lines = [];
-  for (const command of plugin.hook_commands || []) lines.push(`Hook: ${command}`);
-  for (const server of plugin.mcp_servers || []) if (server.type === "stdio") lines.push(`MCP server: ${server.command}`);
-  return `This plugin starts programs on your computer, as your user, without asking each time:\n\n${lines.join("\n")}\n\nOnly enable plugins you trust.`;
+  for (const command of plugin.hook_commands || []) lines.push(command);
+  for (const server of plugin.mcp_servers || []) if (server.type === "stdio") lines.push(`${server.command} (MCP server)`);
+  const short = text => text.replaceAll('"${CLAUDE_PLUGIN_ROOT}/', "").replaceAll("${CLAUDE_PLUGIN_ROOT}/", "").replaceAll('"', "");
+  return <>
+    This plugin starts programs on your computer, as your user, without asking each time:
+    {lines.map(line => <span key={line} className="mono selectable plugin-run-line" title={line}>{short(line)}</span>)}
+    Only enable plugins you trust.
+  </>;
 }
 
 function useEnable(onChanged) {

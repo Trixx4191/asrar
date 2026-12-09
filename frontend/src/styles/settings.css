@@ -155,3 +155,7 @@ html[data-bg="wallpaper"] .settings-page .group { background: color-mix(in srgb,
   .looks { gap: 18px; }
   .mini { width: 96px; height: 62px; }
 }
+
+/* Commands a plugin will run, listed in its enable confirmation. */
+.plugin-run-line { display: block; margin: 6px 0; padding: 6px 8px; border-radius: 8px; background: var(--fill-3); font-size: 12px; text-align: left; overflow-wrap: anywhere; }
+.plugin-run-line:last-of-type { margin-bottom: 10px; }
