@@ -87,7 +87,7 @@ function AccountList({ connections, runtime, onOpen, onOpenModels, onNavigate })
         })}
       </Group>
       <Group header="Open models" footer="Free and open models, including uncensored and abliterated ones. Models you add here appear under API models.">
-        <Cell icon="arrow_triangle_branch" color="var(--indigo)" title="OpenRouter" sub="Sign in for free models from many providers"
+        <Cell icon="arrow_branch" color="var(--indigo)" title="OpenRouter" sub="Sign in for free models from many providers"
           data-nav-key="account:openrouter" chevron onClick={() => onOpenModels("openrouter")}>
           <StatusPill color={openModelsStatus(open.openrouter).color}>{openModelsStatus(open.openrouter).label}</StatusPill>
         </Cell>

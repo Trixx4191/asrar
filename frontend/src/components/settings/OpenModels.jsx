@@ -70,7 +70,7 @@ export function OpenRouterPage({ onBack, onModelsChanged }) {
   return (
     <SettingsPage title="OpenRouter" back={{ label: "Accounts", onClick: onBack }}
       actions={<IconButton icon="arrow_clockwise" label="Refresh" onClick={() => { load(); loadModels(); }} />}>
-      <DetailHead icon="arrow_triangle_branch" color="var(--indigo)" title="OpenRouter"
+      <DetailHead icon="arrow_branch" color="var(--indigo)" title="OpenRouter"
         sub={<><StatusPill color={status.color}>{status.label}</StatusPill></>} />
       <Group footer={state?.connected
         ? "Asrār uses a key on your OpenRouter account, kept in a private file on this computer. Free models cost nothing within OpenRouter's daily limits."
