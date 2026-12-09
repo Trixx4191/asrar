@@ -8,7 +8,7 @@ html[data-bg="wallpaper"] .chat-page { background: transparent; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 .msg { margin: 0 0 22px; }
-.msg.fresh { animation: rise var(--dur-smooth) var(--spring-smooth) both; }
+.msg.fresh { animation: rise var(--dur-smooth) var(--spring-smooth) backwards; }
 
 /* Your messages */
 .msg-user { display: flex; flex-direction: column; align-items: flex-end; }
@@ -160,7 +160,7 @@ button.step:hover { background: var(--fill-4); }
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center;
   padding: 24px 24px calc(var(--composer-h) + 20px);
-  animation: rise var(--dur-smooth) var(--spring-smooth) both;
+  animation: rise var(--dur-smooth) var(--spring-smooth) backwards;
 }
 .empty .big-mark {
   display: block; width: 64px; height: 100px; background: var(--tint);
@@ -206,7 +206,7 @@ html[data-bg="wallpaper"] .card { background: color-mix(in srgb, var(--cell) 55%
   background: var(--menu-bg); backdrop-filter: blur(20px) saturate(1.8);
   border: .5px solid var(--sep-strong); box-shadow: var(--shadow-2);
   color: var(--label-2);
-  animation: rise var(--dur-bouncy) var(--spring-bouncy) both;
+  animation: rise var(--dur-bouncy) var(--spring-bouncy) backwards;
 }
 .jump:hover { color: var(--label); }
 .jump .icon { font-size: 16px; }
@@ -252,7 +252,7 @@ html[data-bg="wallpaper"] .composer { background: var(--material); backdrop-filt
 .chip-toggle:active:not(:disabled) { transform: scale(.95); }
 .chip-toggle:disabled { opacity: .45; }
 .chip-toggle.on, .chip-toggle.note { color: var(--tint); background: var(--tint-soft); border-color: transparent; }
-.chip-toggle.note { animation: rise var(--dur-bouncy) var(--spring-bouncy) both; }
+.chip-toggle.note { animation: rise var(--dur-bouncy) var(--spring-bouncy) backwards; }
 .send {
   width: 32px; height: 32px; border-radius: 50%; flex: none;
   display: grid; place-items: center;
@@ -264,7 +264,7 @@ html[data-bg="wallpaper"] .composer { background: var(--material); backdrop-filt
 .send.idle, .send:disabled { background: var(--fill-2); color: var(--label-3); }
 .send.stop { background: var(--label); color: var(--window); }
 .send.stop .icon { font-size: 12px; }
-.send-glyph { animation: pop var(--dur-bouncy) var(--spring-bouncy) both; }
+.send-glyph { animation: pop var(--dur-bouncy) var(--spring-bouncy) backwards; }
 @keyframes pop { from { opacity: 0; transform: scale(.4); } }
 .hint { text-align: center; font-size: 11.5px; color: var(--label-3); margin-top: 7px; pointer-events: auto; }
 
@@ -314,7 +314,7 @@ html[data-bg="wallpaper"] .plan-card { background: var(--material); backdrop-fil
   background: color-mix(in srgb, var(--orange) 11%, var(--composer));
   border: .5px solid color-mix(in srgb, var(--orange) 38%, transparent);
   box-shadow: var(--shadow-1);
-  animation: rise var(--dur-bouncy) var(--spring-bouncy) both;
+  animation: rise var(--dur-bouncy) var(--spring-bouncy) backwards;
 }
 .waiting .tile { width: 30px; height: 30px; border-radius: 8px; }
 .waiting .tile .icon { font-size: 16px; }

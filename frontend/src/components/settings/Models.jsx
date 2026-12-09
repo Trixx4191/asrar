@@ -139,7 +139,7 @@ function ModelDetail({ model, onBack, refreshModels }) {
       </Group>
 
       <Group header="Thinking" footer="How much the model reasons before it answers. Each provider receives this in its own format; models without reasoning ignore it.">
-        <Cell icon="lightbulb_fill" color="var(--yellow)" title="Effort">
+        <Cell title="Effort">
           <MenuSelect label="Thinking effort" value={model.reasoning_effort || ""} options={effortOptions}
             onChange={value => patch({ reasoning_effort: value }, `Thinking: ${effortLabel(value)}`)} />
         </Cell>

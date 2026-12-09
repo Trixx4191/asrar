@@ -132,7 +132,7 @@ html[data-bg="wallpaper"] .sb-group { background: color-mix(in srgb, var(--sb-ce
 .sb-group .cell .tile .icon { font-size: 15px; }
 .sb-group .cell .txt { padding: 9px 0; }
 .sb-group button.cell:hover:not(.selected) { background: var(--fill-4); }
-.sb-group .cell.selected { background: var(--tint-fill); color: #fff; }
+.sb-group .cell.selected, .sb-group button.cell.selected:is(:hover, :active) { background: var(--tint-fill); color: #fff; }
 .sb-group .cell.selected::before, .sb-group .cell.selected + .cell::before { opacity: 0; }
 
 .sb-foot {
@@ -227,7 +227,7 @@ html[data-bg="wallpaper"] .sb-group { background: color-mix(in srgb, var(--sb-ce
   border: .5px solid color-mix(in srgb, var(--red) 40%, var(--sep));
   box-shadow: var(--shadow-2);
   font-size: 13px;
-  animation: drop var(--dur-bouncy) var(--spring-bouncy) both;
+  animation: drop var(--dur-bouncy) var(--spring-bouncy) backwards;
 }
 .app-banner > .icon:first-child { color: var(--red); font-size: 17px; }
 .app-banner-text { flex: 1; min-width: 0; line-height: 1.35; }
