@@ -49,6 +49,7 @@ from core.preferences import load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
 from core import workspace, permissions, sandbox, checkpoints, approvals, steering, instructions
+from core import plugins as plugin_store, plugin_hooks
 from providers import get_provider
 from providers.configuration import setting
 from providers.base import Message, ProviderResponse
@@ -527,7 +528,7 @@ TOOL_SCHEMAS: list[dict] = [
         "type": "function",
         "function": {
             "name": "list_skills",
-            "description": "List the repository workflow skills available to guide this task.",
+            "description": "List the workflow skills and plugin commands available to guide this task.",
             "parameters": {
                 "type": "object",
                 "properties": {},
@@ -539,11 +540,12 @@ TOOL_SCHEMAS: list[dict] = [
         "type": "function",
         "function": {
             "name": "use_skill",
-            "description": "Load one repository workflow skill by name and return its Markdown playbook. Use list_skills first when unsure of the name.",
+            "description": "Load one workflow skill or plugin command by name and return its Markdown playbook. Use list_skills first when unsure of the name.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Skill directory/name, for example code-review or commit"}
+                    "name": {"type": "string", "description": "Skill name, for example code-review, or plugin:skill for a plugin skill such as engineering:standup"},
+                    "arguments": {"type": "string", "description": "Optional arguments for the skill ($ARGUMENTS)"}
                 },
                 "required": ["name"]
             }
@@ -750,6 +752,7 @@ TOOL_SCHEMAS.extend([
             "task": {"type": "string", "description": "Complete instructions for the subagent, including what to return"},
             "description": {"type": "string", "description": "3-6 word label shown to the user"},
             "mode": {"type": "string", "enum": ["explore", "worker"]},
+            "subagent_type": {"type": "string", "description": "Optional plugin agent type (plugin:name) from the list in the system prompt; it supplies the subagent's instructions and tools"},
         }, "required": ["task"]}
     }},
 ])
@@ -1039,19 +1042,21 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
         elif name == "list_skills":
             available = skill_catalog.list_skills()
             if not available:
-                return "No repository skills are available."
+                return "No skills are available."
             return "\n".join(
-                f"- {skill['name']}: {skill['description']} ({skill['path']})"
+                f"- {skill['name']}{' [' + skill['argument_hint'] + ']' if skill.get('argument_hint') else ''}: "
+                f"{skill['description']} ({skill['path']})"
                 for skill in available
             )
 
         elif name == "use_skill":
-            skill = skill_catalog.load_skill(args["name"])
+            skill, text = skill_catalog.skill_tool_text(args["name"], str(args.get("arguments") or ""),
+                                                        session_id=conversation_id)
             if not skill:
                 return f"Error: unknown or invalid skill '{args['name']}'. Call list_skills to see available skills."
             if conversation_id:
                 memory.log_event(conversation_id, "skill_loaded", {"name": skill["name"], "source": "tool"})
-            return f"Loaded skill: {skill['name']}\n\n{skill['content']}"
+            return f"Loaded skill: {skill['name']}\n\n{text}"
 
         elif name == "run_tests":
             r = await testing.run_tests(
@@ -1442,15 +1447,130 @@ def _tool_choice_system(system: str, tool_choice: str | None) -> str:
     return system + ACTIONABLE_SYSTEM_SUFFIX
 
 
-def _candidate_system_prompt(provider_name: str, user_input: str, custom_instructions: str) -> tuple[str, list[str]]:
+def _candidate_system_prompt(provider_name: str, user_input: str, custom_instructions: str,
+                             expanded: list[dict] | None = None, extra: str = "") -> tuple[str, list[str]]:
     is_local = model_registry.compact_provider(provider_name)
     skill_context, requested_skills = skill_catalog.prompt_context(
-        user_input, max_chars=160 if is_local else 8000,
+        user_input, max_chars=160 if is_local else 8000, expanded=expanded,
     )
     prompt = (LOCAL_SYSTEM_PROMPT if is_local else SYSTEM_PROMPT) + "\n\n" + skill_context
+    if extra:
+        prompt += "\n\n" + extra
     if custom_instructions:
         prompt += "\n\nUser custom instructions:\n" + custom_instructions
     return prompt, requested_skills
+
+
+def _plugin_agent_catalog(max_chars: int = 4000) -> str:
+    """Plugin agent types the model can pass to spawn_agent."""
+    try:
+        agents = plugin_store.agent_definitions()
+    except Exception:
+        logger.warning("plugin agents could not be read", exc_info=True)
+        return ""
+    if not agents:
+        return ""
+    lines = ["Plugin agent types (spawn_agent subagent_type; give the task in full):"]
+    used = len(lines[0])
+    for name, spec in agents.items():
+        line = f"- {name}: {spec['description'][:240]}"
+        if used + len(line) > max_chars:
+            break
+        lines.append(line)
+        used += len(line) + 1
+    return "\n".join(lines)
+
+
+# Claude Code tool names → the Asrār tools that do the same job.
+CLAUDE_TOOL_EQUIVALENTS = {
+    "Bash": {"run_command", "run_tests", "execute_code", "git_status", "git_diff", "git_log", "git_commit",
+             "pip_install", "npm_install", "list_processes", "inspect_process", "kill_process"},
+    "BashOutput": {"list_processes", "inspect_process"}, "KillShell": {"kill_process"}, "KillBash": {"kill_process"},
+    "Read": {"read_file"}, "NotebookRead": {"read_file"},
+    "Write": {"write_file", "create_project"},
+    "Edit": {"edit_file", "apply_patch"}, "MultiEdit": {"multi_edit", "apply_patch"}, "NotebookEdit": {"edit_file"},
+    "Glob": {"find_files"}, "Grep": {"search_code", "semantic_search"}, "LS": {"list_dir"},
+    "WebFetch": {"fetch_page", "download_url"}, "WebSearch": {"web_search"},
+    "TodoWrite": {"update_plan"}, "Task": {"spawn_agent"}, "Agent": {"spawn_agent"},
+    "Skill": {"use_skill", "list_skills"}, "SlashCommand": {"use_skill", "list_skills"},
+}
+
+
+def _native_tool_names() -> set[str]:
+    return {schema["function"]["name"] for schema in TOOL_SCHEMAS}
+
+
+def _map_claude_tools(names: list[str]) -> set[str]:
+    native = _native_tool_names()
+    mapped: set[str] = set()
+    for raw in names:
+        name = re.sub(r"\(.*\)$", "", raw).strip()
+        if name in CLAUDE_TOOL_EQUIVALENTS:
+            mapped |= CLAUDE_TOOL_EQUIVALENTS[name]
+        elif name in native:
+            mapped.add(name)
+        elif name.startswith("mcp__") or name == "*":
+            mapped.add("discover_tools")
+    return mapped
+
+
+def _resolve_plugin_agent(name: str) -> dict | None:
+    agents = plugin_store.agent_definitions()
+    if name in agents:
+        return agents[name]
+    matches = [spec for spec in agents.values() if spec["short"] == name]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _agent_tool_limits(spec: dict) -> tuple[set[str] | None, bool]:
+    """(allowed native tools or None for all, whether the agent can change things)."""
+    allowed = _map_claude_tools(spec["tools"]) if spec["tools"] and "*" not in spec["tools"] else None
+    if allowed is not None:
+        allowed |= {"use_skill", "list_skills"}
+    denied = _map_claude_tools(spec["disallowed_tools"]) - {"discover_tools"}
+    usable = (allowed if allowed is not None else _native_tool_names()) - denied
+    writes = any(permissions.tool_class(name) != permissions.READ for name in usable)
+    if allowed is None and denied:
+        allowed = usable | {"discover_tools"}
+    return allowed, writes
+
+
+def _subagent_writes(args: dict) -> bool:
+    if not isinstance(args, dict):
+        return False
+    kind = args.get("subagent_type")
+    if kind and kind not in {"explore", "worker"}:
+        try:
+            spec = _resolve_plugin_agent(str(kind))
+        except Exception:
+            spec = None
+        return bool(spec and _agent_tool_limits(spec)[1])
+    return args.get("mode") == "worker" or kind == "worker"
+
+
+def _hook_tool(name: str, args: dict) -> tuple[str, dict, set[str]]:
+    """Describe a call to hooks in Claude Code's terms."""
+    state = runtime_mgr.current()
+    external = getattr(state, "external_tools", {}).get(name) if state is not None else None
+    if external is not None:
+        server, tool = getattr(external, "server_name", None), getattr(external, "tool_name", None)
+        described = plugin_hooks.describe_tool(name, args, mcp_server=server, mcp_tool=tool)
+        plugin_name = plugin_hooks.plugin_mcp_name(server, tool) if server and tool else None
+        if plugin_name:
+            return plugin_name, described[1], described[2] | {plugin_name}
+        return described
+    return plugin_hooks.describe_tool(name, args)
+
+
+def _hook_payload(session_id: str, mode: str, options, messages: list[dict] | None, event: str) -> dict:
+    payload = {"session_id": session_id, "permission_mode": plugin_hooks.permission_mode(mode, options.plan_mode)}
+    if messages is not None and plugin_hooks.has_hooks(event):
+        try:
+            payload["transcript_path"] = plugin_hooks.write_transcript(session_id, messages)
+        except OSError:
+            logger.warning("could not write the hook transcript", exc_info=True)
+    payload.setdefault("transcript_path", "")
+    return payload
 
 
 async def _llm_call_with_tools(provider, model_id, messages, system, provider_name, *, tool_choice=None):
@@ -1696,6 +1816,10 @@ class TaskOptions:
     user_message_id: int | None = None     # links the saved transcript and checkpoints
     approver: Any = None                   # async (tool, args, summary) -> "allow" | "allow_chat" | "deny"
     subagent: bool = False
+    session_id: str | None = None          # hook session (defaults to the conversation)
+    agent_type: str | None = None          # plugin agent name for subagents
+    agent_prompt: str | None = None        # plugin agent instructions
+    allowed_tools: set | None = None       # plugin agent tool limit (None: all)
 
 
 VERIFY_NUDGE = (
@@ -1818,6 +1942,8 @@ def _environment_prompt(mode: str, options: TaskOptions, sandbox_ok: bool) -> st
         text += "\n\n" + PLAN_MODE_PROMPT
     if options.subagent:
         text += "\n\n" + SUBAGENT_PROMPT
+    if options.agent_prompt:
+        text += f"\n\n# Agent instructions ({options.agent_type})\n" + options.agent_prompt
     return text
 
 
@@ -1829,6 +1955,10 @@ def _blocked_tools(mode: str, options: TaskOptions, sandbox_ok: bool) -> set[str
         blocked |= permissions.EXEC_TOOLS - (permissions.SANDBOXABLE if sandbox_ok else set())
     if options.subagent:
         blocked |= {"spawn_agent", "update_plan", "rollback_plan"}
+    if options.allowed_tools is not None:
+        blocked |= _native_tool_names() - set(options.allowed_tools) - {"discover_tools"}
+        if "discover_tools" not in options.allowed_tools:
+            blocked.add("discover_tools")
     return blocked
 
 
@@ -1881,10 +2011,34 @@ async def _run_subagent(args: dict, conversation_id: str | None) -> str:
     task = str(args.get("task") or "").strip()
     if not task:
         return "Error: spawn_agent needs a task."
-    mode = "worker" if args.get("mode") == "worker" else "explore"
+    kind = str(args.get("subagent_type") or "").strip()
+    spec = None
+    if kind and kind not in {"explore", "worker"}:
+        spec = _resolve_plugin_agent(kind)
+        if spec is None:
+            available = ", ".join(plugin_store.agent_definitions()) or "none"
+            return f"Error: unknown subagent_type {kind!r}. Plugin agent types: {available}."
+    if spec is not None:
+        allowed, writes = _agent_tool_limits(spec)
+        mode = "worker" if writes else "explore"
+    else:
+        allowed = None
+        mode = "worker" if args.get("mode") == "worker" or kind == "worker" else "explore"
     sub_mode = "read-only" if mode == "explore" or parent.permission_mode in {"read-only", "ask"} else parent.permission_mode
+    # Plugin agents may name a model ("sonnet", "opus" …); Asrār keeps the
+    # parent's model so a plugin never switches the user to a different (paid) provider.
     model_key = getattr(parent, "model_key", None)
-    options = TaskOptions(workspace=str(workspace.current()), permission_mode=sub_mode, subagent=True)
+    session_id = getattr(parent, "conversation_id", None) or f"task-{id(parent)}"
+    options = TaskOptions(workspace=str(workspace.current()), permission_mode=sub_mode, subagent=True,
+                          session_id=session_id, agent_type=spec["name"] if spec else mode,
+                          agent_prompt=plugin_store.substitute(spec["prompt"], plugin_store.plugin_for(spec["plugin"]))
+                          if spec and plugin_store.plugin_for(spec["plugin"]) else (spec["prompt"] if spec else None),
+                          allowed_tools=allowed)
+    start = await plugin_hooks.run("SubagentStart", {
+        "session_id": session_id, "agent_type": options.agent_type, "agent_id": f"agent-{id(options)}",
+    }, match=options.agent_type, session_id=session_id)
+    if start.context:
+        task = task + "\n\n" + "\n".join(start.context)
     with runtime_mgr.task_scope(TOOL_SCHEMAS, depth=parent.depth + 1, permission_mode=sub_mode) as child:
         try:
             result = await _run_task(task, [], model_key, None, options=options)
@@ -1897,7 +2051,7 @@ async def _run_subagent(args: dict, conversation_id: str | None) -> str:
     if tools_used:
         summary += ": " + ", ".join(dict.fromkeys(tools_used))
     status = "incomplete" if result.get("incomplete") else "finished"
-    label = args.get("description") or mode
+    label = args.get("description") or (spec["name"] if spec else mode)
     return f"Subagent ({label}) {status} after {summary}.\n\n{result.get('response', '')}"
 
 
@@ -2424,7 +2578,7 @@ def _first_event_timeout(messages: list[dict]) -> float:
 
 def _mutating(call: dict) -> bool:
     if call["tool"] == "spawn_agent":
-        return isinstance(call.get("args"), dict) and call["args"].get("mode") == "worker"
+        return _subagent_writes(call.get("args"))
     return permissions.tool_class(call["tool"]) != permissions.READ
 
 
@@ -2438,8 +2592,7 @@ def _save_turn(conversation_id: str | None, options: TaskOptions, turn: list[dic
 
 def _parallel_safe(call: dict) -> bool:
     if call["name"] == "spawn_agent":
-        args = call.get("args") if isinstance(call.get("args"), dict) else {}
-        return args.get("mode", "explore") != "worker"
+        return not _subagent_writes(call.get("args"))
     return call["name"] in orchestrator.READ_ONLY_TOOLS
 
 
