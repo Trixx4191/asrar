@@ -5,6 +5,7 @@ import { useConfirm } from "../ui/Sheet";
 import { useToast } from "../ui/Toast";
 import { SettingsPage } from "./Page";
 import { api } from "../../api";
+import { toolArgument, toolInfo } from "../chat/tools";
 
 const TASK_ICONS = {
   code: { icon: "chevron_left_slash_chevron_right", color: "var(--blue)" },
@@ -18,6 +19,34 @@ const TASK_ICONS = {
   chat: { icon: "bubble_left_fill", color: "var(--green)" },
   general: { icon: "bubble_left_fill", color: "var(--green)" },
 };
+
+// The log holds four kinds of entry: tasks, tool calls, provider retries and
+// reminders to verify changes. Each gets its own icon and wording.
+function describe(entry) {
+  if (entry.retry) {
+    return {
+      icon: "arrow_clockwise", color: "var(--orange)",
+      title: `Retried ${entry.model || "the model"}`,
+      sub: [entry.error, entry.attempt ? `attempt ${entry.attempt}` : null].filter(Boolean).join(" · "),
+    };
+  }
+  if (entry.verification_nudge) {
+    const files = Array.isArray(entry.dirty_files) ? entry.dirty_files : [];
+    return { icon: "checkmark_seal", color: "var(--teal)", title: "Reminded to verify changes", sub: files.join(", ") };
+  }
+  if (entry.tool) {
+    const info = toolInfo(entry.tool);
+    const target = toolArgument(entry.args);
+    const title = target ? `${info.done} ${target}` : info.done;
+    const preview = typeof entry.result_preview === "string" ? entry.result_preview.split("\n")[0].trim() : "";
+    return { icon: info.icon, color: info.color, title, sub: [entry.tool, preview && preview !== title ? preview : null].filter(Boolean).join(" · ") };
+  }
+  const kind = TASK_ICONS[(entry.task_type || "").toLowerCase()] || { icon: "bolt_fill", color: "var(--pink)" };
+  return {
+    icon: kind.icon, color: kind.color, title: entry.task || "Task",
+    sub: [entry.task_type, entry.model, entry.tools?.length ? entry.tools.join(", ") : null].filter(Boolean).join(" · "),
+  };
+}
 
 function dayLabel(date) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -65,18 +94,18 @@ export default function Activity() {
       <IconButton icon="arrow_clockwise" label="Refresh" onClick={load} />
       <IconButton icon="trash" label="Clear activity" disabled={!tasks?.length} onClick={clear} />
     </>}>
-      <p className="form-note top">A short log of recent tasks: the model Asrār chose and the tools it used.</p>
+      <p className="form-note top">Recent tasks, tool calls and retries, newest first.</p>
       {tasks === null && <Group><Cell title="Loading…" tile={<Tile color="var(--gray)"><Spinner label="Loading" /></Tile>} /></Group>}
       {tasks !== null && !tasks.length && <Group><Cell title={error || "No activity yet."} sub={error ? null : "Tasks appear here as you chat."} /></Group>}
       {groups.map(group => (
         <Group key={group.label} header={group.label}>
           {group.items.map(task => {
-            const kind = TASK_ICONS[(task.task_type || "").toLowerCase()] || { icon: "bolt_fill", color: "var(--pink)" };
+            const row = describe(task);
             const time = task.ts ? new Date(task.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
             return (
-              <Cell key={task.index} icon={kind.icon} color={kind.color} className="task-cell" value={time}
-                title={<span className="clamp-2">{task.task}</span>}
-                sub={[task.task_type, task.model, task.tools?.length ? task.tools.join(", ") : null].filter(Boolean).join(" · ")} />
+              <Cell key={task.index} icon={row.icon} color={row.color} className="task-cell" value={time}
+                title={<span className="clamp-2">{row.title}</span>}
+                sub={row.sub ? <span className="clamp-2">{row.sub}</span> : null} />
             );
           })}
         </Group>
