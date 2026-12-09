@@ -32,6 +32,22 @@ function shortTime(time, today) {
   return date.toLocaleDateString([], { month: "short", day: "numeric", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "2-digit" }) });
 }
 
+// Up and Down move between rows; Home and End jump to the ends.
+function arrowFocus(event, selector) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const items = [...event.currentTarget.querySelectorAll(selector)].filter(item => !item.disabled);
+  const index = items.indexOf(document.activeElement);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : index + (event.key === "ArrowDown" ? 1 : -1);
+  items[Math.max(0, Math.min(items.length - 1, next))].focus();
+}
+
+function focusFirst(selector) {
+  const target = [...document.querySelectorAll(`.sidebar ${selector}`)].find(item => !item.disabled && !item.closest(".nav-ghost"));
+  target?.focus();
+}
+
 function ChatList({ conversations, activeId, busy, waiting, query, onSelect, onDelete }) {
   const listRef = useRef(null);
   const glideRef = useRef(null);
@@ -70,7 +86,7 @@ function ChatList({ conversations, activeId, busy, waiting, query, onSelect, onD
 
   const empty = !groups.length;
   return (
-    <div className="chat-list" ref={listRef} role="list">
+    <div className="chat-list" ref={listRef} role="list" onKeyDown={event => arrowFocus(event, ".chat-open")}>
       <div className="sel-glide" ref={glideRef} aria-hidden="true" />
       {empty && <div className="sb-empty">{query ? "No matching chats" : "No chats yet. Start one from the message box."}</div>}
       {groups.map(group => (
@@ -121,7 +137,10 @@ function ChatsPage({ agentName, onNew, busy, searchRef, ...listProps }) {
     <label className="search">
       <Icon name="search" />
       <input ref={searchRef} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search" aria-label="Search chats"
-        onKeyDown={event => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }} />
+        onKeyDown={event => {
+          if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); }
+          else if (event.key === "ArrowDown") { event.preventDefault(); focusFirst(".chat-open"); }
+        }} />
       {query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery("")}><Icon name="xmark_circle_fill" /></button>}
     </label>
     <div className="sb-scroll">
@@ -144,9 +163,13 @@ function SettingsNav({ section, onSection, onBack, searchRef }) {
     <label className="search">
       <Icon name="search" />
       <input ref={searchRef} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search" aria-label="Search settings"
-        onKeyDown={event => { if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); } }} />
+        onKeyDown={event => {
+          if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); }
+          else if (event.key === "ArrowDown") { event.preventDefault(); focusFirst(".settings-nav .cell"); }
+          else if (event.key === "Enter" && groups.length) { event.preventDefault(); onSection(groups[0][0].id); }
+        }} />
     </label>
-    <nav className="sb-scroll settings-nav" aria-label="Settings">
+    <nav className="sb-scroll settings-nav" aria-label="Settings" onKeyDown={event => arrowFocus(event, ".cell")}>
       {!groups.length && <div className="sb-empty">No matching settings</div>}
       {groups.map((group, index) => (
         <div key={index} className="sb-group">
