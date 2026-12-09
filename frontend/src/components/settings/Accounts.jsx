@@ -202,6 +202,16 @@ function AccountDetail({ id, connection, catalog, runtime, preferences, savePref
     if (ok) action("logout");
   }
 
+  // Muse starts on Wonder at max effort when the account offers it.
+  function useInChat() {
+    if (id !== "muse") { onUseRuntime(id); return; }
+    const wonder = catalog.find(model => model.id === "muse-wonder-1.0");
+    onUseRuntime("muse", {
+      muse_model: wonder?.id || null,
+      muse_effort: wonder?.supportedReasoningEfforts?.some(level => level.reasoningEffort === "max") ? "max" : null,
+    });
+  }
+
   async function copyCode(value) {
     try { await navigator.clipboard.writeText(value); setCopied(true); setTimeout(() => setCopied(false), 1800); }
     catch { setError("Copy the code shown here by hand."); }
@@ -268,7 +278,7 @@ function AccountDetail({ id, connection, catalog, runtime, preferences, savePref
         <Group footer={inUse ? `New messages use ${provider.name}.` : `Switch new chats to ${provider.name}.`}>
           {inUse
             ? <Cell title="In use" tile={<Tile icon="checkmark" color="var(--green)" />} />
-            : <Cell title="Use in chat" tint icon="bubble_left_fill" color="var(--tint-fill)" onClick={() => onUseRuntime(id)} />}
+            : <Cell title="Use in chat" tint icon="bubble_left_fill" color="var(--tint-fill)" onClick={useInChat} />}
         </Group>
         <DefaultModel id={id} preferences={preferences} catalog={catalog} save={save} />
         {provider.usage && <CodexUsage />}

@@ -1,6 +1,6 @@
 # Muse Code in Asrār
 
-Accounts & connections includes **Meta · Muse Code**. Sign in with Meta, approve the device code in your browser, then choose **Use Muse in chat** and start a new conversation. The button selects Muse Wonder at `max` effort when the account's catalog offers it. You can change the model and effort in the chat toolbar.
+Open **Settings → Accounts → Muse**. Sign in with Meta, approve the device code in your browser, then choose **Use in chat** and start a new conversation. The button selects Muse Wonder at `max` effort when the account's catalog offers it. You can change the model and effort in the chat toolbar.
 
 Muse Wonder Full appears only when Meta returns it for your account. It requires Power Usage or Maximum Usage. Choosing `max` reasoning on Wonder does not select Wonder Full. Asrār starts its Muse host in Standard mode (`--contributor-mode off`) without changing the stored account setting. Your plan’s Standard-mode limits apply.
 
