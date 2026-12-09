@@ -52,7 +52,25 @@ const TOOLS = {
   configure_model: MODEL("Configured a model", "Configuring a model"),
   test_model: MODEL("Tested a model", "Testing a model"),
   list_models: MODEL("Listed models", "Listing models"),
+  browser: tool("globe", "var(--blue)", "Browser", "Using the browser"),
+  browser_action: tool("cursorarrow_click", "var(--blue)", "Interacted", "Interacting"),
+  dev_server: tool("play_rectangle", "var(--green)", "Dev server", "Starting the server"),
 };
+
+// "navigate https://…", "click Submit button", "start npm run dev".
+export function browserArgument(name, args) {
+  if (!args) return "";
+  const action = args.action || "";
+  const target = args.url || args.element || args.text || args.text_value || args.key || args.command || args.name
+    || args.ref || args.selector || args.preset || "";
+  return [action.replace(/_/g, " "), target].filter(Boolean).join(" ");
+}
+
+// Paths of screenshots the browser tool saved, read from its results.
+export function screenshotPaths(calls) {
+  return (calls || []).filter(call => call.name === "browser" && typeof call.result === "string")
+    .map(call => call.result.match(/^Screenshot saved to (\S+\.png)/)?.[1]).filter(Boolean);
+}
 
 function humanize(name) {
   const text = String(name || "Tool").replace(/[_-]+/g, " ").trim();
@@ -72,8 +90,9 @@ export function toolInfo(name) {
 const ARG_KEYS = ["path", "file_path", "file", "command", "cmd", "query", "pattern", "url", "skill", "name", "task", "description",
   "packages", "package", "model", "key", "pid", "message", "notebook_path"];
 
-export function toolArgument(args) {
+export function toolArgument(args, name) {
   if (!args || typeof args !== "object") return "";
+  if (["browser", "browser_action", "dev_server"].includes(name)) return browserArgument(name, args);
   for (const key of ARG_KEYS) {
     const value = args[key];
     if (value === undefined || value === null || value === "") continue;
@@ -95,6 +114,15 @@ export function toolArgument(args) {
 export function toolSummary(name, result, success) {
   if (success === false) return "Failed";
   if (typeof result !== "string" || !result) return "";
+  if (name === "browser" || name === "browser_action") {
+    const errors = result.match(/Console errors so far: (\d+)/);
+    if (errors) return `${errors[1]} console error${errors[1] === "1" ? "" : "s"}`;
+    if (/^HTTP [45]\d\d/.test(result)) return result.split("\n")[0];
+  }
+  if (name === "dev_server") {
+    const url = result.match(/ready at (\S+)/);
+    if (url) return url[1];
+  }
   if (["run_tests", "run_command", "Bash", "Terminal"].includes(name)) {
     const tests = result.match(/(\d+) passed(?:[^\n]*?(\d+) failed)?/);
     if (tests) return tests[2] ? `${tests[1]} passed, ${tests[2]} failed` : `${tests[1]} passed`;

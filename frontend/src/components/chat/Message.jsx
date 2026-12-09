@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import Icon from "../Icon";
 import Disclosure from "../ui/Disclosure";
 import { Button, Spinner, Tile } from "../ui/Controls";
@@ -6,7 +6,8 @@ import Markdown from "./Markdown";
 import { BrandMark } from "../ui/Brand";
 import { modelBrand, providerName } from "../../brands";
 import DiffView, { diffFiles } from "./DiffView";
-import { toolArgument, toolInfo, toolSummary } from "./tools";
+import { screenshotPaths, toolArgument, toolInfo, toolSummary } from "./tools";
+import { api } from "../../api";
 import { permissionMode } from "../../permissions";
 
 const compact = value => {
@@ -57,7 +58,7 @@ function ToolStep({ call, live }) {
   const [open, setOpen] = useState(false);
   const info = toolInfo(call.name);
   const state = callState(call, live);
-  const argument = toolArgument(call.args);
+  const argument = toolArgument(call.args, call.name);
   const summary = state === "running" ? "" : toolSummary(call.name, call.result, call.success);
   const hasOutput = state !== "running" && typeof call.result === "string" && call.result.trim();
   const body = <>
@@ -83,7 +84,7 @@ function Activity({ calls, live }) {
   const failed = calls.filter(call => call.success === false).length;
   const current = live ? [...calls].reverse().find(call => callState(call, live) === "running") : null;
   const currentInfo = current ? toolInfo(current.name) : null;
-  const currentArgument = current ? toolArgument(current.args) : "";
+  const currentArgument = current ? toolArgument(current.args, current.name) : "";
   const label = current
     ? `${currentInfo.doing}${currentArgument ? ` ${currentArgument}` : ""}…`
     : live ? "Working…" : failed ? `Finished with ${failed} failed step${failed === 1 ? "" : "s"}` : "Finished";
@@ -98,6 +99,31 @@ function Activity({ calls, live }) {
       {calls.map((call, index) => <ToolStep key={call.id || index} call={call} live={live} />)}
     </Disclosure>
   );
+}
+
+// Screenshots the agent's browser took during this turn.
+function Screenshot({ path }) {
+  const [src, setSrc] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api(`/browser/screenshot?path=${encodeURIComponent(path)}`)
+      .then(data => live && setSrc(data.data_url)).catch(() => live && setFailed(true));
+    return () => { live = false; };
+  }, [path]);
+  if (failed) return null;
+  return (
+    <figure className="browser-shot">
+      {src ? <img src={src} alt="Browser screenshot" loading="lazy" />
+        : <div className="browser-shot-wait"><Spinner label="Loading screenshot" /></div>}
+    </figure>
+  );
+}
+
+function Screenshots({ calls }) {
+  const paths = screenshotPaths(calls);
+  if (!paths.length) return null;
+  return <div className="browser-shots">{paths.map(path => <Screenshot key={path} path={path} />)}</div>;
 }
 
 function FileChange({ file, defaultOpen }) {
@@ -206,6 +232,7 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
       {msg.planMode && <div className="mode-chip"><Icon name="list_bullet_below_rectangle" />Plan mode · nothing will be changed</div>}
       {showActivity && msg.reasoning && <Thinking text={msg.reasoning} active={streaming && !msg.content} />}
       {hasTools && <Activity calls={msg.toolCalls} live={streaming} />}
+      {hasTools && <Screenshots calls={msg.toolCalls} />}
       {msg.steers?.length > 0 && (
         <div className="notes">
           {msg.steers.map((note, index) => {

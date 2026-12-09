@@ -350,3 +350,9 @@ pre.sheet-preview.code {
 }
 .text-input:focus { box-shadow: 0 0 0 3px var(--tint-soft); }
 .text-input::placeholder { color: var(--label-3); }
+
+/* Screenshots from the agent's browser */
+.browser-shots { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
+.browser-shot { margin: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--separator, rgba(128,128,128,.25)); max-width: 640px; background: var(--fill-3); }
+.browser-shot img { display: block; width: 100%; height: auto; }
+.browser-shot-wait { display: grid; place-items: center; height: 120px; }

@@ -323,7 +323,7 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
         if target is page:
             options["full_page"] = bool(args.get("full_page"))
         await target.screenshot(**options)
-        return {"text": f"Screenshot of {page.url} saved to {path}. Use snapshot to read the page's text and refs.",
+        return {"text": f"Screenshot saved to {path}\nPage: {page.url}\nThe user sees this image in the chat. Use snapshot to read the page's text and refs.",
                 "image": str(path)}
     if action == "console":
         entries = item.console

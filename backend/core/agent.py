@@ -1118,8 +1118,6 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             except Exception as exc:  # Playwright timeouts and target errors
                 first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
                 return f"Error: {first[:400]}. Take a fresh snapshot and use a ref from it."
-            if result.get("image"):
-                _screenshots.setdefault(key, []).append(result["image"])
             return result["text"]
 
         elif name == "dev_server":
@@ -1390,8 +1388,6 @@ async def _call_tool(name: str, args: dict, conversation_id: str | None = None) 
 
 
 _TOOL_FAILURE_MARKERS = ("error:", "❌", "⛔")
-# Screenshots taken by the browser tool, waiting to be shown in the chat.
-_screenshots: dict[str, list[str]] = {}
 
 # Repeated successful commands or process/network polls may be intentional.
 # Only static observations, plan churn, and failed calls count as stalled work.
@@ -2745,9 +2741,6 @@ async def _agent_events(
                 _log({"tool": tc["name"], "args": {k: str(v)[:100] for k, v in tc["args"].items()},
                       "result_preview": result[:200]})
                 yield {"tool_result": tc["name"], "tool_call_id": tc["id"], "preview": result[:300], "success": tool_success}
-                if tc["name"] == "browser":
-                    for shot in _screenshots.pop(conversation_id or "default", []):
-                        yield {"screenshot": True, "tool_call_id": tc["id"], "path": shot}
                 for diff in diffs_by_index.get(index, []):
                     yield {"diff": True, "path": workspace.display(diff["path"]), "unified_diff": diff["diff"]}
                 if tc["name"] == "update_plan" and state is not None and getattr(state, "latest_plan", None) is not None:
