@@ -53,7 +53,7 @@ const TOOLS = {
   test_model: MODEL("Tested a model", "Testing a model"),
   list_models: MODEL("Listed models", "Listing models"),
   browser: tool("globe", "var(--blue)", "Browser", "Using the browser"),
-  browser_action: tool("cursorarrow_click", "var(--blue)", "Interacted", "Interacting"),
+  browser_action: tool("cursor_rays", "var(--blue)", "Interacted", "Interacting"),
   dev_server: tool("play_rectangle", "var(--green)", "Dev server", "Starting the server"),
 };
 
