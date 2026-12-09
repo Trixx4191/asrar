@@ -18,7 +18,8 @@ const AUTH = [
   { value: "oauth", label: "OAuth 2.0", sub: "Authorize in Asrār" },
   { value: "bearer_env", label: "Bearer token", sub: "From an environment variable" },
 ];
-const AUTH_LABELS = { none: "No sign-in", oauth: "OAuth", bearer_env: "Bearer token" };
+const AUTH_LABELS = { none: "No sign-in", oauth: "OAuth", bearer_env: "Bearer token", auto: "OAuth if required", headers: "Headers from the plugin" };
+const usesOAuth = server => server.auth === "oauth" || server.auth === "auto";
 const AUTH_STATES = {
   authorized: { label: "Authorized", color: "var(--green)" },
   pending: { label: "Waiting…", color: "var(--orange)" },
@@ -44,7 +45,8 @@ function serverStatus(server, test, authorization) {
   if (test?.status === "connected") return { label: `${test.tools.length} tool${test.tools.length === 1 ? "" : "s"}`, color: "var(--green)" };
   if (test?.status === "authorization_required") return { label: "Needs authorization", color: "var(--orange)" };
   if (test?.status === "unavailable" || test?.status === "error") return { label: "Failed", color: "var(--red)" };
-  if (server.auth === "oauth") return authState(authorization);
+  if (server.error) return { label: "Not configured", color: "var(--orange)" };
+  if (server.auth === "oauth" || (server.auth === "auto" && authorization?.status === "authorized")) return authState(authorization);
   return { label: "On demand", color: "var(--gray)" };
 }
 
@@ -61,7 +63,8 @@ function ServerList({ servers, loading, tests, authStatus, onOpen, onAdd, onRefr
           const status = serverStatus(server, tests[server.name], authStatus[server.name]);
           return (
             <Cell key={server.name} icon={isRemote(server) ? "globe" : "terminal"} color={isRemote(server) ? "var(--blue)" : "var(--gray)"}
-              title={server.name} sub={isRemote(server) ? server.url : [server.command, ...(server.args || [])].filter(Boolean).join(" ") || "Local process"}
+              title={server.plugin ? `${server.plugin_server} · ${server.plugin.split("@")[0]}` : server.name}
+              sub={server.error || (isRemote(server) ? server.url : [server.command, ...(server.args || [])].filter(Boolean).join(" ") || "Local process")}
               data-nav-key={`mcp:${server.name}`} chevron onClick={() => onOpen(server.name)}>
               <StatusPill color={status.color}>{status.label}</StatusPill>
             </Cell>
@@ -116,10 +119,12 @@ function ServerDetail({ server, test, authorization, working, onTest, onAuthoriz
         {server.cwd && <Cell title="Folder" value={server.cwd} mono className="wrap-val" />}
         {server.environment_keys?.length > 0 && <Cell title="Environment" value={server.environment_keys.join(", ")} mono className="wrap-val" />}
         <Cell title="Sign-in" value={AUTH_LABELS[server.auth] || server.auth} />
+        {server.plugin && <Cell title="From plugin" value={server.plugin} mono />}
+        {server.error && <Cell title="Problem" value={server.error} className="wrap-val" />}
         {server.auth === "bearer_env" && server.token_env && <Cell title="Token variable" value={server.token_env} mono />}
       </Group>
 
-      {server.auth === "oauth" && (
+      {usesOAuth(server) && (
         <Group header="Authorization" footer={waiting ? "Finish in the page that opened. Asrār checks every second for up to five minutes." : authorization?.reason || null}>
           <Cell title="Status" tile={<Tile icon="lock_shield_fill" color={auth.color} />}>
             <StatusPill color={auth.color}>{auth.label}</StatusPill>
@@ -137,9 +142,11 @@ function ServerDetail({ server, test, authorization, working, onTest, onAuthoriz
         <Cell title={test?.status === "testing" ? "Testing…" : "Test connection"} tint center disabled={!!working} onClick={onTest} />
       </Group>
 
-      <Group footer="Removes the server and its saved authorization from Asrār. Nothing is uninstalled.">
-        <Cell title="Remove server…" destructive disabled={!!working} onClick={onRemove} />
-      </Group>
+      {server.plugin
+        ? <p className="form-note">This server comes from the {server.plugin} plugin. Disable the plugin under Plugins to remove it.</p>
+        : <Group footer="Removes the server and its saved authorization from Asrār. Nothing is uninstalled.">
+          <Cell title="Remove server…" destructive disabled={!!working} onClick={onRemove} />
+        </Group>}
     </SettingsPage>
   );
 }
@@ -227,7 +234,7 @@ export default function MCPServers() {
       const result = await api("/connections/mcp");
       const list = result.servers || [];
       setServers(list);
-      const statuses = await Promise.all(list.filter(server => server.auth === "oauth").map(async server => {
+      const statuses = await Promise.all(list.filter(usesOAuth).map(async server => {
         try { return [server.name, await api(`/connections/mcp/${encodeURIComponent(server.name)}/authorization`)]; }
         catch (e) { return [server.name, { status: "error", reason: e.message }]; }
       }));

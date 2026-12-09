@@ -6,6 +6,7 @@ import Models from "./Models";
 import Accounts from "./Accounts";
 import MCPServers from "./MCPServers";
 import Skills from "./Skills";
+import Plugins from "./Plugins";
 import Activity from "./Activity";
 import About from "./About";
 
@@ -16,6 +17,7 @@ const PAGES = {
   models: Models,
   accounts: Accounts,
   mcp: MCPServers,
+  plugins: Plugins,
   skills: Skills,
   activity: Activity,
   about: About,
