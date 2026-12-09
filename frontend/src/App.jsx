@@ -1,287 +1,301 @@
-import { useState, useEffect, useCallback } from "react";
-import Chat from "./components/Chat";
-import ModelRegistry from "./components/ModelRegistry";
-import TaskHistory from "./components/TaskHistory";
-import Settings from "./components/Settings";
-import Skills from "./components/Skills";
-import Connections from "./components/Connections";
-import MCPServers from "./components/MCPServers";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Chat from "./components/chat/Chat";
+import Sidebar from "./components/shell/Sidebar";
+import { ShellContext } from "./components/shell/Toolbar";
+import SettingsView from "./components/settings/SettingsView";
 import Icon from "./components/Icon";
+import { ToastProvider, useToast } from "./components/ui/Toast";
+import { ConfirmProvider, useConfirm } from "./components/ui/Sheet";
 import { api } from "./api";
 import { readWallpapers, importWallpaper, deleteWallpaper } from "./wallpaperStore";
-import { DEFAULT_APPEARANCE, normalizeAppearance, themeStyle } from "./appearance";
-import lilyWallpaper from "./assets/wallpapers/4tyfpm.jpeg";
-import floralWallpaper from "./assets/wallpapers/4bfb4.jpeg";
-import portraitWallpaper from "./assets/wallpapers/424.jpeg";
-import { PERMISSION_MODES, permissionMode } from "./permissions";
+import { BUILTIN_WALLPAPERS, DEFAULT_APPEARANCE, loadAppearance } from "./appearance";
+import { animate, viewTransition } from "./motion";
 
-const WALLPAPERS = [
-  { id: "lilies", name: "Midnight lilies", image: lilyWallpaper },
-  { id: "floral", name: "Ivory bloom", image: floralWallpaper },
-  { id: "portrait", name: "Lace portrait", image: portraitWallpaper },
+export const RUNTIMES = [
+  { id: "codex", label: "ChatGPT" },
+  { id: "claude", label: "Claude" },
+  { id: "muse", label: "Muse" },
+  { id: "kimi", label: "Kimi" },
+  { id: "api", label: "API models" },
 ];
-
-function loadAppearance() {
-  try { return normalizeAppearance(JSON.parse(localStorage.getItem("asrar_appearance") || "{}")); }
-  catch { return { ...DEFAULT_APPEARANCE }; }
-}
-
-const NAV = [
-  { id: "chat", icon: "workspace", label: "Workspace" },
-  { id: "skills", icon: "skills", label: "Skills" },
-  { id: "history", icon: "activity", label: "Activity" },
-  { id: "settings", icon: "settings", label: "Settings" },
-];
-
-function SubscriptionControls({ runtime, models, preferences, connected, busy, onChange }) {
-  const modelKey = `${runtime}_model`;
-  const effortKey = runtime === "muse" ? "muse_effort" : runtime === "claude" ? "claude_effort" : "reasoning_effort";
-  const current = preferences?.[modelKey];
-  const selected = models.find(m => (m.model || m.id) === current) || models.find(m => m.isDefault);
-  const label = runtime === "muse" ? "Muse" : runtime === "kimi" ? "Kimi" : runtime === "claude" ? "Claude" : "Codex";
-  return <>
-    <select aria-label={`${label} model`} disabled={busy || !connected} value={current || ""}
-      onChange={e => onChange({ [modelKey]: e.target.value || null, ...(runtime === "kimi" ? {} : { [effortKey]: null }) })}>
-      <option value="">Account default</option>
-      {current && !models.some(m => (m.model || m.id) === current) && <option value={current}>{current} (unavailable)</option>}
-      {models.map(m => <option key={m.id} value={m.model || m.id}>{m.displayName || m.model}</option>)}
-    </select>
-    {runtime !== "kimi" && <select aria-label={`${label} reasoning effort`} disabled={busy || !selected || !connected}
-      value={preferences?.[effortKey] || ""} onChange={e => onChange({ [effortKey]: e.target.value || null })}>
-      <option value="">Default effort</option>
-      {(selected?.supportedReasoningEfforts || []).map(level => <option key={level.reasoningEffort} value={level.reasoningEffort}>{level.reasoningEffort}</option>)}
-    </select>}
-  </>;
-}
+export const runtimeLabel = id => RUNTIMES.find(item => item.id === id)?.label || "ChatGPT";
 
 export default function App() {
-  const [resolvedTheme, setResolvedTheme] = useState("dark");
-  const [view, setView] = useState("chat");
-  const [setupExpanded, setSetupExpanded] = useState(false);
+  return (
+    <ToastProvider>
+      <ConfirmProvider>
+        <Workspace />
+      </ConfirmProvider>
+    </ToastProvider>
+  );
+}
+
+function Workspace() {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const chatRef = useRef(null);
+  const searchRef = useRef(null);
+  const settingsLayerRef = useRef(null);
+
+  // Appearance (per device)
   const [appearance, setAppearance] = useState(loadAppearance);
   useEffect(() => { localStorage.setItem("asrar_appearance", JSON.stringify(appearance)); }, [appearance]);
   const [wallpaper, setWallpaper] = useState(() => localStorage.getItem("asrar_wallpaper") || "lilies");
   useEffect(() => { localStorage.setItem("asrar_wallpaper", wallpaper); }, [wallpaper]);
   const [uploadedWallpapers, setUploadedWallpapers] = useState([]);
   const [wallpaperStorageError, setWallpaperStorageError] = useState("");
-  const wallpapers = [...WALLPAPERS, ...uploadedWallpapers];
-  useEffect(() => {
-    let active = true;
-    readWallpapers().then(images => { if (active) setUploadedWallpapers(images); })
-      .catch(e => { if (active) setWallpaperStorageError(e.message); });
-    return () => { active = false; };
-  }, []);
-  async function uploadWallpaper(file) {
-    const record = await importWallpaper(file);
-    setUploadedWallpapers(old => [...old, record]); setWallpaper(record.id);
-    setWallpaperStorageError("");
-  }
-  async function removeWallpaper(id) {
-    await deleteWallpaper(id);
-    setUploadedWallpapers(old => old.filter(image => image.id !== id));
-    setWallpaper(old => old === id ? "lilies" : old);
-  }
+  const wallpapers = useMemo(() => [...BUILTIN_WALLPAPERS, ...uploadedWallpapers], [uploadedWallpapers]);
+  const [systemLight, setSystemLight] = useState(() => matchMedia("(prefers-color-scheme: light)").matches);
+
+  // Backend state
   const [backendOk, setBackendOk] = useState(null);
-  const [models, setModels] = useState([]);
-  const [codexModels, setCodexModels] = useState([]);
-  const [claudeModels, setClaudeModels] = useState([]);
-  const [museModels, setMuseModels] = useState([]);
-  const [museConnection, setMuseConnection] = useState(null);
-  const [kimiModels, setKimiModels] = useState([]);
-  const [kimiConnection, setKimiConnection] = useState(null);
   const [preferences, setPreferences] = useState(null);
-  const [connection, setConnection] = useState(null);
-  const [claudeConnection, setClaudeConnection] = useState(null);
+  const [models, setModels] = useState([]);
+  const [connections, setConnections] = useState({ codex: null, claude: null, kimi: null, muse: null });
+  const [catalogs, setCatalogs] = useState({ codex: [], claude: [], kimi: [], muse: [] });
+  const [conversations, setConversations] = useState([]);
   const [error, setError] = useState("");
+
+  // Shell state
+  const [activeId, setActiveId] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const [forceModel, setForceModel] = useState(() => localStorage.getItem("asrar_force_model") || null);
+  useEffect(() => { localStorage.setItem("asrar_force_model", forceModel || ""); }, [forceModel]);
+  const [mode, setMode] = useState("chat");
+  const [settings, setSettings] = useState({ section: "general", sub: null, token: 0 });
+  const [settingsMounted, setSettingsMounted] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem("asrar_sidebar") === "hidden");
+  useEffect(() => { localStorage.setItem("asrar_sidebar", sidebarHidden ? "hidden" : "shown"); }, [sidebarHidden]);
+
   const runtime = preferences?.runtime || "codex";
+  const selectedConnection = runtime === "api" ? null : connections[runtime];
+  const agentName = preferences?.agent_name || "Asrār";
 
-
-  const refreshConnection = useCallback(async () => {
-    try {
-      const result = await api("/connections/codex");
-      setConnection(result);
-      if (result.connected && !result.login) {
-        const catalog = await api("/connections/codex/models");
-        setCodexModels(catalog.models || []);
-      } else setCodexModels([]);
-      return result;
-    } catch (e) { setError(e.message); }
-  }, []);
-  const refreshClaude = useCallback(async () => {
-    try {
-      const result = await api("/connections/claude");
-      setClaudeConnection(result);
-      if (result.connected && !result.login) {
-        const catalog = await api("/connections/claude/models");
-        setClaudeModels(catalog.models || []);
-      } else setClaudeModels([]);
-      return result;
-    } catch (e) { setError(e.message); }
-  }, []);
-  const refreshMuse = useCallback(async () => {
-    try {
-      const result = await api("/connections/muse");
-      setMuseConnection(result);
-      const catalog = result.connected && !result.login ? await api("/connections/muse/models") : { models: [] };
-      setMuseModels(catalog.models || []);
-      return result;
-    } catch (e) { setError(e.message); }
-  }, []);
-  const refreshKimi = useCallback(async () => {
-    try {
-      const result = await api("/connections/kimi");
-      setKimiConnection(result);
-      const catalog = result.connected ? await api("/connections/kimi/models") : { models: [] };
-      setKimiModels(catalog.models || []);
-      return result;
-    } catch (e) { setError(e.message); }
-  }, []);
-  useEffect(() => {
-    if (runtime === "kimi" && !busy) refreshKimi();
-  }, [runtime, busy, refreshKimi]);
+  // Loading
   const refreshModels = useCallback(async () => {
     try { const data = await api("/models"); setModels(data.models || []); }
     catch (e) { setError(e.message); }
   }, []);
+  const refreshAccount = useCallback(async name => {
+    try {
+      const result = await api(`/connections/${name}`);
+      setConnections(old => ({ ...old, [name]: result }));
+      const wantsCatalog = name === "kimi" ? result.connected : result.connected && !result.login;
+      const catalog = wantsCatalog ? await api(`/connections/${name}/models`) : { models: [] };
+      setCatalogs(old => ({ ...old, [name]: catalog.models || [] }));
+      return result;
+    } catch (e) { setError(e.message); }
+  }, []);
+  const refreshAccounts = useCallback(() => Promise.all(["codex", "claude", "kimi", "muse"].map(refreshAccount)), [refreshAccount]);
+  const fetchConversations = useCallback(async () => {
+    try { const data = await api("/conversations"); setConversations(data.conversations || []); }
+    catch { /* offline: keep the list we have */ }
+  }, []);
   const load = useCallback(async () => {
     try {
       await api("/health"); setBackendOk(true);
-      const settings = await api("/connections/preferences");
-      setPreferences(settings); setError("");
-      await Promise.all([refreshModels(), refreshConnection(), refreshClaude(), refreshKimi(), refreshMuse()]);
+      setPreferences(await api("/connections/preferences")); setError("");
+      await Promise.all([refreshModels(), refreshAccounts(), fetchConversations()]);
     } catch (e) { setBackendOk(false); setError(e.message); }
-  }, [refreshModels, refreshConnection, refreshClaude, refreshKimi, refreshMuse]);
+  }, [refreshModels, refreshAccounts, fetchConversations]);
   useEffect(() => { load(); }, [load]);
+
+  const backendRef = useRef(backendOk);
+  backendRef.current = backendOk;
   useEffect(() => {
     const timer = setInterval(async () => {
       try {
         await api("/health");
-        setBackendOk(true);
-      }
-      catch { setBackendOk(false); }
+        if (backendRef.current === false) load(); else setBackendOk(true);
+      } catch { setBackendOk(false); }
     }, 15000);
     return () => clearInterval(timer);
-  }, []);
+  }, [load]);
+  useEffect(() => { if (runtime === "kimi" && !busy) refreshAccount("kimi"); }, [runtime, busy, refreshAccount]);
   useEffect(() => {
-    if (view === "models") refreshModels();
-    if (view === "connections") { refreshConnection(); refreshClaude(); refreshKimi(); refreshMuse(); }
-  }, [view, refreshModels, refreshConnection, refreshClaude, refreshKimi, refreshMuse]);
-  useEffect(() => { localStorage.setItem("asrar_force_model", forceModel || ""); }, [forceModel]);
+    readWallpapers().then(setUploadedWallpapers).catch(e => setWallpaperStorageError(e.message));
+  }, []);
+
+  // Theme: applied to <html> so menus and sheets in portals pick it up too.
   useEffect(() => {
     const media = matchMedia("(prefers-color-scheme: light)");
-    const apply = () => {
-      const choice = appearance.mode || preferences?.theme || "dark";
-      const resolved = choice === "system" ? (media.matches ? "light" : "dark") : choice;
-      document.documentElement.dataset.theme = resolved; setResolvedTheme(resolved);
-    };
-    apply(); media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, [preferences?.theme, appearance.mode]);
+    const update = () => setSystemLight(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const themeChoice = appearance.mode || preferences?.theme || "dark";
+  const resolvedTheme = themeChoice === "system" ? (systemLight ? "light" : "dark") : themeChoice;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = resolvedTheme;
+    root.dataset.accent = appearance.accent;
+    root.dataset.bg = appearance.background;
+    root.dataset.motion = appearance.motion;
+    root.style.setProperty("--text-size", `${appearance.textSize}px`);
+    root.style.setProperty("--wall-dim", String(appearance.dim / 100));
+  }, [resolvedTheme, appearance]);
+  const changeAppearance = useCallback((changes, { transition = false } = {}) => {
+    const apply = () => setAppearance(old => ({ ...old, ...changes }));
+    if (transition) viewTransition(apply); else apply();
+  }, []);
+  const resetAppearance = useCallback(() => {
+    viewTransition(() => { setAppearance({ ...DEFAULT_APPEARANCE }); setWallpaper("lilies"); });
+  }, []);
+  async function uploadWallpaper(file) {
+    const record = await importWallpaper(file);
+    setUploadedWallpapers(old => [...old, record]);
+    setWallpaper(record.id);
+    setWallpaperStorageError("");
+    changeAppearance({ background: "wallpaper" });
+  }
+  async function removeWallpaper(id) {
+    await deleteWallpaper(id);
+    setUploadedWallpapers(old => old.filter(image => image.id !== id));
+    setWallpaper(old => (old === id ? "lilies" : old));
+  }
+  const wallImage = (wallpapers.find(item => item.id === wallpaper) || BUILTIN_WALLPAPERS[0]).image;
 
-  async function saveSettings(changes) {
+  // Preferences
+  const savePreferences = useCallback(async changes => {
     const result = await api("/connections/preferences", { method: "PATCH", body: changes });
-    setPreferences(result); return result;
-  }
-  async function changeSettings(changes) {
-    try { await saveSettings(changes); setError(""); return true; }
-    catch (e) { setError(e.message); return false; }
-  }
-  async function useRuntime(value) {
-    if (await changeSettings({ runtime: value })) setView("chat");
-  }
-  async function useApiAgent() {
-    if (await changeSettings({ runtime: "api" })) setView("chat");
-  }
-  const selectedConnection = runtime === "muse" ? museConnection : runtime === "kimi" ? kimiConnection : runtime === "claude" ? claudeConnection : runtime === "codex" ? connection : null;
-  const subscriptionName = runtime === "muse" ? "Meta" : runtime === "kimi" ? "Kimi" : runtime === "claude" ? "Claude" : "ChatGPT";
-  const agentName = preferences?.agent_name || "Asrār";
-  const isElectron = !!window.asrar;
+    setPreferences(result);
+    return result;
+  }, []);
+  const changeSettings = useCallback(async changes => {
+    try { await savePreferences(changes); return true; }
+    catch (e) { toast({ text: e.message, tone: "error" }); return false; }
+  }, [savePreferences, toast]);
 
-  return <div className="app-shell" data-wallpaper={wallpaper} style={{ ...themeStyle(appearance, resolvedTheme), "--wallpaper": `url("${(wallpapers.find(item => item.id === wallpaper) || WALLPAPERS[0]).image}")`,
-    "--glass-alpha": 1 - appearance.transparency / 100,
-    "--surface-alpha": Math.min(1, 1 - appearance.transparency / 100 + .10),
-    "--strong-alpha": Math.min(1, 1 - appearance.transparency / 100 + .24),
-    "--glass-blur": `${appearance.blur}px`, "--wallpaper-dim": appearance.dim / 100 }}>
-    <div className="workspace-wallpaper" aria-hidden="true" />
-    <div className="titlebar">
-      <span className="titlebar-wordmark">أسرار</span><span>{agentName}</span><span className="titlebar-caption">Local workspace</span>
-      {isElectron && <div className="titlebar-controls">
-        <button className="titlebar-btn" aria-label="Minimize" onClick={() => window.asrar.minimize()}><Icon name="minimize" size={15} /></button>
-        <button className="titlebar-btn" aria-label="Maximize" onClick={() => window.asrar.maximize()}><Icon name="maximize" size={13} /></button>
-        <button className="titlebar-btn close" aria-label="Close" onClick={() => window.asrar.close()}><Icon name="close" size={15} /></button>
-      </div>}
-    </div>
-    <div className="app-body">
-      <aside className="sidebar">
-        <div className="sidebar-logo"><div className="logo-name">{agentName}<span className="version-tag">WORKSPACE</span></div></div>
-        <nav className="sidebar-nav" aria-label="Main navigation">
-          {NAV.slice(0, 1).map(n => <button key={n.id} title={n.label} aria-current={view === n.id ? "page" : undefined} className={`nav-item ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}><Icon name={n.icon} className="nav-icon" /><span className="nav-label">{n.label}</span></button>)}
-          <details className="nav-group" open={setupExpanded} onToggle={event => setSetupExpanded(event.currentTarget.open)}>
-            <summary className={`nav-item nav-group-toggle ${["connections", "models", "mcp"].includes(view) ? "active" : ""}`}>
-            <Icon name="connections" className="nav-icon" /><span className="nav-label">Models & accounts</span>
-              <Icon name="chevron" size={14} className="nav-chevron" />
-            </summary>
-            <div className="nav-submenu">
-              {[{ id: "connections", icon: "connections", label: "Accounts" }, { id: "models", icon: "models", label: "Models" }, { id: "mcp", icon: "connections", label: "MCP servers" }].map(n => (
-                <button key={n.id} title={n.label} aria-current={view === n.id ? "page" : undefined} className={`nav-item nav-nested ${view === n.id ? "active" : ""}`} onClick={() => { setView(n.id); setSetupExpanded(false); }}>
-                  <Icon name={n.icon} className="nav-icon" /><span className="nav-label">{n.label}</span>
-                </button>
-              ))}
-            </div>
-          </details>
-          {NAV.slice(1).map(n => <button key={n.id} title={n.label} aria-current={view === n.id ? "page" : undefined} className={`nav-item ${view === n.id ? "active" : ""}`} onClick={() => setView(n.id)}><Icon name={n.icon} className="nav-icon" /><span className="nav-label">{n.label}</span></button>)}
-        </nav>
-        <div className="sidebar-footer">
-          <div className="wallpaper-picker" role="group" aria-label="Workspace wallpaper">
-            <span className="eyebrow">WALLPAPER</span>
-            <div>{wallpapers.map(item => <button key={item.id} className={`wallpaper-swatch ${wallpaper === item.id ? "selected" : ""}`} style={{ backgroundImage: `url("${item.image}")` }} title={item.name} aria-label={item.name} aria-pressed={wallpaper === item.id} onClick={() => setWallpaper(item.id)}>{wallpaper === item.id && <span>✓</span>}</button>)}</div>
+  // Navigation
+  const openSettings = useCallback((section, sub = null) => {
+    setSettings(old => ({ section: section || old.section, sub, token: old.token + 1 }));
+    setMode("settings");
+  }, []);
+  const closeSettings = useCallback(() => setMode("chat"), []);
+  const switchRuntime = useCallback(async (value, extra = {}) => {
+    if (await changeSettings({ runtime: value, ...extra })) setMode("chat");
+  }, [changeSettings]);
+
+  useEffect(() => { if (mode === "settings") setSettingsMounted(true); }, [mode]);
+  useLayoutEffect(() => {
+    const layer = settingsLayerRef.current;
+    if (!layer) return;
+    for (const running of layer.getAnimations()) running.cancel();
+    if (mode === "settings") {
+      animate(layer, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], "smooth");
+    } else {
+      const exit = layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease-in", fill: "forwards" });
+      exit.onfinish = () => setSettingsMounted(false);
+      chatRef.current?.focusComposer();
+    }
+  }, [mode, settingsMounted]);
+
+  // Conversations
+  const selectConversation = useCallback(id => {
+    setMode("chat");
+    chatRef.current?.open(id);
+  }, []);
+  const newChat = useCallback(() => {
+    setMode("chat");
+    chatRef.current?.newChat();
+    requestAnimationFrame(() => chatRef.current?.focusComposer());
+  }, []);
+  const deleteConversation = useCallback(async id => {
+    const item = conversations.find(conversation => conversation.id === id);
+    const ok = await confirm({
+      title: "Delete this chat?",
+      message: `“${item?.title || "This chat"}” and its messages will be removed. This can't be undone.`,
+      confirmLabel: "Delete chat", destructive: true, icon: "trash",
+    });
+    if (!ok) return;
+    try {
+      await api(`/conversations/${id}`, { method: "DELETE" });
+      if (id === activeId) chatRef.current?.newChat();
+      toast({ text: "Chat deleted", icon: "trash" });
+    } catch (e) { toast({ text: e.message, tone: "error" }); }
+    fetchConversations();
+  }, [conversations, activeId, confirm, toast, fetchConversations]);
+
+  // Shortcuts
+  const toggleSidebar = useCallback(() => setSidebarHidden(value => !value), []);
+  useEffect(() => {
+    function onKey(event) {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === "o") { event.preventDefault(); if (!busy) newChat(); }
+      else if (event.shiftKey && key === "s") { event.preventDefault(); toggleSidebar(); }
+      else if (!event.shiftKey && key === ",") { event.preventDefault(); if (mode === "settings") closeSettings(); else openSettings(); }
+      else if (!event.shiftKey && key === "k") {
+        event.preventDefault();
+        setSidebarHidden(false);
+        requestAnimationFrame(() => searchRef.current?.focus());
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, mode, newChat, toggleSidebar, openSettings, closeSettings]);
+
+  // Sidebar status line
+  const account = selectedConnection?.account;
+  const status = backendOk === false
+    ? { state: "off", label: "Offline", detail: "Click to reconnect", title: "The local backend is not responding" }
+    : backendOk === null
+      ? { state: "wait", label: "Connecting…", detail: "Local backend", title: "Connecting to the local backend" }
+      : runtime === "api"
+        ? { state: "on", label: "API models", detail: forceModel ? models.find(m => m.key === forceModel)?.display_name || "Auto-select" : "Auto-select", title: "Open account settings" }
+        : selectedConnection?.connected
+          ? { state: "on", label: runtimeLabel(runtime), detail: account?.email || account?.label || "Connected", title: "Open account settings" }
+          : { state: "warn", label: runtimeLabel(runtime), detail: "Not connected", title: "Open account settings" };
+
+  const shell = useMemo(() => ({ sidebarHidden, toggleSidebar, isElectron: !!window.asrar }), [sidebarHidden, toggleSidebar]);
+
+  return (
+    <ShellContext.Provider value={shell}>
+      <div className="wallpaper" aria-hidden="true" style={{ backgroundImage: `url("${wallImage}")` }} />
+      <div className={`app${sidebarHidden ? " sidebar-hidden" : ""}`}>
+        <Sidebar
+          mode={mode} agentName={agentName} conversations={conversations} activeId={activeId} busy={busy} waiting={waiting}
+          onSelect={selectConversation} onNew={newChat} onDelete={deleteConversation} searchRef={searchRef}
+          settingsSection={settings.section} onSettingsSection={section => openSettings(section)}
+          onOpenSettings={() => openSettings()} onCloseSettings={closeSettings}
+          status={status} onStatus={() => (backendOk === false ? load() : openSettings("accounts", runtime === "api" ? null : runtime))} />
+        <main className="detail">
+          <div className="layer chat-layer" data-active={mode === "chat"} inert={mode === "chat" ? undefined : ""}>
+            <Chat ref={chatRef}
+              preferences={preferences} runtime={runtime} agentName={agentName}
+              models={models} forceModel={forceModel} onForceModelChange={setForceModel} onModelsChanged={refreshModels}
+              connection={selectedConnection} connections={connections} catalogs={catalogs}
+              conversations={conversations} onConversationChange={setActiveId} onConversationsChanged={fetchConversations}
+              onDeleteConversation={deleteConversation} onBusyChange={setBusy} onWaitingChange={setWaiting}
+              onChangeSettings={changeSettings} onOpenSettings={openSettings}
+              onConnect={() => openSettings("accounts", runtime === "api" ? null : runtime)}
+              onUseApi={() => changeSettings({ runtime: "api" })} />
           </div>
-          <button className="sidebar-account" onClick={() => setView("connections")}>
-            <span className={`status-dot ${selectedConnection?.connected ? "online" : ""}`} />
-            <span>{selectedConnection?.connected ? selectedConnection.account?.email || `${subscriptionName} connected` : runtime === "api" ? "Models & accounts" : "Connect account"}</span>
-            <Icon name="external" size={14} />
-          </button>
-          <span className="version-label">Asrār 0.14 · Local first</span>
-        </div>
-      </aside>
-      <main className="main-content">
-        {error && <div className="app-error" role="alert"><span>{error}</span><button onClick={load}>Retry connection</button><button aria-label="Dismiss error" onClick={() => setError("")}>✕</button></div>}
-        <div className="chat-workspace" style={{ display: view === "chat" ? "flex" : "none" }}>
-          <div className="workspace-toolbar">
-            <div><span className="workspace-path" title={preferences?.workspace}>{preferences?.workspace?.split(/[\\/]/).pop() || "Loading…"}</span></div>
-            <div className="toolbar-controls">
-              <select aria-label="Connection" disabled={busy || !preferences} value={runtime} onChange={e => changeSettings({ runtime: e.target.value })}>
-                <option value="codex">ChatGPT</option><option value="claude">Claude</option><option value="muse">Muse</option><option value="kimi">Kimi</option><option value="api">API</option>
-              </select>
-              {runtime !== "api" ? <SubscriptionControls runtime={runtime} models={runtime === "muse" ? museModels : runtime === "kimi" ? kimiModels : runtime === "claude" ? claudeModels : codexModels} preferences={preferences} connected={selectedConnection?.connected} busy={busy} onChange={changeSettings} /> :
-                <>
-                  <select aria-label="API model" disabled={busy} value={forceModel || ""} onChange={e => setForceModel(e.target.value || null)}>
-                    <option value="">Auto-select model</option>{models.filter(m => m.enabled !== false).map(m => <option key={m.key} value={m.key}>{m.display_name}</option>)}
-                  </select>
-                  <select aria-label="Permission mode" className="permission-select" title={permissionMode(preferences?.permission_mode).description} disabled={busy || !preferences} value={permissionMode(preferences?.permission_mode).value} onChange={e => changeSettings({ permission_mode: e.target.value })}>
-                    {PERMISSION_MODES.map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
-                  </select>
-                </>}
-              <button className="access-chip" onClick={() => setView("settings")}>Settings</button>
+          {settingsMounted && (
+            <div className="layer settings-layer" ref={settingsLayerRef} inert={mode === "settings" ? undefined : ""}>
+              <SettingsView
+                section={settings.section} sub={settings.sub} token={settings.token} onNavigate={openSettings}
+                preferences={preferences} savePreferences={savePreferences} runtime={runtime}
+                appearance={appearance} resolvedTheme={resolvedTheme} onAppearanceChange={changeAppearance} onAppearanceReset={resetAppearance}
+                wallpapers={wallpapers} wallpaper={wallpaper} onWallpaperChange={setWallpaper}
+                onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpaperStorageError={wallpaperStorageError}
+                models={models} refreshModels={refreshModels}
+                connections={connections} catalogs={catalogs} refreshAccount={refreshAccount} refreshAccounts={refreshAccounts}
+                onUseRuntime={switchRuntime} backendOk={backendOk} />
             </div>
-          </div>
-          {runtime !== "api" && !selectedConnection?.connected && <div className="onboarding-strip"><span>Choose how to work</span><div className="onboarding-actions"><button className="secondary-btn" onClick={() => setView("connections")}>Connect</button><button className="primary-btn" onClick={useApiAgent}>Use API models</button></div></div>}
-          <Chat forceModel={forceModel} models={models} onForceModelChange={setForceModel} onModelsChanged={refreshModels} preferences={preferences} connection={selectedConnection} onConnect={() => setView("connections")} onBusyChange={setBusy} />
-        </div>
-        {view === "connections" && <Connections connection={connection} refresh={refreshConnection} onUseCodex={() => useRuntime("codex")} onOpenModels={() => setView("models")} claudeConnection={claudeConnection} refreshClaude={refreshClaude} onUseClaude={() => useRuntime("claude")} kimiConnection={kimiConnection} refreshKimi={refreshKimi} onUseKimi={() => useRuntime("kimi")} museConnection={museConnection} refreshMuse={refreshMuse} onUseMuse={async () => {
-          const wonder = museModels.find(m => m.id === "muse-wonder-1.0");
-          if (await changeSettings({ runtime: "muse", muse_model: wonder?.id || null,
-            muse_effort: wonder?.supportedReasoningEfforts?.some(e => e.reasoningEffort === "max") ? "max" : null })) setView("chat");
-        }} />}
-        {view === "mcp" && <MCPServers />}
-        {view === "models" && <ModelRegistry />}
-        {view === "skills" && <Skills />}
-        {view === "history" && <TaskHistory />}
-        {view === "settings" && <Settings resolvedTheme={resolvedTheme} appearance={appearance} onAppearanceChange={changes => setAppearance(old => ({ ...old, ...changes }))} onAppearanceReset={() => { setAppearance(DEFAULT_APPEARANCE); setWallpaper("lilies"); }} wallpaperStorageError={wallpaperStorageError} onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpapers={wallpapers} wallpaper={wallpaper} onWallpaperChange={setWallpaper} preferences={preferences} onSave={saveSettings} models={codexModels} claudeModels={claudeModels} museModels={museModels} kimiModels={kimiModels} />}
-      </main>
-    </div>
-    <div className="status-bar"><span className="status-dot" style={{ background: backendOk === false ? "var(--red)" : backendOk ? "var(--green)" : "var(--yellow)" }} /><span>{backendOk === false ? "Offline" : backendOk ? "Connected" : "Connecting…"}</span><span className="status-runtime">{runtime !== "api" ? subscriptionName : "API"}</span></div>
-  </div>;
+          )}
+          {error && (
+            <div className="app-banner" role="alert">
+              <Icon name="exclamationmark_triangle_fill" />
+              <span className="app-banner-text">{error}</span>
+              <button type="button" className="link-btn" onClick={load}>Retry</button>
+              <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => setError("")}><Icon name="xmark" /></button>
+            </div>
+          )}
+        </main>
+      </div>
+    </ShellContext.Provider>
+  );
 }
