@@ -1,9 +1,33 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-accent="rose" data-bg="plain" data-motion="auto">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Asrār — Your AI workspace</title>
+    <meta name="color-scheme" content="dark light" />
+    <title>Asrār</title>
+    <script>
+      // Apply the saved look before the first paint, so the window never
+      // flashes the wrong theme. App.jsx takes over once React starts.
+      (function () {
+        var root = document.documentElement;
+        try {
+          var saved = JSON.parse(localStorage.getItem("asrar_appearance") || "{}") || {};
+          var old = { rose: "rose", ocean: "blue", sage: "green", violet: "indigo", amber: "orange", graphite: "graphite" };
+          var accents = ["rose", "blue", "indigo", "teal", "green", "orange", "graphite"];
+          var mode = saved.mode === "system"
+            ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+            : (saved.mode === "light" || saved.mode === "dark" ? saved.mode : "dark");
+          var accent = saved.accent || old[saved.chatTheme];
+          root.dataset.theme = mode;
+          if (accents.indexOf(accent) >= 0) root.dataset.accent = accent;
+          if (saved.background === "wallpaper") root.dataset.bg = "wallpaper";
+          if (saved.motion === "reduce") root.dataset.motion = "reduce";
+          var size = typeof saved.textSize === "number" ? saved.textSize : typeof saved.fontSize === "number" ? saved.fontSize + 1 : 15;
+          root.style.setProperty("--text-size", Math.max(13, Math.min(18, Math.round(size))) + "px");
+          if (typeof saved.dim === "number") root.style.setProperty("--wall-dim", String(Math.max(0, Math.min(80, saved.dim)) / 100));
+        } catch (error) { /* keep the defaults */ }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
