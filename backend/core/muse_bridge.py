@@ -94,10 +94,18 @@ class MuseBridge:
             from core.preferences import load_preferences
             self.network = load_preferences().network_access
             account_home.prepare(AUTH_HOME, ACCOUNT_NAME)
-            self.process = await asyncio.create_subprocess_exec(
+            error_log = self._error_log()
+            try:
+                self.process = await self._spawn(binary, error_log)
+            finally:
+                if hasattr(error_log, "close"):
+                    error_log.close()
+            self._reader = asyncio.create_task(self._read(self.process))
+            if False:
+                self.process = await asyncio.create_subprocess_exec(
                 binary, "serve", "--provider", "meta", "--contributor-mode", "off",
                 "--sandbox-network", "proxy-only" if self.network else "restricted",
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=self._error_log(),
                 env=cli_environment(), cwd=str(AUTH_HOME), limit=8 * 1024 * 1024, start_new_session=os.name != "nt")
             self._reader = asyncio.create_task(self._read(self.process))
             try:
@@ -112,6 +120,20 @@ class MuseBridge:
             except BaseException:
                 await self.close()
                 raise
+
+    @staticmethod
+    def _error_log():
+        """Muse's diagnostics go to a private log in its account folder (kept under 1 MB)."""
+        path = AUTH_HOME / "asrar-muse-stderr.log"
+        try:
+            if path.exists() and path.stat().st_size > 1_000_000:
+                path.unlink()
+            handle = open(path, "ab")
+            if os.name != "nt":
+                path.chmod(0o600)
+            return handle
+        except OSError:
+            return asyncio.subprocess.DEVNULL
 
     async def send(self, data):
         async with self._write_lock:
