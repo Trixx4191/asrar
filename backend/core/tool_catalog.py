@@ -5,6 +5,7 @@ GROUPS = {
     "files": {"read_file", "list_dir", "write_file", "edit_file", "multi_edit", "apply_patch", "create_project"},
     "code": {"search_code", "find_files", "run_command", "run_tests", "execute_code", "semantic_search"},
     "web": {"web_search", "fetch_page", "download_url"},
+    "browser": {"browser", "browser_action", "dev_server"},
     "git": {"git_status", "git_diff", "git_log", "git_commit"},
     "system": {"diagnose_system", "list_processes", "inspect_process", "kill_process", "run_command"},
     "packages": {"pip_install", "npm_install"},
@@ -35,9 +36,9 @@ LOCAL_GENERAL_CODING_TOOLS = {
 LOCAL_SHELL_TOOLS = {"run_command", "pip_install", "npm_install", "discover_tools", "use_skill"}
 
 PROFILES = {
-    "coding": {"files", "code", "planning", "agents"},
+    "coding": {"files", "code", "planning", "agents", "browser"},
     "document_work": {"files", "planning"},
-    "web_research": {"web"},
+    "web_research": {"web", "browser"},
     "pc_diagnosis": {"system"},
     "shell_automation": {"code", "packages", "planning"},
     "analysis": {"files", "code", "agents"},
@@ -45,7 +46,7 @@ PROFILES = {
     "fast_chat": set(),
     "deep_reasoning": set(),
     "multimodal": {"files"},
-    "general": {"files", "code", "planning", "agents"},
+    "general": {"files", "code", "planning", "agents", "browser"},
 }
 
 

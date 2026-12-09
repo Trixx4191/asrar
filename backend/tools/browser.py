@@ -1,0 +1,456 @@
+"""A real browser for the agent: open pages, read them, click, type, and test.
+
+Uses Playwright with the system's Chromium (or Playwright's own, if installed).
+Each chat gets its own browser profile, so cookies and sign-ins never leak
+between chats or into the user's own browser. Pages are read as an
+accessibility snapshot whose elements carry refs (e5, e12…); actions target
+those refs, the same way Playwright's own agent tooling works.
+
+Two tools use this module:
+  browser          looks: navigate, snapshot, screenshot, console, network, tabs, wait
+  browser_action   acts:  click, type, press, select, hover, drag, upload, evaluate, resize, dialog
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import os
+import re
+import shutil
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
+
+SNAPSHOT_LIMIT = 24_000
+TEXT_LIMIT = 12_000
+ACTION_TIMEOUT_MS = 10_000
+NAVIGATION_TIMEOUT_MS = 30_000
+IDLE_CLOSE_SECONDS = 30 * 60
+PRESETS = {"mobile": (390, 844), "tablet": (820, 1180), "desktop": (1280, 800)}
+
+
+class BrowserError(RuntimeError):
+    pass
+
+
+def chromium_path() -> str | None:
+    configured = os.environ.get("ASRAR_BROWSER_PATH")
+    if configured:
+        return shutil.which(configured) or (configured if Path(configured).is_file() else None)
+    for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "brave-browser"):
+        found = shutil.which(name)
+        if found:
+            return found
+    for candidate in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                      r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                      r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"):
+        if Path(candidate).is_file():
+            return candidate
+    return None  # Playwright's own download, if the user ran `playwright install chromium`
+
+
+def available() -> tuple[bool, str]:
+    try:
+        import playwright  # noqa: F401
+    except ImportError:
+        return False, "The browser needs Playwright: run `venv/bin/pip install playwright` in the Asrār folder."
+    return True, ""
+
+
+def check_url(url: str, workspace: Path | None = None) -> str:
+    url = (url or "").strip()
+    if re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(/.*)?", url):
+        url = "http://" + url
+    parts = urlsplit(url)
+    if parts.scheme in {"http", "https"} and parts.hostname:
+        if parts.username or parts.password:
+            raise BrowserError("Put sign-in details in the page, not in the URL.")
+        return url
+    if parts.scheme == "file" or (not parts.scheme and url.startswith("/")):
+        path = Path(parts.path if parts.scheme else url).resolve()
+        if workspace and not path.is_relative_to(Path(workspace).resolve()):
+            raise BrowserError("Only files inside the workspace can be opened in the browser.")
+        return path.as_uri()
+    if parts.scheme == "about" and url == "about:blank":
+        return url
+    raise BrowserError("Open http, https, or a file in the workspace.")
+
+
+@dataclass
+class Session:
+    context: object
+    pages: list = field(default_factory=list)
+    current: int = 0
+    console: list = field(default_factory=list)
+    network: list = field(default_factory=list)
+    dialogs: list = field(default_factory=list)
+    dialog_policy: str = "accept"
+    last_used: float = field(default_factory=time.monotonic)
+    profile: str = ""
+
+    @property
+    def page(self):
+        if not self.pages:
+            raise BrowserError("No page is open. Use navigate first.")
+        return self.pages[self.current]
+
+
+class BrowserManager:
+    def __init__(self):
+        self._playwright = None
+        self._browser = None
+        self._lock = asyncio.Lock()
+        self.sessions: dict[str, Session] = {}
+        self.headed = os.environ.get("ASRAR_BROWSER_HEADED", "") == "1"
+
+    async def _ensure_browser(self):
+        if self._browser and self._browser.is_connected():
+            return self._browser
+        ok, message = available()
+        if not ok:
+            raise BrowserError(message)
+        from playwright.async_api import async_playwright
+        if self._playwright is None:
+            self._playwright = await async_playwright().start()
+        args = ["--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage"]
+        try:
+            self._browser = await self._playwright.chromium.launch(
+                executable_path=chromium_path(), headless=not self.headed, args=args)
+        except Exception as exc:
+            raise BrowserError(
+                "Could not start a browser. Install Chromium or Chrome, or run "
+                "`venv/bin/python -m playwright install chromium`. (" + str(exc).splitlines()[0][:200] + ")") from exc
+        return self._browser
+
+    async def session(self, key: str) -> Session:
+        async with self._lock:
+            existing = self.sessions.get(key)
+            if existing:
+                existing.last_used = time.monotonic()
+                return existing
+            browser = await self._ensure_browser()
+            context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=False,
+                                                 ignore_https_errors=False)
+            context.set_default_timeout(ACTION_TIMEOUT_MS)
+            context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+            item = Session(context=context)
+            context.on("page", lambda page: self._attach(item, page))
+            self.sessions[key] = item
+            return item
+
+    def _attach(self, item: Session, page) -> None:
+        if page in item.pages:
+            return
+        item.pages.append(page)
+        item.current = len(item.pages) - 1
+
+        def on_console(message):
+            item.console.append({"type": message.type, "text": message.text[:2000], "url": page.url,
+                                 "location": (message.location or {}).get("url", "")})
+            del item.console[:-300]
+
+        def on_error(error):
+            item.console.append({"type": "pageerror", "text": str(error)[:2000], "url": page.url, "location": ""})
+
+        def on_response(response):
+            if response.status >= 400:
+                item.network.append({"status": response.status, "method": response.request.method,
+                                     "url": response.url[:500], "type": response.request.resource_type})
+                del item.network[:-300]
+
+        def on_failed(request):
+            item.network.append({"status": "failed", "method": request.method, "url": request.url[:500],
+                                 "type": request.resource_type, "error": (request.failure or "")[:200]})
+
+        async def on_dialog(dialog):
+            item.dialogs.append({"type": dialog.type, "message": dialog.message[:500]})
+            if item.dialog_policy == "dismiss":
+                await dialog.dismiss()
+            else:
+                await dialog.accept()
+
+        def on_close(_page):
+            if page in item.pages:
+                index = item.pages.index(page)
+                item.pages.remove(page)
+                if item.current >= index:
+                    item.current = max(0, item.current - 1)
+
+        page.on("console", on_console)
+        page.on("pageerror", on_error)
+        page.on("response", on_response)
+        page.on("requestfailed", on_failed)
+        page.on("dialog", on_dialog)
+        page.on("close", on_close)
+
+    async def page(self, key: str, *, create: bool = True):
+        item = await self.session(key)
+        if not item.pages and create:
+            await item.context.new_page()  # attached by the "page" event
+            await asyncio.sleep(0)
+        return item, item.page
+
+    async def close(self, key: str | None = None) -> None:
+        keys = [key] if key else list(self.sessions)
+        for name in keys:
+            item = self.sessions.pop(name, None)
+            if item:
+                try:
+                    await item.context.close()
+                except Exception:
+                    pass
+        if not self.sessions and key is None:
+            try:
+                if self._browser:
+                    await self._browser.close()
+                if self._playwright:
+                    await self._playwright.stop()
+            except Exception:
+                pass
+            self._browser = self._playwright = None
+
+    async def close_idle(self) -> None:
+        now = time.monotonic()
+        for name, item in list(self.sessions.items()):
+            if now - item.last_used > IDLE_CLOSE_SECONDS:
+                await self.close(name)
+
+
+manager = BrowserManager()
+
+
+# ----------------------------------------------------------------- helpers
+
+def _locator(page, args: dict):
+    ref = str(args.get("ref") or "").strip()
+    if ref:
+        if not re.fullmatch(r"[a-z]?\d+|f\d+e\d+", ref):
+            raise BrowserError("Use a ref from the latest snapshot, such as e12.")
+        return page.locator(f"aria-ref={ref}")
+    if args.get("selector"):
+        return page.locator(str(args["selector"])).first
+    if args.get("text"):
+        return page.get_by_text(str(args["text"]), exact=False).first
+    if args.get("role"):
+        return page.get_by_role(str(args["role"]), name=args.get("name") or None).first
+    raise BrowserError("Say which element: a ref from the snapshot (best), a CSS selector, text, or role and name.")
+
+
+def _label(args: dict) -> str:
+    return args.get("element") or args.get("ref") or args.get("selector") or args.get("text") or args.get("name") or "element"
+
+
+async def _snapshot(page, limit: int = SNAPSHOT_LIMIT) -> str:
+    try:
+        text = await page.locator("body").aria_snapshot(mode="ai", timeout=ACTION_TIMEOUT_MS)
+    except TypeError:  # older Playwright
+        text = await page.locator("body").aria_snapshot()
+    if len(text) > limit:
+        text = text[:limit] + f"\n… snapshot cut at {limit} characters; use selector-scoped actions or evaluate for the rest."
+    return text
+
+
+async def _state(page, item: Session, *, snapshot: bool = True) -> str:
+    title = ""
+    try:
+        title = await page.title()
+    except Exception:
+        pass
+    lines = [f"Page: {page.url}", f"Title: {title}"]
+    if len(item.pages) > 1:
+        lines.append(f"Tabs: {len(item.pages)} (current {item.current + 1})")
+    errors = [entry for entry in item.console if entry["type"] in {"error", "pageerror"}]
+    if errors:
+        lines.append(f"Console errors so far: {len(errors)} (use console to read them)")
+    if item.dialogs:
+        dialog = item.dialogs[-1]
+        lines.append(f"Last dialog ({dialog['type']}): {dialog['message']}")
+    if snapshot:
+        lines.append("Snapshot:\n" + await _snapshot(page))
+    return "\n".join(lines)
+
+
+def _screenshot_dir(workspace: Path | None) -> Path:
+    base = Path(workspace) / ".asrar" / "screenshots" if workspace else Path(tempfile.gettempdir()) / "asrar-screenshots"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+# ------------------------------------------------------------------ tools
+
+VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot", "text", "console", "network",
+                "wait", "tabs", "new_tab", "select_tab", "close_tab", "close")
+ACT_ACTIONS = ("click", "double_click", "type", "fill", "press", "select", "check", "uncheck", "hover", "drag",
+               "upload", "evaluate", "resize", "dialog", "scroll")
+
+
+async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
+    """Read-only browser actions. Returns {"text": ..., "image": optional path}."""
+    action = args.get("action") or "snapshot"
+    if action not in VIEW_ACTIONS:
+        raise BrowserError(f"Unknown browser action {action!r}. Use one of: {', '.join(VIEW_ACTIONS)}.")
+    if action == "close":
+        await manager.close(key)
+        return {"text": "Closed this chat's browser."}
+    item, page = await manager.page(key)
+    if action == "navigate":
+        url = check_url(args.get("url", ""), workspace)
+        item.dialogs.clear()
+        try:
+            response = await page.goto(url, wait_until="domcontentloaded")
+            try:
+                await page.wait_for_load_state("networkidle", timeout=5000)
+            except Exception:
+                pass
+        except Exception as exc:
+            raise BrowserError(f"Could not open {url}: {str(exc).splitlines()[0][:300]}") from exc
+        status = f"HTTP {response.status}\n" if response is not None else ""
+        return {"text": status + await _state(page, item)}
+    if action in {"back", "forward", "reload"}:
+        await getattr(page, {"back": "go_back", "forward": "go_forward", "reload": "reload"}[action])()
+        return {"text": await _state(page, item)}
+    if action == "snapshot":
+        return {"text": await _state(page, item)}
+    if action == "text":
+        content = await page.locator("body").inner_text()
+        return {"text": f"Page: {page.url}\n" + content[:TEXT_LIMIT]}
+    if action == "screenshot":
+        path = _screenshot_dir(workspace) / f"shot-{int(time.time() * 1000)}.png"
+        target = _locator(page, args) if (args.get("ref") or args.get("selector")) else page
+        options = {"path": str(path)}
+        if target is page:
+            options["full_page"] = bool(args.get("full_page"))
+        await target.screenshot(**options)
+        return {"text": f"Screenshot of {page.url} saved to {path}. Use snapshot to read the page's text and refs.",
+                "image": str(path)}
+    if action == "console":
+        entries = item.console
+        if args.get("only_errors", True):
+            entries = [entry for entry in entries if entry["type"] in {"error", "pageerror", "warning"}]
+        if not entries:
+            return {"text": "No console errors or warnings." if args.get("only_errors", True) else "The console is empty."}
+        return {"text": "\n".join(f"[{entry['type']}] {entry['text']}" + (f"  ({entry['location']})" if entry["location"] else "")
+                                  for entry in entries[-60:])}
+    if action == "network":
+        if not item.network:
+            return {"text": "No failed requests (all responses were below HTTP 400)."}
+        return {"text": "\n".join(f"{entry['status']} {entry['method']} {entry['url']}" + (f" ({entry['error']})" if entry.get("error") else "")
+                                  for entry in item.network[-60:])}
+    if action == "wait":
+        if args.get("text"):
+            await page.get_by_text(str(args["text"])).first.wait_for(timeout=min(int(args.get("seconds") or 10), 60) * 1000)
+        elif args.get("text_gone"):
+            await page.get_by_text(str(args["text_gone"])).first.wait_for(state="hidden", timeout=min(int(args.get("seconds") or 10), 60) * 1000)
+        else:
+            await asyncio.sleep(min(float(args.get("seconds") or 1), 30))
+        return {"text": await _state(page, item)}
+    if action == "tabs":
+        rows = []
+        for index, tab in enumerate(item.pages):
+            rows.append(f"{index + 1}. {'(current) ' if index == item.current else ''}{tab.url}")
+        return {"text": "\n".join(rows) or "No tabs."}
+    if action == "new_tab":
+        await item.context.new_page()
+        await asyncio.sleep(0)
+        if args.get("url"):
+            return await view(key, {"action": "navigate", "url": args["url"]}, workspace)
+        return {"text": f"Opened tab {len(item.pages)}."}
+    if action in {"select_tab", "close_tab"}:
+        index = int(args.get("index") or item.current + 1) - 1
+        if not 0 <= index < len(item.pages):
+            raise BrowserError("There is no tab with that number.")
+        if action == "close_tab":
+            await item.pages[index].close()
+            return {"text": f"Closed tab {index + 1}." + (f" Current: {item.page.url}" if item.pages else "")}
+        item.current = index
+        await item.page.bring_to_front()
+        return {"text": await _state(item.page, item)}
+    raise BrowserError("Unhandled browser action.")
+
+
+async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
+    """Browser actions that change the page: click, type, submit, run script."""
+    action = args.get("action") or ""
+    if action not in ACT_ACTIONS:
+        raise BrowserError(f"Unknown browser action {action!r}. Use one of: {', '.join(ACT_ACTIONS)}.")
+    item, page = await manager.page(key, create=False) if key in manager.sessions else (None, None)
+    if page is None:
+        raise BrowserError("Open a page with the browser tool (action navigate) first.")
+    item.dialogs.clear()
+    if action == "resize":
+        width, height = PRESETS.get(args.get("preset") or "", (args.get("width"), args.get("height")))
+        if not (width and height):
+            raise BrowserError("Give a preset (mobile, tablet, desktop) or width and height.")
+        await page.set_viewport_size({"width": int(width), "height": int(height)})
+        return {"text": f"Viewport is now {width}×{height}.\n" + await _state(page, item)}
+    if action == "dialog":
+        item.dialog_policy = "dismiss" if args.get("accept") is False else "accept"
+        return {"text": f"Future dialogs will be {'dismissed' if item.dialog_policy == 'dismiss' else 'accepted'}."}
+    if action == "evaluate":
+        script = str(args.get("script") or "")
+        if not script:
+            raise BrowserError("Give the JavaScript to run in script.")
+        target = _locator(page, args) if (args.get("ref") or args.get("selector")) else None
+        result = await (target.evaluate(script) if target else page.evaluate(script))
+        text = repr(result)
+        return {"text": text[:TEXT_LIMIT]}
+    if action == "press":
+        key_name = str(args.get("key") or "")
+        if not key_name:
+            raise BrowserError("Give the key to press, such as Enter or Control+A.")
+        await page.keyboard.press(key_name)
+    elif action == "scroll":
+        await page.mouse.wheel(0, int(args.get("amount") or 600))
+    else:
+        locator = _locator(page, args)
+        if action == "click":
+            await locator.click(button=args.get("button") or "left",
+                                modifiers=args.get("modifiers") or None)
+        elif action == "double_click":
+            await locator.dblclick()
+        elif action in {"type", "fill"}:
+            text = str(args.get("text_value") if args.get("text_value") is not None else args.get("value") or "")
+            if args.get("slowly"):
+                await locator.press_sequentially(text)
+            else:
+                await locator.fill(text)
+            if args.get("submit"):
+                await locator.press("Enter")
+        elif action == "select":
+            values = args.get("values") or args.get("value")
+            await locator.select_option(values if isinstance(values, list) else [str(values)])
+        elif action == "check":
+            await locator.check()
+        elif action == "uncheck":
+            await locator.uncheck()
+        elif action == "hover":
+            await locator.hover()
+        elif action == "drag":
+            target = _locator(page, {"ref": args.get("target_ref"), "selector": args.get("target_selector")})
+            await locator.drag_to(target)
+        elif action == "upload":
+            files = args.get("files") or []
+            paths = []
+            for value in files if isinstance(files, list) else [files]:
+                path = Path(value) if Path(value).is_absolute() else Path(workspace or ".") / value
+                path = path.resolve()
+                if workspace and not path.is_relative_to(Path(workspace).resolve()):
+                    raise BrowserError("Only workspace files can be uploaded.")
+                paths.append(str(path))
+            await locator.set_input_files(paths)
+    try:
+        await page.wait_for_load_state("domcontentloaded", timeout=3000)
+    except Exception:
+        pass
+    await asyncio.sleep(0.2)
+    page = item.page  # a click may have opened a new tab
+    return {"text": f"Done: {action} {_label(args)}.\n" + await _state(page, item)}
+
+
+def image_data_url(path: str) -> str | None:
+    try:
+        return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode()
+    except OSError:
+        return None

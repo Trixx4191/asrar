@@ -79,9 +79,13 @@ short update_plan for work with three or more distinct steps.
 After code changes, run the appropriate focused tests or a standalone check. Fix failures and verify
 again after new edits; don't repeat passing checks without a reason. Never equate a successful write
 with verified working code. If verification is impossible, report that limit.
+For anything a browser renders (web apps, pages, UI changes), or when the user asks you to test, check or
+preview something, verify it yourself in the real browser: start the app with dev_server, open it with
+browser, click through it with browser_action, read console and network errors, and finish with a
+screenshot. Never ask the user to check it manually. Load the browser-testing skill for the full routine.
 
 Your native tool menu is scoped to this task. Call discover_tools for additional categories:
-files, code, web, git, system, packages, models, skills, mcp, planning, or all. Discover mcp to
+files, code, web, browser, git, system, packages, models, skills, mcp, planning, or all. Discover mcp to
 connect configured Model Context Protocol servers and expose their tools. Discovery adds tools for
 later calls without executing them. Load a matching workflow skill with use_skill before applying
 it; use list_skills if no catalog was supplied.
@@ -320,6 +324,107 @@ TOOL_SCHEMAS: list[dict] = [
                     "query": {"type": "string", "description": "Search query"},
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser",
+            "description": (
+                "A real browser (Chromium) for this chat, to open and test web pages and apps. Actions: "
+                "navigate (url; localhost, http(s), or a workspace file), snapshot (the page as an accessibility "
+                "tree with element refs like e12; returned after every navigation and action), text, screenshot "
+                "(saved as PNG and shown to the user; optional ref/selector, full_page), console (errors and "
+                "warnings; only_errors=false for all), network (failed requests), wait (text, text_gone, or "
+                "seconds), back, forward, reload, tabs, new_tab, select_tab/close_tab (index), close. "
+                "Read pages with snapshot, not screenshots; act on them with browser_action."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["navigate", "back", "forward", "reload", "snapshot", "screenshot", "text",
+                                                          "console", "network", "wait", "tabs", "new_tab", "select_tab", "close_tab", "close"]},
+                    "url": {"type": "string"},
+                    "ref": {"type": "string", "description": "Element ref from the snapshot, for an element screenshot"},
+                    "selector": {"type": "string"},
+                    "full_page": {"type": "boolean"},
+                    "only_errors": {"type": "boolean"},
+                    "text": {"type": "string", "description": "wait: text to wait for"},
+                    "text_gone": {"type": "string"},
+                    "seconds": {"type": "number"},
+                    "index": {"type": "integer", "description": "Tab number, from 1"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_action",
+            "description": (
+                "Interact with the page open in this chat's browser. Target elements by ref from the latest "
+                "snapshot (best), or selector, text, or role+name. Actions: click (button, modifiers), double_click, "
+                "type/fill (text_value; submit=true presses Enter; slowly=true types key by key), press (key, e.g. "
+                "Enter, Control+A), select (values), check, uncheck, hover, drag (target_ref), upload (files in the "
+                "workspace), scroll (amount), evaluate (script: a JavaScript function or expression; with ref, gets "
+                "the element), resize (preset mobile/tablet/desktop, or width+height), dialog (accept true/false for "
+                "future alerts). Returns the new snapshot. Never enter real passwords, payment details or other "
+                "secrets the user did not give you for this test."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["click", "double_click", "type", "fill", "press", "select", "check", "uncheck",
+                                                          "hover", "drag", "upload", "evaluate", "resize", "dialog", "scroll"]},
+                    "ref": {"type": "string"},
+                    "element": {"type": "string", "description": "Short description of the element, for the user"},
+                    "selector": {"type": "string"},
+                    "text": {"type": "string", "description": "Visible text to find the element by"},
+                    "role": {"type": "string"},
+                    "name": {"type": "string"},
+                    "text_value": {"type": "string", "description": "Text to type"},
+                    "submit": {"type": "boolean"},
+                    "slowly": {"type": "boolean"},
+                    "key": {"type": "string"},
+                    "values": {"type": "array", "items": {"type": "string"}},
+                    "button": {"type": "string", "enum": ["left", "right", "middle"]},
+                    "modifiers": {"type": "array", "items": {"type": "string"}},
+                    "target_ref": {"type": "string"},
+                    "files": {"type": "array", "items": {"type": "string"}},
+                    "amount": {"type": "integer"},
+                    "script": {"type": "string"},
+                    "preset": {"type": "string", "enum": ["mobile", "tablet", "desktop"]},
+                    "width": {"type": "integer"},
+                    "height": {"type": "integer"},
+                    "accept": {"type": "boolean"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "dev_server",
+            "description": (
+                "Run the project's dev server in the background for browser testing. Actions: start (command, "
+                "e.g. 'npm run dev'; optional port and name; waits until the server answers and returns its URL), "
+                "logs (name, search), list, stop (name; omit to stop all). Servers stop when the chat ends. "
+                "Use this instead of run_command for anything that keeps running."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["start", "stop", "logs", "list"]},
+                    "command": {"type": "string"},
+                    "name": {"type": "string"},
+                    "port": {"type": "integer"},
+                    "cwd": {"type": "string", "description": "Folder to run in, relative to the workspace"},
+                    "search": {"type": "string"},
+                },
+                "required": ["action"],
             },
         },
     },
@@ -1003,6 +1108,40 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
         elif name == "web_search":
             return await web.search_and_summarize(args["query"])
 
+        elif name in {"browser", "browser_action"}:
+            from tools import browser as browser_tool
+            key = conversation_id or "default"
+            try:
+                result = await (browser_tool.view if name == "browser" else browser_tool.act)(key, args, workspace.current())
+            except browser_tool.BrowserError as exc:
+                return f"Error: {exc}"
+            except Exception as exc:  # Playwright timeouts and target errors
+                first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+                return f"Error: {first[:400]}. Take a fresh snapshot and use a ref from it."
+            if result.get("image"):
+                _screenshots.setdefault(key, []).append(result["image"])
+            return result["text"]
+
+        elif name == "dev_server":
+            from tools import dev_server
+            key = conversation_id or "default"
+            action = args.get("action")
+            try:
+                if action == "start":
+                    folder = workspace.current() / (args.get("cwd") or ".")
+                    folder = folder.resolve()
+                    if not folder.is_relative_to(workspace.current().resolve()):
+                        return "Error: run the server inside the workspace."
+                    return await dev_server.start(key, command=args.get("command") or "", cwd=str(folder),
+                                                  name=args.get("name"), port=args.get("port"))
+                if action == "stop":
+                    return await dev_server.stop(key, args.get("name"))
+                if action == "logs":
+                    return dev_server.logs(key, args.get("name"), args.get("search"))
+                return dev_server.listing(key)
+            except dev_server.DevServerError as exc:
+                return f"Error: {exc}"
+
         elif name == "fetch_page":
             r = await web.fetch_page(args["url"])
             return r.page_content if r.success else f"Error: {r.error}"
@@ -1251,6 +1390,8 @@ async def _call_tool(name: str, args: dict, conversation_id: str | None = None) 
 
 
 _TOOL_FAILURE_MARKERS = ("error:", "❌", "⛔")
+# Screenshots taken by the browser tool, waiting to be shown in the chat.
+_screenshots: dict[str, list[str]] = {}
 
 # Repeated successful commands or process/network polls may be intentional.
 # Only static observations, plan churn, and failed calls count as stalled work.
@@ -1319,6 +1460,10 @@ def _track_verification_state(name: str, args: dict, result: str, conversation_i
         for fname in (args.get("files_dict") or {}):
             if testing.is_code_file(fname):
                 memory.mark_dirty(conversation_id, f"{args.get('name', 'project')}/{fname}")
+
+    elif name == "browser_action" and not failed and "console errors so far" not in low:
+        # Exercising the running app in a browser without errors verifies UI changes.
+        memory.mark_verified(conversation_id, {"tool": name, "success": True})
 
     elif name in ("run_tests", "execute_code") and not failed:
         memory.mark_verified(conversation_id, {"tool": name, "success": not failed})
@@ -2600,6 +2745,9 @@ async def _agent_events(
                 _log({"tool": tc["name"], "args": {k: str(v)[:100] for k, v in tc["args"].items()},
                       "result_preview": result[:200]})
                 yield {"tool_result": tc["name"], "tool_call_id": tc["id"], "preview": result[:300], "success": tool_success}
+                if tc["name"] == "browser":
+                    for shot in _screenshots.pop(conversation_id or "default", []):
+                        yield {"screenshot": True, "tool_call_id": tc["id"], "path": shot}
                 for diff in diffs_by_index.get(index, []):
                     yield {"diff": True, "path": workspace.display(diff["path"]), "unified_diff": diff["diff"]}
                 if tc["name"] == "update_plan" and state is not None and getattr(state, "latest_plan", None) is not None:

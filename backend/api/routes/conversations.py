@@ -93,6 +93,9 @@ async def delete_conversation(conversation_id: str):
     try:
         from tools import bash_session
         await bash_session.close_sessions(conversation_id)
+        from tools import browser as browser_tool, dev_server
+        await dev_server.stop_all(conversation_id)
+        await browser_tool.manager.close(conversation_id)
     except Exception:
         pass
     return {"success": True}

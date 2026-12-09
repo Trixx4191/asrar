@@ -27,6 +27,7 @@ READ_TOOLS = {
     "git_status", "git_diff", "git_log", "list_skills", "use_skill", "list_models",
     "test_model", "web_search", "fetch_page", "diagnose_system", "list_processes",
     "inspect_process", "update_plan", "rollback_plan", "discover_tools", "spawn_agent",
+    "browser",  # looking at pages; acting on them is browser_action
 }
 WRITE_TOOLS = {
     "write_file", "edit_file", "multi_edit", "apply_patch", "create_project",
@@ -34,6 +35,7 @@ WRITE_TOOLS = {
 }
 EXEC_TOOLS = {
     "run_command", "run_tests", "execute_code", "pip_install", "npm_install", "kill_process",
+    "browser_action", "dev_server",
 }
 # Commands that can run inside the bubblewrap sandbox.
 SANDBOXABLE = {"run_command", "run_tests", "execute_code"}

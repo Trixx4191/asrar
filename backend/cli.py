@@ -194,6 +194,9 @@ async def run_exec(args) -> int:
             from tools import bash_session
             await stream.aclose()
             await bash_session.close_sessions()  # one-shot process: no terminal outlives it
+            from tools import browser as browser_tool, dev_server
+            await dev_server.stop_all()
+            await browser_tool.manager.close()
     return status
 
 

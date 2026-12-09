@@ -7,3 +7,4 @@ pypdf>=4.0.0
 python-docx>=1.1.0
 claude-agent-sdk==0.2.169
 mcp>=1.9,<2
+playwright>=1.50  # browser and browser_action tools (uses system Chromium when present)

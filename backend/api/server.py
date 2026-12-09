@@ -43,6 +43,9 @@ async def lifespan(app):
         finally:
             from tools import bash_session
             await bash_session.close_sessions()  # chat terminals must not outlive the server
+            from tools import browser as browser_tool, dev_server
+            await dev_server.stop_all()
+            await browser_tool.manager.close()
             await bridge.close()
             await claude_bridge.close()
             await kimi_bridge.close()
