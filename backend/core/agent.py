@@ -2106,9 +2106,51 @@ async def _agent_events(
     environment = _environment_prompt(mode, options, sandbox_ok)
     blocked = _blocked_tools(mode, options, sandbox_ok)
 
+    # Claude Code-format hooks from plugins and ~/.asrar/settings.json.
+    session_id = options.session_id or conversation_id or f"task-{id(options)}"
+    hook_cwd = str(workspace.current())
+    hook_context: list[str] = []
+    if not options.subagent:
+        if not plugin_hooks.session_started(session_id):
+            source = "resume" if history else "startup"
+            start = await plugin_hooks.run("SessionStart", {
+                **_hook_payload(session_id, mode, options, history, "SessionStart"), "source": source,
+            }, match=source, cwd=hook_cwd, session_id=session_id)
+            plugin_hooks.mark_session(session_id, start.context)
+            for message in start.messages:
+                yield {"notice": message}
+        hook_context += plugin_hooks.session_context(session_id)
+        prompt_hook = await plugin_hooks.run("UserPromptSubmit", {
+            **_hook_payload(session_id, mode, options, [*history, {"role": "user", "content": user_input}],
+                            "UserPromptSubmit"),
+            "prompt": user_input,
+        }, cwd=hook_cwd, session_id=session_id)
+        for message in prompt_hook.messages:
+            yield {"notice": message}
+        if prompt_hook.blocked or prompt_hook.stop:
+            reason = prompt_hook.reason or prompt_hook.stop_reason or "A hook blocked this prompt."
+            yield {"done": True, "response": f"⛔ {reason}", "tool_calls": [], "incomplete": True,
+                   "blocked_by_hook": True, "model_used": "", "task_type": decision.task_type,
+                   "routing_reason": decision.reason, "permission_mode": mode}
+            return
+        hook_context += prompt_hook.context
+    hook_context += plugin_hooks.take_pending(session_id)
+    try:
+        expanded_skills = await skill_catalog.expand_invocations(
+            user_input, permission_mode=mode, cwd=hook_cwd, session_id=session_id,
+        )
+    except Exception:
+        logger.warning("skill expansion failed", exc_info=True)
+        expanded_skills = None
+    prompt_extra = "\n\n".join(filter(None, [
+        "" if options.subagent else _plugin_agent_catalog(),
+        ("Context from hooks:\n" + "\n\n".join(hook_context)) if hook_context else "",
+    ]))
+
     _configure_task_tools(state, decision.task_type, decision.selected_model.get("provider", ""))
     system_prompt, requested_skills = _candidate_system_prompt(
         decision.selected_model.get("provider", ""), user_input, custom_instructions,
+        expanded_skills, prompt_extra,
     )
     if conversation_id:
         for skill_name in requested_skills:
@@ -2212,7 +2254,7 @@ async def _agent_events(
             candidate_system_prompt, candidate_skills = system_prompt, requested_skills
         else:
             candidate_system_prompt, candidate_skills = _candidate_system_prompt(
-                provider_name, user_input, custom_instructions,
+                provider_name, user_input, custom_instructions, expanded_skills, prompt_extra,
             )
         candidate_system_prompt = candidate_system_prompt + "\n\n" + environment
         candidate_system_prompt = _tool_choice_system(candidate_system_prompt, _tool_choice_for_iteration(
@@ -2268,12 +2310,19 @@ async def _agent_events(
         }
 
         max_rounds = _max_tool_rounds()
+        stop_hook_active = False
         for iteration in _tool_rounds(max_rounds):
             if steerable and iteration:
                 queued = steering.take(conversation_id)
                 if queued:
                     messages.append(steering.as_user_message(queued))
                     yield {"steer": True, "messages": queued}
+            if iteration:
+                pending = plugin_hooks.take_pending(session_id)
+                if pending:
+                    messages.append({"role": "user", "content": "\n\n".join(pending)})
+                    yield {"notice": "Feedback from a background hook was added."}
+            halt_reason = ""
 
             text = ""
             tool_calls: list[dict] = []
@@ -2379,6 +2428,27 @@ async def _agent_events(
                         messages.append(steering.as_user_message(queued))
                         yield {"steer": True, "messages": queued}
                         continue
+                stop_event = "SubagentStop" if options.subagent else "Stop"
+                if (not max_rounds or iteration < max_rounds - 1) and plugin_hooks.has_hooks(stop_event):
+                    final = [*messages, {"role": "assistant", "content": text or ""}]
+                    stop_payload = {
+                        **_hook_payload(session_id, mode, options, final, stop_event),
+                        "stop_hook_active": stop_hook_active, "last_assistant_message": text or "",
+                    }
+                    if options.subagent:
+                        stop_payload["agent_type"] = options.agent_type
+                    stop_hook = await plugin_hooks.run(
+                        stop_event, stop_payload, match=options.agent_type if options.subagent else None,
+                        cwd=hook_cwd, session_id=session_id,
+                    )
+                    for message in stop_hook.messages:
+                        yield {"notice": message}
+                    if stop_hook.blocked and not stop_hook.stop:
+                        stop_hook_active = True
+                        messages.append({"role": "assistant", "content": text or ""})
+                        messages.append({"role": "user", "content": f"{stop_event} hook feedback:\n{stop_hook.reason}"})
+                        yield {"notice": f"A {stop_event} hook asked the agent to keep going."}
+                        continue
                 attempt_text = text or ""
                 break
 
@@ -2389,12 +2459,39 @@ async def _agent_events(
             # Permission checks happen before anything runs; approvals are
             # requested one at a time, in call order.
             verdicts: dict[int, permissions.Decision] = {}
+            hook_notes: dict[int, list[str]] = {}
+            pre_hooks = plugin_hooks.has_hooks("PreToolUse")
             for index, tc in enumerate(tool_calls):
                 call_args = tc["args"] if isinstance(tc["args"], dict) else {}
+                pre_hook = None
+                if pre_hooks:
+                    described = _hook_tool(tc["name"], call_args)
+                    pre_hook = await plugin_hooks.run("PreToolUse", {
+                        **_hook_payload(session_id, mode, options, messages, "PreToolUse"), "tool_use_id": tc["id"],
+                    }, tool=described, cwd=hook_cwd, session_id=session_id)
+                    for message in pre_hook.messages:
+                        yield {"notice": message}
+                    if pre_hook.updated_input:
+                        call_args = plugin_hooks.asrar_input(tc["name"], described[0], call_args, pre_hook.updated_input)
+                        tc["args"] = call_args
+                    if pre_hook.context:
+                        hook_notes.setdefault(index, []).extend(pre_hook.context)
+                    if pre_hook.stop:
+                        halt_reason = pre_hook.stop_reason or "A hook stopped the agent."
                 verdict = permissions.decide(mode, tc["name"], call_args,
                                              conversation_id=conversation_id, sandbox_available=sandbox_ok)
                 if verdict.sandbox and call_args.get("escalate"):
                     verdict = permissions.Decision("ask", permissions.describe(tc["name"], call_args) + " (outside the sandbox)")
+                if pre_hook is not None:
+                    if pre_hook.decision == "deny" or pre_hook.stop:
+                        verdict = permissions.Decision("deny", (pre_hook.reason or pre_hook.stop_reason
+                                                                or "A PreToolUse hook denied this call.")
+                                                       + " Do not retry it unchanged.")
+                    elif pre_hook.decision == "ask" and verdict.action == "allow":
+                        verdict = permissions.Decision("ask", pre_hook.reason or permissions.describe(tc["name"], call_args),
+                                                       sandbox=verdict.sandbox)
+                    elif pre_hook.decision == "allow" and verdict.action == "ask":
+                        verdict = permissions.Decision("allow", "allowed by a hook", sandbox=verdict.sandbox)
                 if verdict.action == "ask":
                     answer = "deny"
                     detail = json.dumps(tc["args"], ensure_ascii=False, indent=2)[:4000]
@@ -2461,7 +2558,39 @@ async def _agent_events(
                     diffs_by_index[index] = found
                 return result
 
-            tool_results = await orchestrator.run_tool_calls(tool_calls, _run_one, parallel_safe=_parallel_safe)
+            tool_results = list(await orchestrator.run_tool_calls(tool_calls, _run_one, parallel_safe=_parallel_safe))
+
+            if plugin_hooks.has_hooks("PostToolUse") or plugin_hooks.has_hooks("PostToolUseFailure"):
+                async def _post_hook(index, tc, result):
+                    if (verdicts.get(index) or permissions.Decision("allow")).action != "allow":
+                        return None
+                    succeeded = not any(marker in result.lower() for marker in _TOOL_FAILURE_MARKERS)
+                    event = "PostToolUse" if succeeded else "PostToolUseFailure"
+                    described = _hook_tool(tc["name"], tc["args"] if isinstance(tc["args"], dict) else {})
+                    payload = {**_hook_payload(session_id, mode, options, messages, event), "tool_use_id": tc["id"]}
+                    if succeeded:
+                        payload["tool_response"] = {"output": result, "stdout": result, "success": True,
+                                                    "filePath": described[1].get("file_path")}
+                    else:
+                        payload["error"] = result
+                    return await plugin_hooks.run(event, payload, tool=described, cwd=hook_cwd, session_id=session_id)
+
+                post_outcomes = await asyncio.gather(*(
+                    _post_hook(index, tc, result) for index, (tc, result) in enumerate(zip(tool_calls, tool_results))
+                ))
+                for index, outcome in enumerate(post_outcomes):
+                    if outcome is None:
+                        continue
+                    for message in outcome.messages:
+                        yield {"notice": message}
+                    if outcome.blocked and outcome.reason:
+                        hook_notes.setdefault(index, []).append(f"PostToolUse hook feedback: {outcome.reason}")
+                    hook_notes.setdefault(index, []).extend(outcome.context)
+                    if outcome.stop:
+                        halt_reason = outcome.stop_reason or "A hook stopped the agent."
+            for index, notes in hook_notes.items():
+                if notes and index < len(tool_results):
+                    tool_results[index] = tool_results[index] + "\n\n" + "\n\n".join(notes)
 
             for index, (tc, result) in enumerate(zip(tool_calls, tool_results)):
                 tool_success = not any(marker in result.lower() for marker in _TOOL_FAILURE_MARKERS)
@@ -2476,6 +2605,11 @@ async def _agent_events(
                 if tc["name"] == "update_plan" and state is not None and getattr(state, "latest_plan", None) is not None:
                     yield {"plan": state.latest_plan}
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "name": tc["name"], "content": result})
+
+            if halt_reason:
+                attempt_text = f"⛔ {halt_reason}"
+                attempt_incomplete = True
+                break
 
             if _stalled_tool_round(progress, tool_calls, tool_results):
                 attempt_text = STALLED_TOOL_RESPONSE
