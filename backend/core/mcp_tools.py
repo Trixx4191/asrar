@@ -111,7 +111,25 @@ class MCPTokenStorage:
         self.path.unlink(missing_ok=True)
 
 
+def _auth_key(server_name: str) -> str:
+    """Plugin servers share one sign-in per URL, so the same service in
+    several plugins is authorized once."""
+    if server_name in _read_config_document()["mcpServers"]:
+        return server_name
+    item = plugin_servers().get(server_name)
+    config = (item or {}).get("config") or {}
+    return f"url:{config['url']}" if config.get("url") else server_name
+
+
+def _storage_for(auth_key: str) -> MCPTokenStorage:
+    return MCPTokenStorage(AUTH_PATH / f"{hashlib.sha256(auth_key.encode()).hexdigest()}.json")
+
+
 def _token_storage(server_name: str) -> MCPTokenStorage:
+    try:
+        server_name = _auth_key(server_name)
+    except MCPConfigurationError:
+        pass
     digest = hashlib.sha256(server_name.encode()).hexdigest()
     return MCPTokenStorage(AUTH_PATH / f"{digest}.json")
 
@@ -180,7 +198,7 @@ def list_server_configs(include_plugins: bool = False) -> list[dict]:
                 "name": key, "transport": config.get("transport", "unknown"),
                 "url": _display_remote_url(config.get("url")), "auth": config.get("auth", "none"),
                 "environment_keys": [], "plugin": item["plugin"], "plugin_server": item["server"],
-                "error": item["error"],
+                "error": item["error"], "duplicate_of": item.get("duplicate_of"),
             })
     return result
 
@@ -415,6 +433,107 @@ def _convert_plugin_server(plugin, name: str, raw: dict) -> dict:
             "plugin_oauth_client": bool(isinstance(raw.get("oauth"), dict) and raw["oauth"].get("clientId"))}
 
 
+def _overrides_path() -> Path:
+    from core import plugins as plugin_store
+    return plugin_store.plugins_home() / "mcp_overrides.json"
+
+
+def _read_overrides() -> dict:
+    try:
+        value = json.loads(_overrides_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _apply_saved_credentials(config: dict) -> dict:
+    """An access token saved for a plugin server becomes its auth header."""
+    if config.get("transport") == "stdio" or not config.get("url"):
+        return config
+    try:
+        saved = _storage_for(f"url:{config['url']}")._read().get("static_header")
+    except MCPConfigurationError:
+        saved = None
+    if isinstance(saved, dict) and saved.get("name") and saved.get("value"):
+        return {**config, "auth": "headers", "headers": {**config.get("headers", {}), saved["name"]: saved["value"]},
+                "saved_token": True}
+    return config
+
+
+def server_credentials(name: str) -> dict:
+    """What has been set up for a plugin server, without secret values."""
+    name = canonical_server(name)
+    item = plugin_servers().get(name)
+    if item is None:
+        raise FileNotFoundError(f"MCP server {name!r} is not a plugin server.")
+    config = item.get("config") or {}
+    stored = _storage_for(_auth_key(name))._read() if config.get("url") else {}
+    client = stored.get("client_info") if stored.get("custom_client") else None
+    header = stored.get("static_header") or {}
+    return {
+        "server": name, "url": config.get("url"), "url_override": _read_overrides().get(name, {}).get("url"),
+        "token": bool(header.get("value")), "token_header": header.get("name"),
+        "client_id": (client or {}).get("client_id"),
+        "redirect_uri": ((client or {}).get("redirect_uris") or [None])[0],
+        "signed_in": bool(stored.get("tokens")),
+    }
+
+
+async def set_server_credentials(name: str, *, url: str | None = None, token: str | None = None,
+                                 header: str = "Authorization", scheme: str = "Bearer",
+                                 client_id: str | None = None, client_secret: str | None = None,
+                                 port: int | None = None) -> dict:
+    """Ways in for plugin servers that Asrār's own OAuth sign-in cannot open:
+    a URL for servers the plugin left blank, a personal access token, or the
+    user's own OAuth app (client ID, optional secret, fixed callback port)."""
+    name = canonical_server(name)
+    if name not in plugin_servers():
+        raise FileNotFoundError(f"MCP server {name!r} is not a plugin server.")
+    if url is not None:
+        overrides = _read_overrides()
+        if url.strip():
+            overrides[name] = {"url": _validate_remote_url(url.strip())}
+        else:
+            overrides.pop(name, None)
+        _overrides_path().parent.mkdir(parents=True, exist_ok=True)
+        _overrides_path().write_text(json.dumps(overrides, indent=2), encoding="utf-8")
+        _needs_authorization.discard(_auth_key(name))
+    config = (plugin_servers().get(name) or {}).get("config") or {}
+    if (token or client_id) and not config.get("url"):
+        raise MCPConfigurationError("Set the server's URL first.")
+    storage = _storage_for(_auth_key(name))
+    if token is not None:
+        value = storage._read()
+        if token.strip():
+            if not _ENV_NAME.fullmatch(header.replace("-", "_")):
+                raise MCPConfigurationError("Header names may use letters, digits, - and _.")
+            value["static_header"] = {"name": header, "value": f"{scheme} {token.strip()}".strip()}
+        else:
+            value.pop("static_header", None)
+        storage._write(value)
+    if client_id is not None:
+        value = storage._read()
+        if client_id.strip():
+            port = int(port or 33418)
+            if not 1024 <= port <= 65535:
+                raise MCPConfigurationError("Choose a callback port between 1024 and 65535.")
+            value["client_info"] = {
+                "client_id": client_id.strip(), "client_secret": (client_secret or "").strip() or None,
+                "redirect_uris": [f"http://127.0.0.1:{port}/oauth/callback"],
+                "token_endpoint_auth_method": "client_secret_post" if (client_secret or "").strip() else "none",
+                "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+                "client_name": "Asrar",
+            }
+            value["custom_client"] = True
+        else:
+            value.pop("client_info", None)
+            value.pop("custom_client", None)
+        value.pop("tokens", None)
+        storage._write(value)
+        _needs_authorization.discard(_auth_key(name))
+    return server_credentials(name)
+
+
 def plugin_servers() -> dict[str, dict]:
     """MCP servers from enabled plugins: key → {plugin, server, config | error}."""
     try:
@@ -424,23 +543,54 @@ def plugin_servers() -> dict[str, dict]:
         _logger.warning("plugin MCP servers could not be read", exc_info=True)
         return {}
     found = {}
+    seen: dict[str, str] = {}
+    try:
+        for name, item in _read_config_document()["mcpServers"].items():
+            if isinstance(item, dict) and item.get("url"):
+                seen[f"url:{item['url']}"] = name
+    except MCPConfigurationError:
+        pass
+    overrides = _read_overrides()
     for plugin in enabled:
         for name, raw in plugin.mcp_servers.items():
             key = _plugin_server_key(plugin.name, name)
-            item = {"plugin": plugin.id, "server": name, "config": None, "error": None}
+            item = {"plugin": plugin.id, "server": name, "config": None, "error": None, "duplicate_of": None}
+            if overrides.get(key, {}).get("url"):
+                raw = {**raw, "url": overrides[key]["url"]}
+                raw.setdefault("type", "http")
             try:
-                item["config"] = _convert_plugin_server(plugin, name, raw)
+                item["config"] = _apply_saved_credentials(_convert_plugin_server(plugin, name, raw))
             except MCPConfigurationError as exc:
                 item["error"] = str(exc)
+            # ${VAR:-default} placeholders that fell back to their default.
+            known = {**os.environ, **plugin_store.stored_env(plugin)}
+            item["unset_variables"] = sorted({
+                match.group(1) for match in re.finditer(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-[^}]*\}", json.dumps(raw))
+                if not known.get(match.group(1))
+            })
+            config = item["config"] or {}
+            own_headers = config.get("headers") and not config.get("saved_token")
+            identity = None if own_headers else (f"url:{config['url']}" if config.get("url")
+                        else f"cmd:{config.get('command')}:{json.dumps(config.get('args'))}" if config else None)
+            if identity and identity in seen:
+                item["duplicate_of"] = seen[identity]
+            elif identity:
+                seen[identity] = key
             found[key] = item
     return found
+
+
+def canonical_server(name: str) -> str:
+    """A plugin server that repeats another server's URL is served by that one."""
+    item = plugin_servers().get(name)
+    return (item or {}).get("duplicate_of") or name
 
 
 def _all_servers() -> dict[str, dict]:
     """User-configured servers plus usable servers from enabled plugins."""
     servers = _read_servers()
     for key, item in plugin_servers().items():
-        if item["config"] is not None and key not in servers:
+        if item["config"] is not None and key not in servers and not item.get("duplicate_of"):
             servers[key] = item["config"]
     return servers
 
@@ -678,8 +828,8 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
                 # without credentials, as Claude Code does.
                 if await _token_storage(current_name).get_tokens():
                     auth, callback_server = await _oauth_provider(current_name, config)
-                elif current_name in _needs_authorization or await _requires_authorization(config):
-                    _needs_authorization.add(current_name)
+                elif _auth_key(current_name) in _needs_authorization or await _requires_authorization(config):
+                    _needs_authorization.add(_auth_key(current_name))
                     raise MCPAuthorizationError("Authorize this MCP server on the MCP servers page before using it.")
             session = await _open_session(stack, config, auth=auth)
             await asyncio.wait_for(session.initialize(), timeout=20)
@@ -814,6 +964,7 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
 
 
 async def test_server(name: str) -> dict:
+    name = canonical_server(name)
     servers = _all_servers()
     if name not in servers:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
@@ -841,6 +992,7 @@ async def test_server(name: str) -> dict:
 
 
 async def authorize_server(name: str) -> dict:
+    name = canonical_server(name)
     config = _all_servers().get(name)
     if config is None:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
@@ -877,7 +1029,7 @@ async def _run_authorization(name: str, config: dict, flow: dict) -> None:
                 await asyncio.wait_for(session.list_tools(), timeout=20)
         if await _token_storage(name).get_tokens():
             flow["status"] = "authorized"
-            _needs_authorization.discard(name)
+            _needs_authorization.discard(_auth_key(name))
         else:
             flow["status"] = "not_authorized"
             flow["reason"] = "The MCP server did not issue OAuth credentials."
@@ -895,6 +1047,7 @@ async def _run_authorization(name: str, config: dict, flow: dict) -> None:
 
 
 async def authorization_status(name: str) -> dict:
+    name = canonical_server(name)
     config = _all_servers().get(name)
     if config is None:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
@@ -911,6 +1064,7 @@ async def authorization_status(name: str) -> dict:
 
 
 def cancel_authorization(name: str) -> None:
+    name = canonical_server(name)
     flow = _auth_flows.get(name)
     if flow is None:
         return
@@ -921,5 +1075,6 @@ def cancel_authorization(name: str) -> None:
 
 
 def revoke_authorization(name: str) -> None:
+    name = canonical_server(name)
     _token_storage(name).delete()
     _auth_flows.pop(name, None)

@@ -249,6 +249,77 @@ class McpTest(PluginTestCase):
         self.assertNotIn("demo:greet", {s["name"] for s in skills.list_skills()})
 
 
+class ServerSetupTest(PluginTestCase):
+    """Sign-in sharing, saved tokens, URLs and variables for plugin servers."""
+
+    def setUp(self):
+        super().setUp()
+        config = self.base / "mcp_servers.json"
+        config.write_text('{"mcpServers": {}}')
+        self._paths = [patch.object(mcp_tools, "AUTH_PATH", self.base / "auth"),
+                       patch.object(mcp_tools, "CONFIG_PATH", config)]
+        for item in self._paths:
+            item.start()
+        self.install_demo()
+
+    def tearDown(self):
+        for item in self._paths:
+            item.stop()
+        super().tearDown()
+
+    def test_same_url_in_two_plugins_is_one_server(self):
+        other = self.market / "plugins" / "other"
+        write(other / ".mcp.json", json.dumps({"mcpServers": {"remote": {"type": "http", "url": "https://mcp.example.com/mcp"}}}))
+        write(other / "skills" / "x" / "SKILL.md", "---\ndescription: x\n---\nx")
+        plugins.install_local(str(other))
+        plugins.set_enabled(next(p.id for p in plugins.load_all() if p.name == "other"), True)
+        servers = mcp_tools.plugin_servers()
+        self.assertEqual(servers["other_remote"]["duplicate_of"], "demo_remote")
+        self.assertNotIn("other_remote", mcp_tools._all_servers())
+        self.assertEqual(mcp_tools.canonical_server("other_remote"), "demo_remote")
+        self.assertEqual(mcp_tools._token_storage("other_remote").path, mcp_tools._token_storage("demo_remote").path)
+
+    def test_saved_token_becomes_header(self):
+        result = asyncio.run(mcp_tools.set_server_credentials("demo_remote", token="secret-value"))
+        self.assertTrue(result["token"])
+        self.assertNotIn("secret-value", json.dumps(result))
+        config = mcp_tools._all_servers()["demo_remote"]
+        self.assertEqual((config["auth"], config["headers"]["Authorization"]), ("headers", "Bearer secret-value"))
+        asyncio.run(mcp_tools.set_server_credentials("demo_remote", token=""))
+        self.assertEqual(mcp_tools._all_servers()["demo_remote"]["auth"], "auto")
+
+    def test_blank_url_can_be_set(self):
+        self.assertNotIn("demo_blank", mcp_tools._all_servers())
+        asyncio.run(mcp_tools.set_server_credentials("demo_blank", url="https://mcp.other.example/mcp"))
+        self.assertEqual(mcp_tools._all_servers()["demo_blank"]["url"], "https://mcp.other.example/mcp")
+
+    def test_own_oauth_app_is_stored_as_client(self):
+        asyncio.run(mcp_tools.set_server_credentials("demo_remote", client_id="abc", port=40123))
+        client = asyncio.run(mcp_tools._token_storage("demo_remote").get_client_info())
+        self.assertEqual(client.client_id, "abc")
+        self.assertEqual(str(client.redirect_uris[0]), "http://127.0.0.1:40123/oauth/callback")
+        self.assertEqual(mcp_tools.server_credentials("demo_remote")["client_id"], "abc")
+
+    def test_plugin_variables_fill_servers(self):
+        names = {item["name"] for item in plugins.plugin_variables(plugins.get_plugin("demo@test-market"))}
+        self.assertIn("DEMO_UNSET_TOKEN", names)
+        plugins.set_plugin_env("demo@test-market", {"DEMO_UNSET_TOKEN": "tok"})
+        config = mcp_tools._all_servers()["demo_needs_env"]
+        self.assertEqual(config["headers"]["Authorization"], "Bearer tok")
+
+    def test_health_reports_setup_and_hook_programs(self):
+        from core import plugin_health
+        async def fake_probe(url, transport, headers=None):
+            return {"status": "needs_sign_in", "detail": "Sign in."}
+        with patch.object(plugin_health, "probe_remote", fake_probe), patch.object(plugin_health.shutil, "which", return_value=None):
+            report = asyncio.run(plugin_health.check_plugin(plugins.get_plugin("demo@test-market")))
+        status = {row["server"]: row["status"] for row in report["servers"]}
+        self.assertEqual(status["remote"], "needs_sign_in")
+        self.assertEqual(status["blank"], "needs_setup")
+        self.assertEqual(status["local"], "needs_program")
+        self.assertEqual(report["overall"], "problem")  # hooks need bash, which "is not installed" here
+
+
 class HookTest(PluginTestCase):
     def test_tool_mapping(self):
         name, data, names = plugin_hooks.describe_tool("run_command", {"command": "ls", "timeout": 5})

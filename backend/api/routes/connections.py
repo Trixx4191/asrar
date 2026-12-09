@@ -410,3 +410,34 @@ async def muse_answer(req: AnswerRequest):
 async def muse_stop(req: StopRequest):
     await call(muse_bridge.interrupt(req.conversation_id))
     return {"success": True}
+
+
+class MCPCredentials(BaseModel):
+    url: str | None = Field(None, max_length=2000)
+    token: str | None = Field(None, max_length=8000)
+    header: str = Field("Authorization", max_length=100)
+    scheme: str = Field("Bearer", max_length=40)
+    client_id: str | None = Field(None, max_length=500)
+    client_secret: str | None = Field(None, max_length=2000)
+    port: int | None = None
+
+
+@router.get("/mcp/{name}/credentials")
+async def mcp_credentials(name: str):
+    try:
+        return mcp_tools.server_credentials(name)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.put("/mcp/{name}/credentials")
+async def set_mcp_credentials(name: str, req: MCPCredentials):
+    try:
+        return await mcp_tools.set_server_credentials(
+            name, url=req.url, token=req.token, header=req.header or "Authorization", scheme=req.scheme,
+            client_id=req.client_id, client_secret=req.client_secret, port=req.port,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except mcp_tools.MCPConfigurationError as exc:
+        raise HTTPException(422, str(exc)) from exc

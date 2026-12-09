@@ -269,6 +269,10 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--keep-data", action="store_true")
     plugin_commands.add_parser("list").add_argument("--json", action="store_true")
     plugin_commands.add_parser("validate").add_argument("path")
+    doctor = plugin_commands.add_parser("doctor", help="check plugins' MCP servers and hook programs")
+    doctor.add_argument("plugin", nargs="?")
+    doctor.add_argument("--json", action="store_true")
+    doctor.add_argument("--enabled", action="store_true", help="only enabled plugins")
     return parser
 
 
@@ -354,6 +358,27 @@ def run_plugin(args) -> int:
             else:
                 for row in rows:
                     print(f"{'✓' if row['enabled'] else ' '} {row['id']:45} {row.get('version') or ''}")
+            return EXIT_OK
+        if args.plugin_command == "doctor":
+            from core import plugin_health
+            if args.plugin:
+                plugin = plugins.get_plugin(args.plugin)
+                if plugin is None:
+                    _stderr(f"[asrar] {args.plugin} is not installed")
+                    return EXIT_ERROR
+                results = [asyncio.run(plugin_health.check_plugin(plugin))]
+            else:
+                results = asyncio.run(plugin_health.check_all(only_enabled=args.enabled))
+            if args.json:
+                print(json.dumps(results, indent=2))
+                return EXIT_OK
+            labels = plugin_health.STATUS_LABELS
+            for result in results:
+                print(f"{result['id']}  [{result['overall'].replace('_', ' ')}]{'' if result['enabled'] else '  (disabled)'}")
+                for problem in result["problems"]:
+                    print(f"  problem: {problem}")
+                for server in result["servers"]:
+                    print(f"  {server['server']:22} {labels.get(server['status'], server['status']):22} {server.get('detail', '')}")
             return EXIT_OK
         if args.plugin_command == "validate":
             result = plugins.validate(args.path)

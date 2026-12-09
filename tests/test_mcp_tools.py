@@ -14,6 +14,23 @@ from api.routes import connections
 from core import agent, mcp_tools, orchestrator, runtime
 
 
+def setUpModule():
+    # Keep the user's installed plugins (~/.asrar) out of these tests.
+    global _home, _home_env
+    _home = tempfile.TemporaryDirectory()
+    _home_env = patch.dict("os.environ", {"ASRAR_HOME": _home.name, "ASRAR_PLUGIN_DIRS": ""})
+    _home_env.start()
+    from core import plugins
+    plugins.reload()
+
+
+def tearDownModule():
+    _home_env.stop()
+    _home.cleanup()
+    from core import plugins
+    plugins.reload()
+
+
 class MCPConfigurationTests(unittest.TestCase):
     def test_environment_references_are_resolved_without_changing_server_args(self):
         with tempfile.TemporaryDirectory() as directory:

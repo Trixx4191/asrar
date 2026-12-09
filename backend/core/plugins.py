@@ -357,6 +357,56 @@ def set_user_config(pid: str, values: dict) -> dict:
     return user_config_values(get_plugin(pid) or plugin)
 
 
+def _env_store_path(pid: str) -> Path:
+    return plugins_home() / "config" / f"{_safe_id(pid)}.env.json"
+
+
+def stored_env(plugin: "Plugin") -> dict[str, str]:
+    """Environment variables the user saved for one plugin (kept private, 0600)."""
+    values = _read_json(_env_store_path(plugin.id), {})
+    return {str(k): str(v) for k, v in values.items() if isinstance(v, (str, int, float))}
+
+
+def set_plugin_env(pid: str, values: dict) -> list[str]:
+    """Save (or with an empty value, remove) environment variables for a plugin.
+    Returns the names that are set; values are never returned."""
+    plugin = get_plugin(pid)
+    if plugin is None:
+        raise PluginError(f"Plugin {pid} is not installed.")
+    stored = _read_json(_env_store_path(plugin.id), {})
+    for name, value in values.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name)):
+            raise PluginError(f"{name!r} is not a valid environment variable name.")
+        if value is None or str(value) == "":
+            stored.pop(name, None)
+        else:
+            stored[name] = str(value)
+    _write_json(_env_store_path(plugin.id), stored, private=True)
+    return sorted(stored)
+
+
+def plugin_variables(plugin: "Plugin") -> list[dict]:
+    """Environment variables a plugin's MCP servers and hooks refer to."""
+    names: set[str] = set()
+
+    def walk(value):
+        if isinstance(value, str):
+            names.update(m.group(1) for m in _VAR.finditer(value))
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(plugin.mcp_servers)
+    walk(plugin.hooks)
+    saved = stored_env(plugin)
+    return [{"name": name, "saved": name in saved, "in_environment": bool(os.environ.get(name))}
+            for name in sorted(names)
+            if not name.startswith(("CLAUDE_", "user_config.")) and name not in {"HOME", "PATH", "USER", "PWD"}]
+
+
 def _option_env_name(key: str) -> str:
     return "CLAUDE_PLUGIN_OPTION_" + re.sub(r"[^A-Za-z0-9]", "_", key).upper()
 
@@ -370,6 +420,7 @@ def plugin_env(plugin: Plugin, project_dir: str | None = None) -> dict[str, str]
     }
     for key, value in user_config_values(plugin).items():
         env[_option_env_name(key)] = value if isinstance(value, str) else json.dumps(value)
+    env.update(stored_env(plugin))
     return env
 
 
@@ -389,6 +440,7 @@ def substitute(text: str, plugin: Plugin, *, project_dir: str | None = None,
         return text
     known = plugin_env(plugin, project_dir)
     config = user_config_values(plugin)
+    saved = stored_env(plugin)
     extra = extra or {}
 
     def replace(match):
@@ -401,7 +453,7 @@ def substitute(text: str, plugin: Plugin, *, project_dir: str | None = None,
             value = config.get(name.split(".", 1)[1])
             return "" if value is None else (value if isinstance(value, str) else json.dumps(value))
         if environment:
-            value = os.environ.get(name)
+            value = saved.get(name) or os.environ.get(name)
             if value is not None and value != "":
                 return value
             if default is not None:

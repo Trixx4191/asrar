@@ -138,8 +138,20 @@ Remote servers without headers connect without credentials when the server
 allows it. Otherwise **Authorize** runs the OAuth sign-in, with dynamic client
 registration.
 
-Servers whose `oauth.clientId` was registered for Claude's own apps (Slack, for
-example) may refuse Asrār's sign-in.
+Each plugin's page checks its servers and shows what each one needs:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| Ready / Installed | connects, or its local program is installed | nothing |
+| Sign in | the service supports app sign-in | open the server, choose **Sign in…** |
+| Needs a token | the service only accepts apps registered in advance (Slack, GitHub, Asana, PagerDuty, HubSpot, Box…) | paste a personal access token or API key, or add your own OAuth app with redirect `http://127.0.0.1:<port>/oauth/callback` |
+| Needs setup | an address or environment variable is missing (Gmail, Google Calendar, Snowflake…) | paste the server URL, or fill in the plugin's environment variables |
+| Program missing | a local server's command (often `bun`) is not installed | install it |
+| Shared | another plugin has the same server | one sign-in covers both |
+
+`scripts/asrar plugin doctor [plugin]` prints the same check. Tokens and
+environment variables stay on this computer (files with 0600 permissions) and
+are never shown again.
 
 ## Not supported yet
 

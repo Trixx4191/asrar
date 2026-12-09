@@ -5,7 +5,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from core import plugins
+from core import plugins, plugin_health
 
 router = APIRouter()
 
@@ -31,6 +31,10 @@ class ConfigUpdate(BaseModel):
     values: dict
 
 
+class EnvUpdate(BaseModel):
+    values: dict[str, str | None]
+
+
 def _error(exc: Exception) -> HTTPException:
     return HTTPException(422, str(exc))
 
@@ -46,6 +50,13 @@ async def _call(function, *args, **kwargs):
 async def list_plugins():
     return {"plugins": await _call(plugins.list_plugins),
             "home": str(plugins.plugins_home())}
+
+
+@router.get("/health")
+async def health(enabled_only: bool = False):
+    """Checks every installed plugin's MCP servers and hook programs."""
+    return {"plugins": await plugin_health.check_all(only_enabled=enabled_only),
+            "labels": plugin_health.STATUS_LABELS}
 
 
 @router.get("/marketplaces")
@@ -108,7 +119,25 @@ async def get_plugin(plugin_id: str):
         for key, value in plugins.user_config_values(plugin).items()
         for spec in [summary["user_config"].get(key)]
     }
+    summary["variables"] = plugins.plugin_variables(plugin)
     return {"plugin": summary}
+
+
+@router.put("/{plugin_id}/env")
+async def set_env(plugin_id: str, req: EnvUpdate):
+    """Save environment variables (tokens, hosts) for one plugin's servers and hooks."""
+    _plugin_or_404(plugin_id)
+    await _call(plugins.set_plugin_env, plugin_id, req.values)
+    plugin_health._cache.clear()
+    return await get_plugin(plugin_id)
+
+
+@router.get("/{plugin_id}/health")
+async def plugin_health_check(plugin_id: str, refresh: bool = False):
+    plugin = _plugin_or_404(plugin_id)
+    if refresh:
+        plugin_health._cache.clear()
+    return {"health": await plugin_health.check_plugin(plugin), "labels": plugin_health.STATUS_LABELS}
 
 
 @router.post("/{plugin_id}/enabled")
