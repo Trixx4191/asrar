@@ -34,6 +34,8 @@ _ENV_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _logger = logging.getLogger("asrar.mcp")
 _auth_flows: dict[str, dict] = {}
+# Plugin servers that refused an unauthenticated connection in this process.
+_needs_authorization: set[str] = set()
 
 
 class MCPConfigurationError(ValueError):
@@ -152,7 +154,7 @@ def _write_config_document(config: dict, path: Path | None = None) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def list_server_configs() -> list[dict]:
+def list_server_configs(include_plugins: bool = False) -> list[dict]:
     """Return display-safe summaries without exposing arguments or secret values."""
     servers = _read_config_document()["mcpServers"]
     result = []
@@ -169,6 +171,17 @@ def list_server_configs() -> list[dict]:
                 if isinstance(key, str)
             ) + ([item["token_env"]] if isinstance(item.get("token_env"), str) else []),
         })
+    if include_plugins:
+        for key, item in sorted(plugin_servers().items()):
+            if key in servers:
+                continue
+            config = item["config"] or {}
+            result.append({
+                "name": key, "transport": config.get("transport", "unknown"),
+                "url": _display_remote_url(config.get("url")), "auth": config.get("auth", "none"),
+                "environment_keys": [], "plugin": item["plugin"], "plugin_server": item["server"],
+                "error": item["error"],
+            })
     return result
 
 
@@ -355,6 +368,83 @@ def _read_servers(path: Path | None = None) -> dict[str, dict]:
     return validated
 
 
+def _plugin_server_key(plugin_name: str, server_name: str) -> str:
+    """Config key for a plugin's server: ``<plugin>_<server>``, at most 41 characters."""
+    key = re.sub(r"[^A-Za-z0-9_-]", "_", f"{plugin_name}_{server_name}").strip("_-") or "plugin"
+    if len(key) > 41 or not _SERVER_NAME.fullmatch(key):
+        digest = hashlib.sha256(f"{plugin_name}/{server_name}".encode()).hexdigest()[:6]
+        key = f"{key[:34].rstrip('_-')}_{digest}"
+    return key
+
+
+def _convert_plugin_server(plugin, name: str, raw: dict) -> dict:
+    """Claude Code's .mcp.json entry → Asrār's validated server config."""
+    from core import plugins as plugin_store
+
+    def expand(value):
+        return plugin_store.substitute(value, plugin, environment=True) if isinstance(value, str) else value
+
+    def unresolved(value) -> list[str]:
+        return plugin_store.unresolved_variables(value) if isinstance(value, str) else []
+
+    kind = plugin_store._mcp_type(raw)
+    if kind == "stdio":
+        command = expand(raw.get("command"))
+        args = [expand(arg) for arg in raw.get("args", []) if isinstance(arg, (str, int, float))]
+        args = [str(arg) for arg in args]
+        env = {str(k): str(expand(v)) for k, v in (raw.get("env") or {}).items() if isinstance(v, (str, int, float))}
+        env.update({k: v for k, v in plugin_store.plugin_env(plugin).items() if k not in env})
+        missing = [v for value in [command, *args, *env.values()] for v in unresolved(value)]
+        if not isinstance(command, str) or not command.strip():
+            raise MCPConfigurationError(f"plugin server {name!r} has no command")
+        if missing:
+            raise MCPConfigurationError(f"set the environment variable {missing[0]} to use this server")
+        cwd = expand(raw.get("cwd")) if raw.get("cwd") else str(plugin.root)
+        return {"transport": "stdio", "auth": "none", "command": command, "args": args,
+                "env": env or None, "cwd": str(Path(cwd).expanduser().resolve())}
+    url = expand(raw.get("url") or "")
+    if not url:
+        raise MCPConfigurationError(f"plugin server {name!r} has no URL configured")
+    headers = {str(k): str(expand(v)) for k, v in (raw.get("headers") or {}).items() if isinstance(v, (str, int, float))}
+    missing = [v for value in [url, *headers.values()] for v in unresolved(value)]
+    if missing:
+        raise MCPConfigurationError(f"set the environment variable {missing[0]} to use this server")
+    url = _validate_remote_url(url)
+    return {"transport": "sse" if kind == "sse" else "streamable_http",
+            "auth": "headers" if headers else "auto", "url": url, "headers": headers,
+            "plugin_oauth_client": bool(isinstance(raw.get("oauth"), dict) and raw["oauth"].get("clientId"))}
+
+
+def plugin_servers() -> dict[str, dict]:
+    """MCP servers from enabled plugins: key → {plugin, server, config | error}."""
+    try:
+        from core import plugins as plugin_store
+        enabled = plugin_store.enabled_plugins()
+    except Exception:
+        _logger.warning("plugin MCP servers could not be read", exc_info=True)
+        return {}
+    found = {}
+    for plugin in enabled:
+        for name, raw in plugin.mcp_servers.items():
+            key = _plugin_server_key(plugin.name, name)
+            item = {"plugin": plugin.id, "server": name, "config": None, "error": None}
+            try:
+                item["config"] = _convert_plugin_server(plugin, name, raw)
+            except MCPConfigurationError as exc:
+                item["error"] = str(exc)
+            found[key] = item
+    return found
+
+
+def _all_servers() -> dict[str, dict]:
+    """User-configured servers plus usable servers from enabled plugins."""
+    servers = _read_servers()
+    for key, item in plugin_servers().items():
+        if item["config"] is not None and key not in servers:
+            servers[key] = item["config"]
+    return servers
+
+
 def _exposed_name(server_name: str, tool_name: str) -> str:
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", f"mcp_{server_name}_{tool_name}")
     if len(safe) <= 64:
@@ -532,11 +622,15 @@ async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
 
 async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None = None) -> None:
     """Connect configured servers, register tools/resources/prompts, retain sessions per task."""
-    servers = _read_servers()
+    servers = _all_servers()
     if server_name is not None:
         if server_name not in servers:
             raise MCPConfigurationError(f"MCP server {server_name!r} was not found.")
         servers = {server_name: servers[server_name]}
+    else:
+        for key, item in plugin_servers().items():
+            if item["error"]:
+                state.mcp_status.append({"server": key, "status": "not_configured", "reason": item["error"]})
     if not servers:
         state.mcp_status.append({"server": None, "status": "not_configured"})
         return
@@ -557,8 +651,21 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
             elif config["auth"] == "bearer_env":
                 if not config["headers"]:
                     raise MCPAuthorizationError("Set the configured bearer-token environment variable.")
-            session = await _open_session(stack, config, auth=auth)
-            await asyncio.wait_for(session.initialize(), timeout=20)
+            elif config["auth"] == "auto":
+                # Plugin servers: use OAuth once authorized; until then try
+                # without credentials, as Claude Code does.
+                if await _token_storage(current_name).get_tokens():
+                    auth, callback_server = await _oauth_provider(current_name, config)
+                elif current_name in _needs_authorization:
+                    raise MCPAuthorizationError("Authorize this MCP server on the MCP servers page before using it.")
+            try:
+                session = await _open_session(stack, config, auth=auth)
+                await asyncio.wait_for(session.initialize(), timeout=20)
+            except Exception as exc:
+                if config["auth"] == "auto" and auth is None:
+                    _needs_authorization.add(current_name)
+                    raise MCPAuthorizationError("The server refused an unauthenticated connection; authorize it.") from exc
+                raise
             capabilities = session.get_server_capabilities()
             tool_count = 0
             if capabilities and capabilities.tools is not None:
@@ -690,7 +797,7 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
 
 
 async def test_server(name: str) -> dict:
-    servers = _read_servers()
+    servers = _all_servers()
     if name not in servers:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
     state = SimpleNamespace(catalog=ToolCatalog([]), external_tools={}, mcp_status=[])
@@ -711,10 +818,10 @@ async def test_server(name: str) -> dict:
 
 
 async def authorize_server(name: str) -> dict:
-    config = _read_servers().get(name)
+    config = _all_servers().get(name)
     if config is None:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
-    if config["auth"] != "oauth":
+    if config["auth"] not in {"oauth", "auto"}:
         raise MCPConfigurationError("OAuth authorization is only available for OAuth-configured servers.")
     current = _auth_flows.get(name)
     if current and current["status"] in {"pending", "awaiting_authorization"}:
@@ -747,6 +854,7 @@ async def _run_authorization(name: str, config: dict, flow: dict) -> None:
                 await asyncio.wait_for(session.list_tools(), timeout=20)
         if await _token_storage(name).get_tokens():
             flow["status"] = "authorized"
+            _needs_authorization.discard(name)
         else:
             flow["status"] = "not_authorized"
             flow["reason"] = "The MCP server did not issue OAuth credentials."
@@ -764,7 +872,7 @@ async def _run_authorization(name: str, config: dict, flow: dict) -> None:
 
 
 async def authorization_status(name: str) -> dict:
-    config = _read_servers().get(name)
+    config = _all_servers().get(name)
     if config is None:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
     flow = _auth_flows.get(name)
@@ -774,7 +882,7 @@ async def authorization_status(name: str) -> dict:
             "authorization_url": flow.get("authorization_url"),
             "reason": flow.get("reason"),
         }
-    if config["auth"] == "oauth" and await _token_storage(name).get_tokens():
+    if config["auth"] in {"oauth", "auto"} and await _token_storage(name).get_tokens():
         return {"status": "authorized", "authorization_url": None, "reason": None}
     return {"status": "not_authorized", "authorization_url": None, "reason": None}
 
