@@ -4,15 +4,8 @@ import { IconButton } from "../ui/Controls";
 import { MenuButton, MenuItem, MenuSection, MenuSeparator } from "../ui/Menu";
 import { useToast } from "../ui/Toast";
 import { api } from "../../api";
-import { PERMISSION_MODES, permissionMode } from "../../permissions";
+import { PERMISSION_ICONS, PERMISSION_MODES, permissionMode } from "../../permissions";
 import { EFFORTS, RUNTIMES, contextLabel, effortLabel, runtimeLabel } from "../../catalog";
-
-export const PERMISSION_ICONS = {
-  "read-only": "eye",
-  ask: "hand_raised",
-  "workspace-write": "folder",
-  "full-access": "exclamationmark_shield",
-};
 
 function subscriptionKeys(runtime) {
   return {
@@ -119,12 +112,12 @@ function PermissionMenu({ preferences, busy, onChangeSettings }) {
       menu={() => (
         <MenuSection title="Permission mode">
           {PERMISSION_MODES.map(item => (
-            <MenuItem key={item.value} icon={PERMISSION_ICONS[item.value]} checked={mode.value === item.value} sub={item.description}
+            <MenuItem key={item.value} icon={PERMISSION_ICONS[item.value].icon} checked={mode.value === item.value} sub={item.description}
               onSelect={() => { if (item.value !== mode.value) onChangeSettings({ permission_mode: item.value }); }}>{item.label}</MenuItem>
           ))}
         </MenuSection>
       )}>
-      <Icon name={PERMISSION_ICONS[mode.value]} />
+      <Icon name={PERMISSION_ICONS[mode.value].icon} />
       <span className="lbl">{mode.label}</span>
       <Icon name="chevron_down" className="chev" />
     </MenuButton>

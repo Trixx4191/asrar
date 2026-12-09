@@ -26,3 +26,10 @@ export const PERMISSION_MODES = [
 export function permissionMode(value) {
   return PERMISSION_MODES.find(mode => mode.value === value) || PERMISSION_MODES[PERMISSION_MODES.length - 1];
 }
+
+export const PERMISSION_ICONS = {
+  "read-only": { icon: "eye", color: "var(--blue)" },
+  ask: { icon: "hand_raised", color: "var(--orange)" },
+  "workspace-write": { icon: "folder", color: "var(--green)" },
+  "full-access": { icon: "exclamationmark_shield", color: "var(--red)" },
+};
