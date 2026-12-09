@@ -124,6 +124,16 @@ only its report.
 - Subagents cannot start more subagents. Their token usage counts toward
   the turn.
 
+## Browser testing
+
+The agent has a real browser (Playwright driving the system's Chromium) and can run dev servers:
+
+- `dev_server` starts a project's server in the background, waits until it answers, and returns the URL. It also reads the server's logs and stops it. Servers stop when their chat ends.
+- `browser` opens pages and reads them as an accessibility snapshot. Each element has a ref (`e12`). It also takes screenshots (shown in the chat), reads console errors and failed requests, waits, and manages tabs.
+- `browser_action` clicks, types, presses keys, selects, uploads, resizes to mobile, tablet or desktop, and runs JavaScript, all by ref.
+
+Each chat gets its own browser profile. The browser runs headless; set `ASRAR_BROWSER_HEADED=1` to watch it, or `ASRAR_BROWSER_PATH` to pick a browser. The `browser-testing` skill is the routine the agent follows when asked to test. In Read only mode the agent can look at pages but not act on them; acting on a page needs the same permission as running a command.
+
 ## Plugins
 
 Claude Code plugins add skills, commands, subagent types, hooks and MCP
