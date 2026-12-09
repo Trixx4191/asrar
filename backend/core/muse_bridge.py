@@ -101,13 +101,6 @@ class MuseBridge:
                 if hasattr(error_log, "close"):
                     error_log.close()
             self._reader = asyncio.create_task(self._read(self.process))
-            if False:
-                self.process = await asyncio.create_subprocess_exec(
-                binary, "serve", "--provider", "meta", "--contributor-mode", "off",
-                "--sandbox-network", "proxy-only" if self.network else "restricted",
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=self._error_log(),
-                env=cli_environment(), cwd=str(AUTH_HOME), limit=8 * 1024 * 1024, start_new_session=os.name != "nt")
-            self._reader = asyncio.create_task(self._read(self.process))
             try:
                 self.handshake = await self._request("initialize", {"clientInfo": {"name": "asrar_desktop", "version": "0.15.0"},
                     "capabilities": {"experimentalApi": True, "userInputDialogs": True}})
@@ -120,6 +113,13 @@ class MuseBridge:
             except BaseException:
                 await self.close()
                 raise
+
+    async def _spawn(self, binary, error_log):
+        return await asyncio.create_subprocess_exec(
+            binary, "serve", "--provider", "meta", "--contributor-mode", "off",
+            "--sandbox-network", "proxy-only" if self.network else "restricted",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=error_log,
+            env=cli_environment(), cwd=str(AUTH_HOME), limit=8 * 1024 * 1024, start_new_session=os.name != "nt")
 
     @staticmethod
     def _error_log():
