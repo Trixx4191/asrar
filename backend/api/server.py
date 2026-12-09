@@ -31,6 +31,12 @@ memory.init_db()
 
 @asynccontextmanager
 async def lifespan(app):
+    from core import account_home
+    for name in account_home.ACCOUNTS:
+        try:
+            account_home.prepare(account_home.default_home(name), name)
+        except OSError:
+            pass  # each bridge retries when it starts
     async with provider_client_pool():
         try:
             yield

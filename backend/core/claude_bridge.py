@@ -16,8 +16,11 @@ from urllib.parse import urlsplit
 
 from providers.configuration import redact_secrets
 
+from core import account_home
+
 ROOT = Path(__file__).resolve().parents[2]
-AUTH_HOME = ROOT / "data" / "claude-code"
+AUTH_HOME = account_home.default_home("claude-code")
+ACCOUNT_NAME = "claude-code"
 
 
 class ClaudeError(RuntimeError):
@@ -37,8 +40,7 @@ def executable():
 
 
 def prepare_home():
-    AUTH_HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
-    AUTH_HOME.chmod(0o700)
+    account_home.prepare(AUTH_HOME, ACCOUNT_NAME)
 
 
 def cli_environment():

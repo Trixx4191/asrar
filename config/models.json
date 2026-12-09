@@ -30,7 +30,13 @@
       "context_window": 1000000,
       "free": true,
       "enabled": true,
-      "priority": 2
+      "priority": 2,
+      "validation": {
+        "status": "timeout",
+        "ready": false,
+        "message": "Provider probe timed out",
+        "tested_at": "2026-12-09T16:28:40.012792"
+      }
     },
     "llama-70b": {
       "id": "llama-3.3-70b-versatile",

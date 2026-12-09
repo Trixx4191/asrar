@@ -19,8 +19,11 @@ from urllib.parse import urlsplit
 
 from providers.configuration import redact_secrets
 
+from core import account_home
+
 ROOT = Path(__file__).resolve().parents[2]
-AUTH_HOME = ROOT / "data" / "codex"
+AUTH_HOME = account_home.default_home("codex")
+ACCOUNT_NAME = "codex"
 
 
 class CodexError(RuntimeError):
@@ -73,8 +76,7 @@ class CodexBridge:
             binary = executable()
             if not binary:
                 raise CodexError("Codex is not installed. Run npm install in the frontend folder, then reconnect.")
-            AUTH_HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
-            AUTH_HOME.chmod(0o700)
+            account_home.prepare(AUTH_HOME, ACCOUNT_NAME)
             # Do not inherit .env credentials or another client's Codex session.
             env = {key: value for key, value in os.environ.items()
                    if not key.endswith(("_API_KEY", "_TOKEN")) and key not in {"OPENAI_BASE_URL", "CODEX_HOME"}}

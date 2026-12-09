@@ -14,8 +14,11 @@ from urllib.parse import urlsplit
 
 from core.kimi_bridge import terminate
 
+from core import account_home
+
 ROOT = Path(__file__).resolve().parents[2]
-AUTH_HOME = ROOT / "data" / "muse-code"
+AUTH_HOME = account_home.default_home("muse-code")
+ACCOUNT_NAME = "muse-code"
 
 
 class MuseError(RuntimeError):
@@ -90,8 +93,7 @@ class MuseBridge:
                 raise MuseError("Muse Code is not installed. Install the official CLI or set ASRAR_MUSE_BIN, then refresh.")
             from core.preferences import load_preferences
             self.network = load_preferences().network_access
-            AUTH_HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
-            AUTH_HOME.chmod(0o700)
+            account_home.prepare(AUTH_HOME, ACCOUNT_NAME)
             self.process = await asyncio.create_subprocess_exec(
                 binary, "serve", "--provider", "meta", "--contributor-mode", "off",
                 "--sandbox-network", "proxy-only" if self.network else "restricted",
@@ -176,7 +178,13 @@ class MuseBridge:
         if method == "account/loginCompleted":
             self.login = None
             granted = params.get("outcome") == "granted"
-            self.login_error = None if granted else "Muse sign-in did not complete. Try again."
+            if granted:
+                self.login_error = None
+            else:
+                detail = str(params.get("message") or "").strip()[:300]
+                outcome = params.get("outcome") or "failed"
+                self.login_error = (f"Muse sign-in {outcome}: {detail}" if detail
+                                    else f"Muse sign-in {outcome}. Try again.")
             if granted:
                 marker = AUTH_HOME / "asrar-session-id"
                 marker.write_text(uuid.uuid4().hex)
