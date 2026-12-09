@@ -143,7 +143,7 @@ Each session:
 2. Run the printed command locally:
    `venv/bin/python scripts/remote_model.py url https://<name>.trycloudflare.com`.
    That stores `REMOTE_QWEN_API_BASE` in `.env`, checks the key and the endpoint,
-   and runs the same connection test as **Models → Test**.
+   and runs the same connection test as **Settings → Models → (model) → Test connection**.
 3. Choose **Qwen3.5 9B Abliterated (Kaggle GPU)** in the model picker. Keep
    the Kaggle tab open; the last cell restarts a dropped tunnel and prints the
    new URL. Interrupt it and stop the session when done to save GPU quota.
@@ -171,7 +171,7 @@ is authoritative over an older process environment value, including an
 intentionally empty value. Removing a previously observed file key does not
 resurrect its old dotenv value from the process environment.
 
-Use **Models → Test** after changing a key. A prior validation is marked
+Use **Test connection** on the model's page in **Settings → Models** after changing a key. A prior validation is marked
 stale when the local settings file changes. Credential presence is shown
 separately from successful authentication and tool use.
 

@@ -14,7 +14,7 @@ does not apply to them.
 ## Permission modes
 
 Choose a mode from the toolbar next to the model picker, or under
-**Settings → Agent permissions & safety**. The engine applies the mode
+**Settings → Permissions and safety**. The engine applies the mode
 before every tool call. The model cannot override it.
 
 | Mode | Reading and searching | File changes | Commands |
@@ -110,7 +110,7 @@ the system prompt, the same way Codex and Claude Code do:
 - Each file is capped at 12,000 characters and all files together at
   24,000. When files are trimmed, the nearest ones are kept.
 
-**Settings → Custom instructions** still applies on top.
+**Settings → General → Custom instructions** still applies on top.
 
 ## Subagents
 

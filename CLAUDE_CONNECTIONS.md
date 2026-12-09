@@ -8,7 +8,7 @@ subscription-backed tasks. Existing Anthropic API models are a separate connecti
 
 1. Install the backend requirements with `venv/bin/python -m pip install -r requirements.txt`.
 2. Restart the backend and frontend.
-3. Open **Accounts → Claude Code → Sign in with Claude**.
+3. Open **Settings → Accounts → Claude → Sign in with Claude**.
 4. Complete the official Claude browser flow. The runtime owns OAuth and its local
    callback. If Claude displays a verification code, enter it in the verification
    field in Asrār's account card; do not paste it into an AI conversation.

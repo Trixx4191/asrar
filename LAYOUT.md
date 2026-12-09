@@ -50,15 +50,13 @@ asrar/
 │   │   ├── main.js                 ← Electron entry
 │   │   └── preload.js              ← IPC bridge
 │   └── src/
-│       ├── App.jsx                 ← Root component
+│       ├── App.jsx                 ← Root component: window, sidebar, chat, Settings
 │       ├── components/
-│       │   ├── Chat.jsx            ← Main chat UI
-│       │   ├── ModelBadge.jsx      ← Shows active model
-│       │   ├── TaskHistory.jsx     ← Past tasks
-│       │   ├── ModelRegistry.jsx   ← Add/manage models UI
-│       │   └── Settings.jsx        ← App settings
-│       └── styles/
-│           └── main.css
+│       │   ├── shell/              ← Sidebar and toolbar
+│       │   ├── chat/               ← Chat UI: messages, activity, message box, approvals
+│       │   ├── settings/           ← Settings pages (models, accounts, MCP, skills…)
+│       │   └── ui/                 ← Shared controls: lists, menus, sheets, toasts
+│       └── styles/                 ← tokens, base, controls, shell, chat, settings
 │
 └── logs/
     └── actions.log                 ← All agent actions logged
@@ -125,11 +123,20 @@ asrar/
 │       └── ...                      shell, web, testing, Git, packages, diagnosis
 ├── frontend/
 │   ├── electron/                    Desktop process and IPC bridge
-│   ├── src/App.jsx                  Navigation, health, model and permission-mode selection
-│   ├── src/permissions.js           Permission-mode labels and descriptions
-│   ├── src/components/Chat.jsx      SSE chat, plans, tool activity, diffs, approvals, plan mode,
-│   │                                steering, checkpoints and undo
-│   └── src/styles/main.css           Desktop UI styling
+│   ├── design/redesign-preview.html Static prototype of the current look
+│   ├── src/App.jsx                  Window shell: data loading, health, theme, navigation, shortcuts
+│   ├── src/motion.js                SwiftUI-style springs as CSS linear() curves, view transitions
+│   ├── src/appearance.js            Look, accent, background, text size and motion (per device)
+│   ├── src/catalog.js               Runtime, reasoning-effort and model-status labels
+│   ├── src/permissions.js           Permission-mode labels, descriptions and icons
+│   ├── src/components/
+│   │   ├── shell/                   Sidebar (date-grouped chats, Settings list) and toolbar
+│   │   ├── chat/                    SSE chat, plans, tool activity, diffs, approvals, plan mode,
+│   │   │                            steering, checkpoints and undo
+│   │   ├── settings/                General, Appearance, Permissions, Models, Accounts, MCP,
+│   │   │                            Skills, Activity and About pages
+│   │   └── ui/                      Inset lists, menus, sheets, toasts, switches, page stack
+│   └── src/styles/                  tokens.css (colours), base, controls, shell, chat, settings
 ├── tests/                           unittest/pytest coverage for tools and agent behavior
 ├── data/asrar.db                    Runtime SQLite database, created on startup
 └── logs/actions.log                 Runtime action and verification log

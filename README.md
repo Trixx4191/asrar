@@ -63,22 +63,22 @@ npm install
 
 `remote-qwen` (**Qwen3.5 9B Abliterated (Kaggle GPU)**) runs an abliterated
 Qwen model on Kaggle's free T4 GPUs and reaches Asrār over an authenticated
-HTTPS tunnel. Select it with **Connection: API** and the model picker. Import `scripts/kaggle/asrar_remote_qwen.ipynb` into
+HTTPS tunnel. Choose **API models** in the chat's model menu, then pick it there. Import `scripts/kaggle/asrar_remote_qwen.ipynb` into
 Kaggle, then use `scripts/remote_model.py` locally. Setup and per-session steps
 are in [Model connections → Remote model on Kaggle](MODEL_CONNECTIONS.md#remote-model-on-kaggle).
 
 The frontend dependencies include the official Codex CLI. After starting Asrār,
-open **Accounts → Sign in with ChatGPT**, finish sign-in in your browser, then
-choose **Use in chat**. Device-code sign-in is also available if your account
+open **Settings → Accounts → ChatGPT → Sign in with ChatGPT**, finish sign-in in
+your browser, then choose **Use in chat**. Device-code sign-in is also available if your account
 permits it. Your existing VS Code sign-in remains separate.
 
 The default connection is **ChatGPT subscription**, with full Asrār tool access.
-Choose a starting workspace in **Settings**. Available models
+Choose a starting workspace in **Settings → General**. Available models
 and reasoning efforts come from the connected account. API providers remain
 an explicit, separately billed mode; subscription tasks never fall back to them.
 
-For Claude, open **Accounts → Claude Code → Sign in with Claude**, then choose
-**Use Claude in chat**. The Python requirements include its SDK and bundled runtime.
+For Claude, open **Settings → Accounts → Claude → Sign in with Claude**, then choose
+**Use in chat**. The Python requirements include its SDK and bundled runtime.
 See [Claude subscription setup](CLAUDE_CONNECTIONS.md) and
 [subscription setup and v0.14 validation](UPGRADE_NOTES_v0.14.md).
 
@@ -89,7 +89,7 @@ discover them with its internal `list_skills` tool and load one with
 `use_skill`. Skills provide task procedures; filesystem, shell, Git, and
 package operations run through the agent tools under the chat's permission mode.
 
-The **Skills** panel shows the catalog and full instructions. Names and
+**Settings → Skills** shows the catalog and full instructions. Names and
 descriptions are included in the agent prompt so it can select a relevant
 playbook without an extra discovery round trip. Request a particular skill
 with `$code-review` or `/code-review`; its body loads before the first model
@@ -99,13 +99,13 @@ All 13 bundled skills are adapted for Asrār’s tools. GitHub workflows use an
 installed authenticated `gh` CLI; they do not assume Codex or Copilot APIs.
 
 **MCP integrations** — Asrār connects stdio, Streamable HTTP, and legacy SSE
-MCP servers from the shared API agent loop. Use the MCP servers
-page or copy `config/mcp_servers.json.example` to
+MCP servers from the shared API agent loop. Use **Settings → MCP servers**
+or copy `config/mcp_servers.json.example` to
 `config/mcp_servers.json`. Stdio arguments are passed directly (not through a
 shell). Local environment references use `${NAME}`; remote bearer auth uses a
 `token_env` name. Secret values remain in Asrār's process environment.
 
-Remote OAuth is started explicitly from the MCP servers page. The SDK performs
+Remote OAuth is started explicitly from the server's page in **Settings → MCP servers**. The SDK performs
 OAuth discovery, PKCE, and token refresh; the browser returns to a temporary
 loopback listener. Tokens and OAuth client metadata are stored in Asrār's
 per-user application-data directory (`%LOCALAPPDATA%\Asrar` on Windows,
@@ -310,8 +310,8 @@ See [`LAYOUT.md`](./LAYOUT.md) for the annotated file-by-file breakdown, and
 
 ### Kimi and Qwen account connections
 
-Kimi Code browser sign-in is available in **Accounts & connections**, alongside Codex and Claude Code. Install the Python `kimi-cli` runtime first; see [Kimi connection setup](KIMI_CONNECTIONS.md). Existing Kimi and Qwen API options remain available in API mode. Qwen account OAuth is unavailable according to its current official documentation; the Accounts page includes the notice.
+Kimi Code browser sign-in is available in **Settings → Accounts**, alongside ChatGPT and Claude. Install the Python `kimi-cli` runtime first; see [Kimi connection setup](KIMI_CONNECTIONS.md). Existing Kimi and Qwen API options remain available in API mode. Qwen account OAuth is unavailable according to its current official documentation; the Accounts page notes this.
 
 ### Meta Muse Code
 
-**Accounts & connections → Meta · Muse Code** supports Meta account sign-in and coding tasks through the official Muse runtime. The chat model selector shows account-available Muse models and reasoning efforts, including `max`. Wonder Full requires an eligible subscription. A separate Meta API provider is also available. See [Muse connection setup](MUSE_CONNECTIONS.md).
+**Settings → Accounts → Muse** supports Meta account sign-in and coding tasks through the official Muse runtime. The chat model selector shows account-available Muse models and reasoning efforts, including `max`. Wonder Full requires an eligible subscription. A separate Meta API provider is also available. See [Muse connection setup](MUSE_CONNECTIONS.md).
