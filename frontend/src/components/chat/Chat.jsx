@@ -1,0 +1,707 @@
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import Icon from "../Icon";
+import { Button } from "../ui/Controls";
+import { useConfirm } from "../ui/Sheet";
+import { useScrollState } from "../shell/Toolbar";
+import ChatToolbar from "./ChatToolbar";
+import Composer from "./Composer";
+import EmptyState from "./EmptyState";
+import PlanCard from "./PlanCard";
+import { AssistantMessage, UserMessage } from "./Message";
+import { ApprovalSheet, QuestionSheet, WaitingCard } from "./Requests";
+import { apiFetch as fetch, api, API } from "../../api";
+import { viewTransition } from "../../motion";
+import { runtimeLabel } from "../../catalog";
+
+const IS_MAC = /mac/i.test(navigator.platform || "") || window.asrar?.platform === "darwin";
+
+function timeLabel(iso) {
+  if (!iso) return "";
+  try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+  catch { return ""; }
+}
+
+function restoreSummary(result) {
+  const reverted = result?.reverted?.length || 0;
+  const removed = result?.removed?.length || 0;
+  if (!reverted && !removed) return "Files already matched the snapshot; nothing changed.";
+  const parts = [];
+  if (reverted) parts.push(`${reverted} file${reverted === 1 ? "" : "s"} put back`);
+  if (removed) parts.push(`${removed} new file${removed === 1 ? "" : "s"} removed`);
+  return `Restored: ${parts.join(", ")}.`;
+}
+
+// Tool calls saved in the database use the key "tool"; live ones use "name".
+function normalizeToolCalls(raw) {
+  return (raw || []).map(call => ({
+    name: call.name || call.tool,
+    args: call.args || {},
+    result: call.result || "",
+    success: call.success,
+  }));
+}
+
+const Chat = forwardRef(function Chat({
+  preferences, runtime, agentName = "Asrār", models = [], forceModel, onForceModelChange, onModelsChanged,
+  connection, connections, catalogs, conversations = [], onConversationChange, onConversationsChanged, onDeleteConversation,
+  onBusyChange, onWaitingChange, onChangeSettings, onOpenSettings, onConnect, onUseApi,
+}, ref) {
+  const confirm = useConfirm();
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [conversationId, setConversationId] = useState(null);
+  const [plan, setPlan] = useState([]); // the current step-by-step plan (update_plan tool)
+  const [pendingApprovals, setPendingApprovals] = useState([]);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [minimized, setMinimized] = useState(null); // action_id of a request sheet put aside
+  const [contextFiles, setContextFiles] = useState([]);
+  const [contextPath, setContextPath] = useState("");
+  const [showContextInput, setShowContextInput] = useState(false);
+  const [awayFromBottom, setAwayFromBottom] = useState(false);
+  const [planMode, setPlanMode] = useState(false); // API runtime: plan without changing anything
+  const [hasCheckpoints, setHasCheckpoints] = useState(false);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [lastRestore, setLastRestore] = useState(null); // { checkpointId, undoCheckpoint } for "Undo restore"
+  const [chatRuntime, setChatRuntime] = useState(null);
+  const [lastPrompt, setLastPrompt] = useState("");
+  const [statusError, setStatusError] = useState("");
+  const runtimeMismatch = !!chatRuntime && runtime !== chatRuntime;
+  const turnRuntime = useRef(runtime);
+  const stickToBottom = useRef(true);
+  const abortRef = useRef(null);
+  const assistantRef = useRef(null); // index of the message being streamed
+  const conversationIdRef = useRef(null); // mirrors conversationId for the stream loop
+  const scrollRef = useRef(null);
+  const pageRef = useRef(null);
+  const composerWrapRef = useRef(null);
+  const composerRef = useRef(null);
+  const [scroll, onToolbarScroll] = useScrollState();
+
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (stickToBottom.current && element) element.scrollTop = element.scrollHeight;
+  }, [messages]);
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
+  useEffect(() => { onBusyChange?.(loading); }, [loading, onBusyChange]);
+  useEffect(() => { onWaitingChange?.(pendingApprovals.length > 0); }, [pendingApprovals.length, onWaitingChange]);
+  useEffect(() => { onConversationChange?.(conversationId); }, [conversationId, onConversationChange]);
+
+  // Keep the message list clear of the floating composer, whatever its height.
+  useLayoutEffect(() => {
+    const wrap = composerWrapRef.current;
+    const page = pageRef.current;
+    if (!wrap || !page) return;
+    const observer = new ResizeObserver(() => {
+      page.style.setProperty("--composer-h", `${wrap.offsetHeight}px`);
+      if (stickToBottom.current && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    });
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, []);
+
+  const now = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  async function loadConversation(id) {
+    if (loading) return;
+    try {
+      const response = await fetch(`${API}/conversations/${id}`);
+      if (!response.ok) return;
+      const data = await response.json();
+      const conversation = data.conversation;
+      const mapped = (conversation.messages || []).map(m => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        time: timeLabel(m.created_at),
+        model: m.model ? { display_name: m.model } : null,
+        taskType: m.task_type || null,
+        steer: m.role === "user" && m.task_type === "steer",
+        toolCalls: normalizeToolCalls(m.tool_calls),
+      }));
+      viewTransition(() => {
+        setChatRuntime(conversation.runtime || "api");
+        stickToBottom.current = true;
+        setAwayFromBottom(false);
+        setContextFiles([]);
+        setPendingApprovals([]);
+        setMinimized(null);
+        setStatusError("");
+        setNotice("");
+        setLastRestore(null);
+        setConversationId(id);
+        conversationIdRef.current = id;
+        setMessages(mapped);
+        setPlan(conversation.plan || []);
+        setHasCheckpoints(false);
+      });
+      if ((conversation.runtime || "api") === "api") loadConversationExtras(id);
+    } catch {
+      // The conversation may have been deleted meanwhile.
+    }
+  }
+
+  // Checkpoints (for the Restore buttons) and approvals still waiting in this chat.
+  async function loadConversationExtras(id) {
+    const [checkpointData, pendingData] = await Promise.all([
+      api(`/conversations/${id}/checkpoints`).catch(() => ({})),
+      api(`/connections/api/pending?conversation_id=${encodeURIComponent(id)}`).catch(() => ({})),
+    ]);
+    if (conversationIdRef.current !== id) return;
+    const list = (checkpointData.checkpoints || []).filter(item => item.user_message_id != null);
+    if (list.length) {
+      setMessages(previous => {
+        const next = [...previous];
+        for (const item of list) {
+          const userIndex = next.findIndex(m => m.role === "user" && m.id === item.user_message_id);
+          if (userIndex < 0) continue;
+          const answerIndex = next.findIndex((m, index) => index > userIndex && m.role === "assistant");
+          if (answerIndex < 0 || next[answerIndex].checkpoint) continue;
+          next[answerIndex] = { ...next[answerIndex], checkpoint: { id: item.id, label: item.label, restored: !!item.restored_at } };
+        }
+        return next;
+      });
+    }
+    setHasCheckpoints(list.some(item => !item.restored_at));
+    const waiting = pendingData.pending || [];
+    if (waiting.length) setPendingApprovals(waiting.map(event => ({ ...event, runtime: "api" })));
+  }
+
+  function newChat() {
+    if (loading) return;
+    viewTransition(() => {
+      setConversationId(null);
+      conversationIdRef.current = null;
+      setMessages([]);
+      setPlan([]);
+      setChatRuntime(null);
+      setPendingApprovals([]);
+      setMinimized(null);
+      setStatusError("");
+      setNotice("");
+      setLastRestore(null);
+      setHasCheckpoints(false);
+      setInput("");
+      setContextFiles([]);
+      setAwayFromBottom(false);
+      stickToBottom.current = true;
+    }, "chat");
+  }
+
+  useImperativeHandle(ref, () => ({
+    open: loadConversation,
+    newChat,
+    focusComposer: () => composerRef.current?.focus(),
+  }));
+
+  function updateAssistant(updater) {
+    setMessages(previous => previous.map((m, i) => (i === assistantRef.current ? updater(m) : m)));
+  }
+
+  // While an API task runs, a message becomes a note the agent reads at its next step.
+  async function steer() {
+    const text = input.trim();
+    const cid = conversationIdRef.current;
+    if (!text || turnRuntime.current !== "api" || !cid) return;
+    setInput("");
+    updateAssistant(m => ({ ...m, steers: [...(m.steers || []), { text, status: "queued" }] }));
+    try {
+      await api("/chat/steer", { method: "POST", body: { conversation_id: cid, message: text } });
+    } catch (e) {
+      updateAssistant(m => ({
+        ...m,
+        steers: (m.steers || []).filter(note => !(note.text === text && note.status === "queued")),
+        notice: `Your note was not sent: ${e.message}`,
+      }));
+      setInput(previous => previous || text);
+    }
+  }
+
+  async function send(overrideText, overrides = {}) {
+    if (loading) { if (typeof overrideText !== "string") await steer(); return; }
+    const typed = typeof overrideText !== "string";
+    const text = (typed ? input : overrideText).trim();
+    if (!text || !preferences || runtimeMismatch) return;
+    if (runtime !== "api" && !connection?.connected) { onConnect?.(); return; }
+    const usePlanMode = runtime === "api" && (overrides.planMode ?? planMode);
+    setLastPrompt(text);
+    setStatusError("");
+    setNotice("");
+    setLastRestore(null);
+    turnRuntime.current = runtime;
+    stickToBottom.current = true;
+    setAwayFromBottom(false);
+    const attached = runtime !== "api" ? contextFiles : [];
+
+    setPendingApprovals([]);
+    setMinimized(null);
+
+    const userMessage = { role: "user", content: text + (attached.length ? `\n\nContext: ${attached.join(", ")}` : ""), time: now(), fresh: true };
+    setMessages(previous => {
+      const next = [...previous, userMessage];
+      assistantRef.current = next.length; // the placeholder lands at this index
+      return next;
+    });
+    if (typed) setInput("");
+    setLoading(true);
+    setMessages(previous => [...previous, {
+      role: "assistant", content: "", streaming: true, model: null, taskType: null, toolCalls: [], time: now(), fresh: true,
+    }]);
+
+    try {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const response = await fetch(`${API}/chat/stream`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: text,
+          conversation_id: conversationIdRef.current,
+          force_model: forceModel || null,
+          runtime,
+          codex_model: preferences?.codex_model || null,
+          reasoning_effort: preferences?.reasoning_effort || null,
+          context_files: attached,
+          muse_model: preferences?.muse_model || null,
+          muse_effort: preferences?.muse_effort || null,
+          kimi_model: preferences?.kimi_model || null,
+          claude_model: preferences?.claude_model || null,
+          claude_effort: preferences?.claude_effort || null,
+          plan_mode: usePlanMode,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}));
+        throw new Error(typeof detail.detail === "string" ? detail.detail : `Request failed (${response.status})`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let receivedDone = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+
+        for (const line of lines) {
+          if (!line.startsWith("data:")) continue;
+          let chunk;
+          try { chunk = JSON.parse(line.slice(5).trim()); }
+          catch { continue; }
+
+          // Usage may come with terminal or token events as well as alone.
+          if (chunk.usage) updateAssistant(m => ({ ...m, usage: chunk.usage }));
+
+          // Notes that arrived after the agent's last step: hand them back.
+          if (chunk.unsent_steering?.length) {
+            const late = chunk.unsent_steering;
+            updateAssistant(m => {
+              const left = [...late];
+              const steers = (m.steers || []).map(note => {
+                const index = note.status === "queued" ? left.indexOf(note.text) : -1;
+                if (index < 0) return note;
+                left.splice(index, 1);
+                return { ...note, status: "unsent" };
+              });
+              return { ...m, steers, notice: "Your note arrived after the agent's last step, so it was not delivered. It is back in the message box." };
+            });
+            setInput(previous => (previous.trim() ? previous : late.join("\n\n")));
+          }
+
+          if (chunk.conversation_id) {
+            // The backend created or confirmed the conversation this turn belongs to.
+            const isNew = conversationIdRef.current !== chunk.conversation_id;
+            conversationIdRef.current = chunk.conversation_id;
+            setConversationId(chunk.conversation_id);
+            setChatRuntime(turnRuntime.current);
+            if (isNew) onConversationsChanged?.();
+
+          } else if (chunk.meta) {
+            updateAssistant(m => ({
+              ...m,
+              model: { display_name: chunk.model, provider: chunk.provider || "auto" },
+              taskType: chunk.task_type,
+              sticky: !!chunk.sticky,
+              classificationSource: chunk.classification_source || null,
+              confidence: typeof chunk.confidence === "number" ? chunk.confidence : null,
+              routingReason: chunk.reason || null,
+              planMode: !!chunk.plan_mode,
+              permissionMode: chunk.permission_mode || null,
+              skillsLoaded: chunk.skills_loaded || [],
+              timings: { routing_ms: chunk.routing_ms },
+            }));
+
+          } else if (chunk.plan) {
+            setPlan(chunk.plan);
+
+          } else if (chunk.steer) {
+            // Queued notes reached the agent at this step.
+            const delivered = [...(chunk.messages || [])];
+            updateAssistant(m => ({
+              ...m,
+              steers: (m.steers || []).map(note => {
+                const index = note.status === "queued" ? delivered.indexOf(note.text) : -1;
+                if (index < 0) return note;
+                delivered.splice(index, 1);
+                return { ...note, status: "delivered" };
+              }),
+            }));
+
+          } else if (chunk.checkpoint && typeof chunk.checkpoint === "object" && !chunk.done) {
+            // Workspace snapshot taken before this turn's first change.
+            updateAssistant(m => ({ ...m, checkpoint: { id: chunk.checkpoint.id, label: chunk.checkpoint.label, restored: false } }));
+            setHasCheckpoints(true);
+
+          } else if (typeof chunk.reasoning === "string") {
+            updateAssistant(m => ({ ...m, reasoning: ((m.reasoning || "") + chunk.reasoning).slice(-20000) }));
+
+          } else if (chunk.notice) {
+            updateAssistant(m => ({ ...m, notice: chunk.notice }));
+
+          } else if (chunk.codex_diff !== undefined) {
+            updateAssistant(m => ({ ...m, diffs: [{ path: "Workspace changes", diff: chunk.codex_diff }] }));
+
+          } else if (chunk.question_required) {
+            setPendingApprovals(previous => [...previous, {
+              action_id: chunk.action_id, questions: chunk.questions, runtime: chunk.runtime || "codex",
+              kind: chunk.kind || "question", tool: chunk.tool, summary: chunk.summary, detail: chunk.detail, reason: chunk.reason,
+            }]);
+
+          } else if (chunk.approval_resolved) {
+            setPendingApprovals(previous => previous.filter(action => action.action_id !== chunk.action_id));
+
+          } else if (chunk.timing) {
+            updateAssistant(m => ({ ...m, timings: chunk }));
+
+          } else if (chunk.token) {
+            updateAssistant(m => ({ ...m, content: m.content + chunk.token, nudging: false }));
+
+          } else if (chunk.tool_start) {
+            updateAssistant(m => ({
+              ...m,
+              nudging: false,
+              toolCalls: [...(m.toolCalls || []), { id: chunk.tool_call_id, name: chunk.tool_start, args: chunk.args || {}, result: null }],
+            }));
+            // The plan tool's arguments are the new plan: show it straight away.
+            if (chunk.tool_start === "update_plan" && Array.isArray(chunk.args?.items)) setPlan(chunk.args.items);
+
+          } else if (chunk.tool_result) {
+            if (["register_model", "configure_model", "test_model"].includes(chunk.tool_result)) onModelsChanged?.();
+            updateAssistant(m => {
+              const calls = [...(m.toolCalls || [])];
+              const index = calls.findIndex(call => (chunk.tool_call_id
+                ? call.id === chunk.tool_call_id
+                : call.name === chunk.tool_result && call.result == null));
+              if (index >= 0) calls[index] = { ...calls[index], result: chunk.preview, success: chunk.success };
+              return { ...m, toolCalls: calls };
+            });
+
+          } else if (chunk.diff) {
+            // A write or edit changed an existing file: show exactly what changed.
+            updateAssistant(m => ({ ...m, diffs: [...(m.diffs || []), { path: chunk.path, diff: chunk.unified_diff }] }));
+
+          } else if (chunk.nudge) {
+            // The agent left code unverified and is going back to check its work.
+            updateAssistant(m => ({ ...m, nudging: true, nudgeFiles: chunk.files || [] }));
+
+          } else if (chunk.done) {
+            receivedDone = true;
+            setContextFiles([]);
+            // The engine drops its unanswered approvals when a turn ends.
+            setPendingApprovals(previous => (turnRuntime.current !== "api" ? [] : previous.filter(item => item.kind !== "approval")));
+            updateAssistant(m => ({
+              ...m,
+              streaming: false,
+              nudging: false,
+              content: chunk.response ?? m.content,
+              timings: chunk.timings || m.timings,
+              usage: chunk.usage || m.usage,
+              model: chunk.model_used ? { display_name: chunk.model_used, provider: m.model?.provider || "auto" } : m.model,
+              taskType: chunk.task_type || m.taskType,
+              routingReason: chunk.routing_reason || m.routingReason,
+            }));
+
+          } else if (chunk.error) {
+            receivedDone = true;
+            setStatusError(chunk.error);
+            setPendingApprovals(previous => previous.filter(item => item.kind !== "approval"));
+            updateAssistant(m => ({ ...m, content: `${m.content}\n\n⚠️ Error: ${chunk.error}`, streaming: false, nudging: false }));
+          }
+        }
+      }
+
+      if (!receivedDone && !controller.signal.aborted) {
+        updateAssistant(m => ({ ...m, streaming: false, notice: m.notice || "The response ended before completion. Check the connection before retrying." }));
+      }
+
+      // Refresh the sidebar and the plan from the backend's record.
+      onConversationsChanged?.();
+      if (conversationIdRef.current) {
+        try {
+          const planResponse = await fetch(`${API}/conversations/${conversationIdRef.current}/plan`);
+          const planData = await planResponse.json();
+          if (planData.plan) setPlan(planData.plan);
+        } catch { /* keep the plan we have */ }
+      }
+    } catch (e) {
+      if (e.name !== "AbortError") {
+        updateAssistant(m => ({ ...m, content: m.content || `Could not complete this task: ${e.message}`, streaming: false }));
+        setStatusError(e.message);
+      }
+    } finally {
+      setLoading(false);
+      abortRef.current = null;
+      updateAssistant(m => ({ ...m, streaming: false }));
+    }
+  }
+
+  async function answerQuestions(answers) {
+    const action = pendingApprovals[0];
+    if (!action || decisionBusy) return;
+    setDecisionBusy(true);
+    try {
+      await api(`/connections/${action.runtime}/answer`, { method: "POST", body: {
+        conversation_id: conversationIdRef.current, action_id: action.action_id, answers,
+      } });
+      setPendingApprovals(previous => previous.filter(item => item.action_id !== action.action_id));
+    } catch (e) { setStatusError(e.message); }
+    finally { setDecisionBusy(false); }
+  }
+
+  function markRestored(checkpointId, restored = true) {
+    setMessages(previous => previous.map(m => (m.checkpoint?.id === checkpointId ? { ...m, checkpoint: { ...m.checkpoint, restored } } : m)));
+  }
+
+  function showRestore(result) {
+    markRestored(result.restored);
+    setNotice(restoreSummary(result));
+    setLastRestore(result.undo_checkpoint ? { checkpointId: result.restored, undoCheckpoint: result.undo_checkpoint } : null);
+  }
+
+  async function undoRestore() {
+    const cid = conversationIdRef.current;
+    if (!cid || !lastRestore || loading || restoreBusy) return;
+    setRestoreBusy(true); setStatusError("");
+    try {
+      await api(`/conversations/${cid}/checkpoints/${lastRestore.undoCheckpoint}/restore`, { method: "POST" });
+      markRestored(lastRestore.checkpointId, false);
+      setHasCheckpoints(true);
+      setLastRestore(null);
+      setNotice("Restore undone: the files are back to how they were just before it.");
+    } catch (e) { setStatusError(e.message); }
+    finally { setRestoreBusy(false); }
+  }
+
+  async function restoreCheckpoint(checkpoint) {
+    const cid = conversationIdRef.current;
+    if (!cid || loading || restoreBusy) return;
+    const ok = await confirm({
+      title: "Restore files from before this turn?",
+      message: "The workspace files go back to how they were before this turn. File changes made after it are undone too. You can undo the restore afterwards.",
+      confirmLabel: "Restore files", icon: "arrow_uturn_left",
+    });
+    if (!ok) return;
+    setRestoreBusy(true); setStatusError("");
+    try { showRestore(await api(`/conversations/${cid}/checkpoints/${checkpoint.id}/restore`, { method: "POST" })); }
+    catch (e) { setStatusError(e.message); }
+    finally { setRestoreBusy(false); }
+  }
+
+  async function undoLastChange() {
+    const cid = conversationIdRef.current;
+    if (!cid || loading || restoreBusy) return;
+    const ok = await confirm({
+      title: "Undo the latest changes?",
+      message: `The files ${agentName} changed in its latest turn in this chat go back to how they were. You can undo the restore afterwards.`,
+      confirmLabel: "Undo changes", icon: "arrow_uturn_left",
+    });
+    if (!ok) return;
+    setRestoreBusy(true); setStatusError("");
+    try { showRestore(await api(`/conversations/${cid}/undo`, { method: "POST" })); }
+    catch (e) {
+      if (/nothing to undo/i.test(e.message)) { setHasCheckpoints(false); setNotice(`${e.message}.`); }
+      else setStatusError(e.message);
+    } finally { setRestoreBusy(false); }
+  }
+
+  function implementPlan() {
+    setPlanMode(false);
+    send("Implement the plan above. Follow it step by step and verify the result.", { planMode: false });
+  }
+
+  const actionsRef = useRef({});
+  actionsRef.current = { restoreCheckpoint, implementPlan };
+  const onRestore = useCallback(checkpoint => actionsRef.current.restoreCheckpoint(checkpoint), []);
+  const onImplementPlan = useCallback(() => actionsRef.current.implementPlan(), []);
+
+  async function stop() {
+    if (turnRuntime.current !== "api" && conversationIdRef.current) {
+      try { await api(`/connections/${turnRuntime.current}/stop`, { method: "POST", body: { conversation_id: conversationIdRef.current } }); }
+      catch (e) { setStatusError(`Could not confirm stop: ${e.message}`); }
+    }
+    abortRef.current?.abort();
+    updateAssistant(m => ({ ...m, streaming: false }));
+    setPendingApprovals([]);
+  }
+
+  function onKey(event) {
+    if (event.key === "Enter" && !event.shiftKey && (preferences?.enter_to_send || event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      send();
+    }
+  }
+
+  async function addContext() {
+    if (window.asrar?.chooseContextFiles) {
+      try {
+        const files = await window.asrar.chooseContextFiles();
+        setContextFiles(previous => [...new Set([...previous, ...files])].slice(0, 8));
+      } catch (e) { setStatusError(e.message); }
+    } else setShowContextInput(previous => !previous);
+  }
+
+  function exportConversation() {
+    const content = messages.map(message => `## ${message.role === "user" ? "You" : agentName}\n\n${message.content}`).join("\n\n---\n\n");
+    const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `asrar-${conversationId || "chat"}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function onScroll(event) {
+    const element = event.currentTarget;
+    const near = element.scrollHeight - element.scrollTop - element.clientHeight < 100;
+    stickToBottom.current = near;
+    setAwayFromBottom(!near);
+    onToolbarScroll(event);
+  }
+
+  function pickSuggestion(prompt) {
+    setInput(prompt);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
+  // Requests waiting for an answer. The last one shown stays in place while its sheet animates away.
+  const current = pendingApprovals[0] || null;
+  const lastShown = useRef(null);
+  if (current) lastShown.current = current;
+  const shown = current || lastShown.current;
+  const isApproval = item => item?.kind === "approval";
+  const approvalOpen = !!current && isApproval(current) && minimized !== current.action_id;
+  const questionOpen = !!current && !isApproval(current) && !!current.questions && minimized !== current.action_id;
+
+  const title = conversations.find(item => item.id === conversationId)?.title || "New chat";
+  const showActivity = preferences?.show_activity !== false;
+  const noteMode = loading && turnRuntime.current === "api";
+  const needsAccount = !!preferences && runtime !== "api" && !connection?.connected;
+  const placeholder = runtimeMismatch ? "Start a new chat to switch…"
+    : loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
+      : planMode && runtime === "api" ? "Describe what to plan. Nothing will be changed…" : `Message ${agentName}…`;
+  const hint = loading
+    ? (noteMode ? `Notes reach ${agentName} between steps · Stop ends the run` : "Working… · Stop ends the run")
+    : preferences?.enter_to_send ? "Return to send · Shift Return for a new line" : `${IS_MAC ? "⌘" : "Ctrl"} Return to send`;
+
+  return (
+    <div className="page chat-page" ref={pageRef}>
+      <ChatToolbar title={title} workspace={preferences?.workspace} scroll={scroll}
+        runtime={runtime} preferences={preferences} models={models} forceModel={forceModel} onForceModelChange={onForceModelChange}
+        catalogs={catalogs} connections={connections} busy={loading} onChangeSettings={onChangeSettings} onOpenSettings={onOpenSettings}
+        onModelsChanged={onModelsChanged} canUndo={!!conversationId && hasCheckpoints} restoreBusy={restoreBusy} onUndo={undoLastChange}
+        canExport={messages.length > 0} onExport={exportConversation} onNewChat={newChat}
+        conversationId={conversationId} onDelete={onDeleteConversation} />
+
+      <div className="scroll chat-scroll" ref={scrollRef} onScroll={onScroll}>
+        {messages.length === 0 ? (
+          <EmptyState onPick={pickSuggestion}
+            onboarding={needsAccount ? { runtime, onConnect: () => onConnect?.(), onUseApi: () => onUseApi?.() } : null} />
+        ) : (
+          <div className="column" role="log" aria-label="Conversation" aria-live="off">
+            {messages.map((m, i) => (m.role === "user"
+              ? <UserMessage key={i} msg={m} fresh={m.fresh} />
+              : <AssistantMessage key={i} msg={m} agentName={agentName} showActivity={showActivity} fresh={m.fresh}
+                onRestore={onRestore} restoreDisabled={loading || restoreBusy}
+                onImplementPlan={i === messages.length - 1 && !loading && runtime === "api" ? onImplementPlan : undefined} />))}
+          </div>
+        )}
+      </div>
+
+      {awayFromBottom && messages.length > 0 && (
+        <button type="button" className="jump" aria-label="Jump to latest" title="Jump to latest"
+          onClick={() => { stickToBottom.current = true; scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }}>
+          <Icon name="arrow_down" />
+        </button>
+      )}
+
+      <div className="composer-wrap" ref={composerWrapRef}>
+        <div className="composer-stack">
+          <PlanCard items={plan} />
+          {runtimeMismatch && (
+            <div className="banner warning" role="status">
+              <Icon name="exclamationmark_triangle_fill" />
+              <span className="banner-text">This chat uses {runtimeLabel(chatRuntime)}. Start a new chat to use {runtimeLabel(runtime)}.</span>
+              <Button size="sm" onClick={newChat} disabled={loading}>New chat</Button>
+            </div>
+          )}
+          {needsAccount && messages.length > 0 && !runtimeMismatch && (
+            <div className="banner warning" role="status">
+              <Icon name="person_crop_circle_badge_exclam" />
+              <span className="banner-text">{runtimeLabel(runtime)} isn't connected.</span>
+              <Button size="sm" variant="gray" onClick={() => onConnect?.()}>Connect</Button>
+              <Button size="sm" onClick={() => onUseApi?.()}>Use API models</Button>
+            </div>
+          )}
+          {notice && (
+            <div className="banner info" role="status">
+              <Icon name="info_circle_fill" />
+              <span className="banner-text">{notice}</span>
+              {lastRestore && <button type="button" className="link-btn" disabled={loading || restoreBusy} onClick={undoRestore}>Undo restore</button>}
+              <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => { setNotice(""); setLastRestore(null); }}><Icon name="xmark" /></button>
+            </div>
+          )}
+          {statusError && (!loading || pendingApprovals.length > 0) && (
+            <div className="banner error" role="alert">
+              <Icon name="exclamationmark_circle_fill" />
+              <span className="banner-text">{statusError}</span>
+              {lastPrompt && !loading && <button type="button" className="link-btn" onClick={() => { setInput(lastPrompt); setStatusError(""); composerRef.current?.focus(); }}>Edit and retry</button>}
+              <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => setStatusError("")}><Icon name="xmark" /></button>
+            </div>
+          )}
+          {current && (isApproval(current) || current.questions) && (
+            <WaitingCard pending={current} agentName={agentName} onReview={() => setMinimized(null)} />
+          )}
+          <Composer ref={composerRef} value={input} onChange={setInput} onKeyDown={onKey}
+            onSend={() => send()} onStop={stop} onNote={() => send()} loading={loading} noteMode={noteMode}
+            canSend={!!input.trim() && !!preferences && !runtimeMismatch} disabled={runtimeMismatch}
+            placeholder={placeholder} label={`Message ${agentName}`}
+            planAvailable={runtime === "api"} planMode={planMode} onTogglePlan={() => setPlanMode(value => !value)} planDisabled={loading || runtimeMismatch}
+            attachAvailable={runtime !== "api"} onAttach={addContext} attachDisabled={loading || contextFiles.length >= 8 || runtimeMismatch}
+            contextFiles={runtime !== "api" ? contextFiles : []} contextLocked={loading}
+            onRemoveContext={file => setContextFiles(previous => previous.filter(value => value !== file))}
+            showContextInput={showContextInput && runtime !== "api"} contextPath={contextPath} onContextPath={setContextPath}
+            contextFull={contextFiles.length >= 8}
+            onAddContextPath={() => {
+              setContextFiles(previous => [...new Set([...previous, contextPath.trim()])].slice(0, 8));
+              setContextPath("");
+              setShowContextInput(false);
+            }} />
+        </div>
+        <div className="hint">{hint}</div>
+      </div>
+
+      <ApprovalSheet pending={isApproval(shown) ? shown : null} open={approvalOpen} busy={decisionBusy}
+        onAnswer={answerQuestions} onMinimize={() => setMinimized(current?.action_id ?? null)} />
+      <QuestionSheet pending={shown && !isApproval(shown) && shown.questions ? shown : null} open={questionOpen} busy={decisionBusy}
+        onAnswer={answerQuestions} onMinimize={() => setMinimized(current?.action_id ?? null)} />
+    </div>
+  );
+});
+
+export default Chat;
