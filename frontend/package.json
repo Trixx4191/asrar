@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",
+    "@lobehub/icons-static-svg": "^1.107.0",
     "@openai/codex": "0.163.0",
     "framework7-icons": "^5.0.5",
     "react": "^18.3.0",
