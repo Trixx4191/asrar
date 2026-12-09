@@ -2822,6 +2822,8 @@ async def _agent_events(
     if "504" in low or "timeout" in low or "timed out" in low or "aborted" in low:
         hint = (" The provider timed out; free models are often overloaded. Try again in a moment, "
                 "or pick a faster model.")
+    elif "readerror" in low or "protocolerror" in low or "connecterror" in low or "stream ended" in low:
+        hint = " The connection to the provider kept dropping, even after a retry. Try again in a moment."
     elif "429" in low or "rate limit" in low:
         hint = " The provider is rate limiting this model. Wait a minute or pick another model."
     yield {"error": f"The model failed and no other model was available to take over. {last_error}{hint}",

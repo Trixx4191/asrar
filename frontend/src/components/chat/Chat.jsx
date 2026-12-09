@@ -41,10 +41,23 @@ function normalizeToolCalls(raw) {
   }));
 }
 
+// The model choices a chat keeps for itself, like a Claude Code session's model.
+const CHAT_MODEL_KEYS = ["codex_model", "reasoning_effort", "muse_model", "muse_effort", "kimi_model", "claude_model", "claude_effort"];
+const chatSettingsKey = id => `asrar_chat_settings:${id}`;
+function readChatSettings(id) {
+  try { return JSON.parse(localStorage.getItem(chatSettingsKey(id)) || "{}") || {}; } catch { return {}; }
+}
+function writeChatSettings(id, settings) {
+  try { localStorage.setItem(chatSettingsKey(id), JSON.stringify(settings)); } catch { /* storage full: keep it in memory */ }
+}
+
 const Chat = forwardRef(function Chat({
-  preferences, runtime, agentName = "Asrār", models = [], forceModel, onForceModelChange, onModelsChanged,
-  connection, connections, catalogs, conversations = [], onConversationsChanged, onDeleteConversation,
-  onChangeSettings, onOpenSettings, onConnect, onUseApi,
+  // The global runtime, preferences and model are only the defaults for new chats;
+  // a chat that has started keeps its own connection and model.
+  preferences: globalPreferences, runtime: globalRuntime, agentName = "Asrār", models = [],
+  forceModel: globalForceModel, onForceModelChange: setGlobalForceModel, onModelsChanged,
+  connections, catalogs, conversations = [], onConversationsChanged, onDeleteConversation,
+  onChangeSettings: changeGlobalSettings, onOpenSettings, onConnect: connectDefault, onUseApi,
   // Several chats stay mounted so a run keeps streaming while another chat is shown.
   slotKey, initialId = null, active = true, onStateChange, onNewChat,
 }, ref) {
@@ -67,9 +80,43 @@ const Chat = forwardRef(function Chat({
   const [notice, setNotice] = useState("");
   const [lastRestore, setLastRestore] = useState(null); // { checkpointId, undoCheckpoint } for "Undo restore"
   const [chatRuntime, setChatRuntime] = useState(null);
+  const [chatSettings, setChatSettings] = useState({}); // this chat's own model choices
+  const runtime = chatRuntime || globalRuntime;
+  const connection = runtime === "api" ? null : connections?.[runtime];
+  const preferences = globalPreferences && { ...globalPreferences, ...chatSettings };
+  const forceModel = "force_model" in chatSettings ? chatSettings.force_model : globalForceModel;
+  const sentSettings = useRef({});
   const [lastPrompt, setLastPrompt] = useState("");
   const [statusError, setStatusError] = useState("");
-  const runtimeMismatch = !!chatRuntime && runtime !== chatRuntime;
+
+  // Connect the account this chat runs on, which may not be the default one.
+  const onConnect = () => (chatRuntime ? onOpenSettings?.("accounts", runtime === "api" ? null : runtime) : connectDefault?.());
+
+  function rememberForChat(changes) {
+    const id = conversationIdRef.current;
+    if (!id) return;
+    setChatSettings(old => {
+      const next = { ...old, ...changes };
+      writeChatSettings(id, next);
+      return next;
+    });
+  }
+  // Model changes apply to this chat and become the default for new chats.
+  // Switching connection in a started chat opens a new chat on that connection.
+  async function onChangeSettings(changes) {
+    if (changes.runtime && chatRuntime && changes.runtime !== chatRuntime) {
+      const ok = await changeGlobalSettings(changes);
+      if (ok) (onNewChat || newChat)();
+      return ok;
+    }
+    const own = Object.fromEntries(Object.entries(changes).filter(([key]) => CHAT_MODEL_KEYS.includes(key)));
+    if (Object.keys(own).length) rememberForChat(own);
+    return changeGlobalSettings(changes);
+  }
+  function onForceModelChange(value) {
+    rememberForChat({ force_model: value });
+    setGlobalForceModel(value);
+  }
   const turnRuntime = useRef(runtime);
   const stickToBottom = useRef(true);
   const abortRef = useRef(null);
@@ -125,6 +172,7 @@ const Chat = forwardRef(function Chat({
       }));
       viewTransition(() => {
         setChatRuntime(conversation.runtime || "api");
+        setChatSettings(readChatSettings(id));
         stickToBottom.current = true;
         setAwayFromBottom(false);
         setContextFiles([]);
@@ -179,6 +227,7 @@ const Chat = forwardRef(function Chat({
       setMessages([]);
       setPlan([]);
       setChatRuntime(null);
+      setChatSettings({});
       setPendingApprovals([]);
       setMinimized(null);
       setStatusError("");
@@ -225,7 +274,7 @@ const Chat = forwardRef(function Chat({
     if (loading) { if (typeof overrideText !== "string") await steer(); return; }
     const typed = typeof overrideText !== "string";
     const text = (typed ? input : overrideText).trim();
-    if (!text || !preferences || runtimeMismatch) return;
+    if (!text || !preferences) return;
     if (runtime !== "api" && !connection?.connected) { onConnect?.(); return; }
     const usePlanMode = runtime === "api" && (overrides.planMode ?? planMode);
     setLastPrompt(text);
@@ -233,6 +282,7 @@ const Chat = forwardRef(function Chat({
     setNotice("");
     setLastRestore(null);
     turnRuntime.current = runtime;
+    sentSettings.current = { ...Object.fromEntries(CHAT_MODEL_KEYS.map(key => [key, preferences?.[key] ?? null])), force_model: forceModel || null };
     stickToBottom.current = true;
     setAwayFromBottom(false);
     const attached = runtime !== "api" ? contextFiles : [];
@@ -323,7 +373,13 @@ const Chat = forwardRef(function Chat({
             conversationIdRef.current = chunk.conversation_id;
             setConversationId(chunk.conversation_id);
             setChatRuntime(turnRuntime.current);
-            if (isNew) onConversationsChanged?.();
+            if (isNew) {
+              // Pin the models this chat started with, so later default changes don't move it.
+              const pinned = { ...sentSettings.current, ...readChatSettings(chunk.conversation_id) };
+              writeChatSettings(chunk.conversation_id, pinned);
+              setChatSettings(pinned);
+              onConversationsChanged?.();
+            }
 
           } else if (chunk.meta) {
             updateAssistant(m => ({
@@ -605,8 +661,7 @@ const Chat = forwardRef(function Chat({
   const showActivity = preferences?.show_activity !== false;
   const noteMode = loading && turnRuntime.current === "api";
   const needsAccount = !!preferences && runtime !== "api" && !connection?.connected;
-  const placeholder = runtimeMismatch ? "Start a new chat to switch…"
-    : loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
+  const placeholder = loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
       : planMode && runtime === "api" ? "Describe what to plan. Nothing will be changed…" : `Message ${agentName}…`;
   const hint = loading
     ? (noteMode ? `Notes reach ${agentName} between steps · Stop ends the run` : "Working… · Stop ends the run")
@@ -646,14 +701,7 @@ const Chat = forwardRef(function Chat({
       <div className="composer-wrap" ref={composerWrapRef}>
         <div className="composer-stack">
           <PlanCard items={plan} />
-          {runtimeMismatch && (
-            <div className="banner warning" role="status">
-              <Icon name="exclamationmark_triangle_fill" />
-              <span className="banner-text">This chat uses {runtimeLabel(chatRuntime)}. Start a new chat to use {runtimeLabel(runtime)}.</span>
-              <Button size="sm" onClick={onNewChat || newChat}>New chat</Button>
-            </div>
-          )}
-          {needsAccount && messages.length > 0 && !runtimeMismatch && (
+          {needsAccount && messages.length > 0 && (
             <div className="banner warning" role="status">
               <Icon name="person_crop_circle_badge_exclam" />
               <span className="banner-text">{runtimeLabel(runtime)} isn't connected.</span>
@@ -682,10 +730,10 @@ const Chat = forwardRef(function Chat({
           )}
           <Composer ref={composerRef} value={input} onChange={setInput} onKeyDown={onKey}
             onSend={() => send()} onStop={stop} onNote={() => send()} loading={loading} noteMode={noteMode}
-            canSend={!!input.trim() && !!preferences && !runtimeMismatch} disabled={runtimeMismatch}
+            canSend={!!input.trim() && !!preferences}
             placeholder={placeholder} label={`Message ${agentName}`}
-            planAvailable={runtime === "api"} planMode={planMode} onTogglePlan={() => setPlanMode(value => !value)} planDisabled={loading || runtimeMismatch}
-            attachAvailable={runtime !== "api"} onAttach={addContext} attachDisabled={loading || contextFiles.length >= 8 || runtimeMismatch}
+            planAvailable={runtime === "api"} planMode={planMode} onTogglePlan={() => setPlanMode(value => !value)} planDisabled={loading}
+            attachAvailable={runtime !== "api"} onAttach={addContext} attachDisabled={loading || contextFiles.length >= 8}
             contextFiles={runtime !== "api" ? contextFiles : []} contextLocked={loading}
             onRemoveContext={file => setContextFiles(previous => previous.filter(value => value !== file))}
             showContextInput={showContextInput && runtime !== "api"} contextPath={contextPath} onContextPath={setContextPath}

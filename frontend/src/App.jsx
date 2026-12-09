@@ -310,7 +310,7 @@ function Workspace() {
                   onStateChange={onSlotState} onNewChat={newChat}
                   preferences={preferences} runtime={runtime} agentName={agentName}
                   models={models} forceModel={forceModel} onForceModelChange={setForceModel} onModelsChanged={refreshModels}
-                  connection={selectedConnection} connections={connections} catalogs={catalogs}
+                  connections={connections} catalogs={catalogs}
                   conversations={conversations} onConversationsChanged={fetchConversations}
                   onDeleteConversation={deleteConversation}
                   onChangeSettings={changeSettings} onOpenSettings={openSettings}

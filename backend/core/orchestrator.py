@@ -134,7 +134,9 @@ _TRY_AGAIN_RE = re.compile(r"(?:try again|retry) in\s+((?:\d+(?:\.\d+)?\s*(?:ms|
 _DURATION_PART_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|h|m|s)", re.IGNORECASE)
 _UNIT_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 # The connection was never established, so nothing was generated or billed.
-_CONNECT_RE = re.compile(r"\bConnect(?:Timeout|Error)\b")
+# The connection failed or dropped. Retried only before any output reached the
+# user (see stream_with_retry), so a re-send never duplicates a reply or tool.
+_CONNECT_RE = re.compile(r"\b(?:Connect(?:Timeout|Error)|ReadError|RemoteProtocolError)\b|stream ended before completion")
 
 MAX_SERVER_WAIT_SECONDS = 30.0  # a longer requested wait is a spent quota: fail over instead
 MAX_RETRY_WAIT_SECONDS = 60.0   # total time one model request may spend waiting to retry
