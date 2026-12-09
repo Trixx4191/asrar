@@ -5,6 +5,8 @@
     echo "explain main.py" | scripts/asrar exec --permission-mode read-only -
     scripts/asrar models
     scripts/asrar eval --model claude-sonnet
+    scripts/asrar plugin marketplace add anthropics/claude-plugins-official
+    scripts/asrar plugin install feature-dev@claude-plugins-official
 
 ``exec`` streams the answer to stdout and tool activity to stderr, or every
 engine event as one JSON object per line with ``--json``. Exit status: 0 when
@@ -243,7 +245,128 @@ def build_parser() -> argparse.ArgumentParser:
 
     evaluate = commands.add_parser("eval", help="run the evaluation tasks (see evals/README.md)", add_help=False)
     evaluate.add_argument("rest", nargs=argparse.REMAINDER)
+
+    plugin = commands.add_parser("plugin", help="manage Claude Code-format plugins and marketplaces")
+    plugin_commands = plugin.add_subparsers(dest="plugin_command", required=True)
+    market = plugin_commands.add_parser("marketplace", help="add, list, update or remove marketplaces")
+    market_commands = market.add_subparsers(dest="marketplace_command", required=True)
+    market_add = market_commands.add_parser("add", help="owner/repo, git URL, marketplace.json URL or folder")
+    market_add.add_argument("source")
+    market_commands.add_parser("list")
+    market_update = market_commands.add_parser("update")
+    market_update.add_argument("name", nargs="?")
+    market_remove = market_commands.add_parser("remove")
+    market_remove.add_argument("name")
+    market_browse = market_commands.add_parser("browse", help="list a marketplace's plugins")
+    market_browse.add_argument("name")
+    install = plugin_commands.add_parser("install", help="install name@marketplace, or a plugin folder")
+    install.add_argument("plugin")
+    install.add_argument("-y", "--yes", action="store_true", help="enable it even if it runs hooks or MCP servers")
+    for verb in ("uninstall", "enable", "disable", "update", "show"):
+        sub = plugin_commands.add_parser(verb)
+        sub.add_argument("plugin")
+        if verb == "uninstall":
+            sub.add_argument("--keep-data", action="store_true")
+    plugin_commands.add_parser("list").add_argument("--json", action="store_true")
+    plugin_commands.add_parser("validate").add_argument("path")
     return parser
+
+
+def _print_plugin(summary: dict) -> None:
+    state = "enabled" if summary.get("enabled") else "disabled"
+    print(f"{summary['id']}  {summary.get('version') or ''}  [{state}]")
+    if summary.get("description"):
+        print(f"  {summary['description']}")
+    if summary.get("skills"):
+        print("  commands: " + ", ".join("/" + s["name"] for s in summary["skills"]))
+    if summary.get("agents"):
+        print("  agents:   " + ", ".join(a["name"] for a in summary["agents"]))
+    if summary.get("hooks"):
+        print("  hooks:    " + ", ".join(f"{e} ({n})" for e, n in summary["hooks"].items()))
+        for command in summary.get("hook_commands", []):
+            print(f"            $ {command}")
+    if summary.get("mcp_servers"):
+        print("  mcp:      " + ", ".join(f"{m['name']} ({m['type']})" for m in summary["mcp_servers"]))
+    for label in ("errors", "warnings", "install_warnings"):
+        for item in summary.get(label) or []:
+            print(f"  {label[:-1].replace('_', ' ')}: {item}")
+    if summary.get("unsupported"):
+        print("  not supported by Asrār yet: " + ", ".join(summary["unsupported"]))
+
+
+def run_plugin(args) -> int:
+    from core import plugins
+    try:
+        if args.plugin_command == "marketplace":
+            verb = args.marketplace_command
+            if verb == "add":
+                market = plugins.add_marketplace(args.source)
+                print(f"Added marketplace {market['name']} ({market['plugins']} plugins)")
+            elif verb == "list":
+                for market in plugins.list_marketplaces():
+                    print(f"{market['name']}  {market['source']}  {market['plugins']} plugins"
+                          + (f"  error: {market['error']}" if market["error"] else ""))
+            elif verb == "update":
+                names = [args.name] if args.name else [m["name"] for m in plugins.list_marketplaces()]
+                for name in names:
+                    market = plugins.update_marketplace(name)
+                    print(f"Updated {name} ({market['plugins']} plugins)")
+            elif verb == "remove":
+                plugins.remove_marketplace(args.name)
+                print(f"Removed marketplace {args.name}")
+            elif verb == "browse":
+                for row in plugins.marketplace_plugins(args.name):
+                    mark = "*" if row["installed"] else " "
+                    print(f"{mark} {row['id']:50} {row['description'][:90]}")
+            return EXIT_OK
+        if args.plugin_command == "install":
+            target = Path(args.plugin).expanduser()
+            if target.is_dir():
+                summary = plugins.install_local(str(target))
+            else:
+                summary = plugins.install(args.plugin, enable=True if args.yes else None)
+            _print_plugin(summary)
+            if summary.get("needs_review"):
+                print(f"\nThis plugin runs programs (hooks or MCP servers) and was left disabled. Review the commands above, then run: scripts/asrar plugin enable {summary['id']}")
+            return EXIT_OK
+        if args.plugin_command in {"enable", "disable"}:
+            plugin = plugins.set_enabled(args.plugin, args.plugin_command == "enable")
+            print(f"{plugin.id} {args.plugin_command}d")
+            return EXIT_OK
+        if args.plugin_command == "uninstall":
+            plugins.uninstall(args.plugin, keep_data=args.keep_data)
+            print(f"Uninstalled {args.plugin}")
+            return EXIT_OK
+        if args.plugin_command == "update":
+            _print_plugin(plugins.update(args.plugin))
+            return EXIT_OK
+        if args.plugin_command == "show":
+            plugin = plugins.get_plugin(args.plugin)
+            if plugin is None:
+                _stderr(f"[asrar] {args.plugin} is not installed")
+                return EXIT_ERROR
+            _print_plugin(plugin.summary())
+            return EXIT_OK
+        if args.plugin_command == "list":
+            rows = plugins.list_plugins()
+            if args.json:
+                print(json.dumps(rows, indent=2))
+            else:
+                for row in rows:
+                    print(f"{'✓' if row['enabled'] else ' '} {row['id']:45} {row.get('version') or ''}")
+            return EXIT_OK
+        if args.plugin_command == "validate":
+            result = plugins.validate(args.path)
+            for error in result["errors"]:
+                print(f"error: {error}")
+            for warning in result["warnings"]:
+                print(f"warning: {warning}")
+            print("valid" if result["ok"] else "invalid")
+            return EXIT_OK if result["ok"] else EXIT_ERROR
+    except plugins.PluginError as exc:
+        _stderr(f"[asrar] {exc}")
+        return EXIT_ERROR
+    return EXIT_ERROR
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -261,6 +384,8 @@ def main(argv: list[str] | None = None) -> int:
             return 130
     if args.command == "models":
         return run_models(args)
+    if args.command == "plugin":
+        return run_plugin(args)
     return EXIT_ERROR
 
 
