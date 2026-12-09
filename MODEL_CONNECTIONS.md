@@ -140,13 +140,25 @@ Each session:
    official CUDA build, or builds it from source if the prebuilt binary cannot see the GPU. It then downloads
    the model and starts the server bound to localhost. It refuses to expose the
    server unless an unauthenticated request gets HTTP 401. Then it opens the tunnel.
+   Each step prints progress and has a time limit, so a stalled download or build
+   ends with an error instead of running forever. Interrupted downloads resume.
 2. Run the printed command locally:
    `venv/bin/python scripts/remote_model.py url https://<name>.trycloudflare.com`.
    That stores `REMOTE_QWEN_API_BASE` in `.env`, checks the key and the endpoint,
    and runs the same connection test as **Settings → Models → (model) → Test connection**.
 3. Choose **Qwen3.5 9B Abliterated (Kaggle GPU)** in the model picker. Keep
-   the Kaggle tab open; the last cell restarts a dropped tunnel and prints the
-   new URL. Interrupt it and stop the session when done to save GPU quota.
+   the Kaggle tab open. The last cell never finishes, on purpose: it restarts a
+   dropped tunnel and prints the new URL. Stopping that cell leaves the server
+   running, and **Run All** reuses the running server and its URL. Stop the
+   session when you're done, to save GPU quota.
+
+Don't use **Save Version → Save & Run All**. A saved version runs in the
+background, and because the last cell never ends, it would hold a GPU for up to
+12 hours. The notebook stops at once in that mode; use **Quick Save** instead.
+If the editor stays at "Draft Session Starting", other sessions are usually
+using your GPU allowance. Stop them under **View Active Events** (the
+bottom-left icon with a number), check that you have GPU hours left this week,
+and start the session again.
 
 `REMOTE_QWEN_API_BASE` overrides the placeholder `https://remote-qwen.invalid/v1`
 saved in `config/models.json`, so per-session URLs never change the registry.
