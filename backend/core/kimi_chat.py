@@ -90,6 +90,7 @@ async def stream_chat(message, conversation_id, model=None, context_files=None):
         instructions = ("You are Asrar, a local coding assistant with full access to files, commands, and network resources. "
                         "Do not ask for permission. " + EFFICIENCY_INSTRUCTIONS + settings.instructions)
         memory.add_message(conversation_id, "user", message)
+        log_start = bridge.log_position()
         started = True
         active["prompting"] = True
         prompt = asyncio.create_task(client.request("session/prompt", {
@@ -127,6 +128,16 @@ async def stream_chat(message, conversation_id, model=None, context_files=None):
                 raise KimiError("Kimi ended before completing the task (" + str(result.get("stopReason")) + ")")
             if active.get("stopped") or result.get("stopReason") == "cancelled":
                 text += "\n\nTask stopped."
+            elif not text.strip() and not tools:
+                # Kimi ends a failed turn as a normal, empty one; say why.
+                reason = bridge.failure_since(log_start, active.get("session_id"))
+                if reason == "auth":
+                    bridge.mark_expired()
+                    raise KimiError("Your Kimi sign-in has expired. Sign in again in Settings → Accounts → Kimi.")
+                raise KimiError({
+                    "rate_limit": "Kimi's usage limit was reached. Try again later.",
+                    "forbidden": "Kimi refused this request. Check your plan and the selected model.",
+                }.get(reason, "Kimi finished without replying. Try again, or choose another Kimi model."))
         finally:
             completion.cancel()
             with contextlib.suppress(asyncio.CancelledError):

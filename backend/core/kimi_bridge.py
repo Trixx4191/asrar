@@ -158,7 +158,54 @@ class KimiBridge:
         self._auth_lock = asyncio.Lock()
         self._catalog = []
 
+    # Kimi keeps a refresh token even after its server revokes it, so a
+    # failed turn marks the sign-in expired until the credentials change.
+    def _credentials_stamp(self):
+        try:
+            return str((AUTH_HOME / "credentials/kimi-code.json").stat().st_mtime_ns)
+        except OSError:
+            return None
+
+    def mark_expired(self):
+        stamp = self._credentials_stamp()
+        if stamp:
+            (AUTH_HOME / "asrar-expired").write_text(stamp)
+
+    def expired(self):
+        try:
+            return (AUTH_HOME / "asrar-expired").read_text() == self._credentials_stamp()
+        except OSError:
+            return False
+
+    def log_position(self):
+        try:
+            return (AUTH_HOME / "logs/kimi.log").stat().st_size
+        except OSError:
+            return 0
+
+    def failure_since(self, position, session_id=None):
+        """Why Kimi's runtime failed a turn, from its own log (no log text is relayed)."""
+        try:
+            with open(AUTH_HOME / "logs/kimi.log", "rb") as handle:
+                handle.seek(position)
+                recent = handle.read(2_000_000).decode(errors="replace")
+        except OSError:
+            return None
+        if session_id and session_id not in recent:
+            return None
+        if "authorization grant is invalid" in recent or "Token refresh failed" in recent or "Error code: 401" in recent:
+            return "auth"
+        if "Error code: 429" in recent:
+            return "rate_limit"
+        if "Error code: 403" in recent:
+            return "forbidden"
+        if "Agent step" in recent and "failed" in recent:
+            return "failed"
+        return None
+
     def account(self):
+        if self.expired():
+            return None
         try:
             data = json.loads((AUTH_HOME / "credentials/kimi-code.json").read_text())
             if data.get("access_token") and (data.get("refresh_token") or data.get("expires_at", 0) > time.time()):
@@ -177,7 +224,8 @@ class KimiBridge:
     async def status(self):
         return {"installed": bool(executable()), "connected": bool(self.account()),
                 "account": self.account(), "login": dict(self.login) if self.login else None,
-                "message": self.login_error, "active_turns": len(self.active)}
+                "message": self.login_error or ("Your Kimi sign-in has expired. Sign in again." if self.expired() else None),
+                "expired": self.expired(), "active_turns": len(self.active)}
 
     async def begin_login(self):
         async with self._auth_lock:
@@ -204,6 +252,7 @@ class KimiBridge:
                 if code or not self.account():
                     raise KimiError("Kimi sign-in did not complete. Check your account eligibility and try again.")
                 (AUTH_HOME / "asrar-session-id").unlink(missing_ok=True)
+                (AUTH_HOME / "asrar-expired").unlink(missing_ok=True)
                 self.scope()
                 self._catalog = []
         except asyncio.CancelledError:
