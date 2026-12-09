@@ -3,6 +3,8 @@ import Icon from "../Icon";
 import Disclosure from "../ui/Disclosure";
 import { Button, Spinner, Tile } from "../ui/Controls";
 import Markdown from "./Markdown";
+import { BrandMark } from "../ui/Brand";
+import { modelBrand, providerName } from "../../brands";
 import DiffView, { diffFiles } from "./DiffView";
 import { toolArgument, toolInfo, toolSummary } from "./tools";
 import { permissionMode } from "../../permissions";
@@ -133,7 +135,7 @@ function Changes({ diffs }) {
 function Details({ msg }) {
   const rows = [];
   const usage = msg.usage || {};
-  if (msg.model?.display_name) rows.push(["Model", msg.model.display_name + (msg.model.provider && msg.model.provider !== "auto" ? ` · ${msg.model.provider}` : "")]);
+  if (msg.model?.display_name) rows.push(["Model", msg.model.display_name + (msg.model.provider && msg.model.provider !== "auto" ? ` · ${providerName(msg.model.provider)}` : "")]);
   if (msg.taskType) {
     const source = { keyword: "keywords", model: "model", hybrid: "hybrid" }[msg.classificationSource];
     rows.push(["Task", `${msg.taskType}${source ? ` · ${source}` : ""}${typeof msg.confidence === "number" ? ` ${Math.round(msg.confidence * 100)}%` : ""}`]);
@@ -186,7 +188,7 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
       <div className="who">
         <span className="avatar"><i className="mark" /></span>
         <b>{agentName}</b>
-        {msg.model?.display_name && <span className="model-chip">{msg.model.display_name}</span>}
+        {msg.model?.display_name && <ModelChip model={msg.model} />}
         {msg.time && <span className="who-time">{msg.time}</span>}
       </div>
       {msg.planMode && <div className="mode-chip"><Icon name="list_bullet_below_rectangle" />Plan mode · nothing will be changed</div>}

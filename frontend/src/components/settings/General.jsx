@@ -3,9 +3,11 @@ import Icon from "../Icon";
 import { Button, Switch } from "../ui/Controls";
 import { Cell, FieldCell, Group, TextAreaCell } from "../ui/List";
 import { MenuSelect } from "../ui/Menu";
+import { BrandMark } from "../ui/Brand";
 import { useToast } from "../ui/Toast";
 import { SettingsPage, useSave } from "./Page";
 import { RUNTIMES } from "../../catalog";
+import { runtimeBrand } from "../../brands";
 
 // A text preference edited locally and saved when the field loses focus.
 function useDraft(value) {
@@ -74,6 +76,7 @@ export default function General({ preferences, savePreferences, catalogs, connec
           <MenuSelect label="Connection" value={runtime} disabled={offline}
             options={RUNTIMES.map(item => ({
               value: item.id, label: item.label,
+              icon: runtimeBrand(item.id) ? <BrandMark brand={runtimeBrand(item.id)} className="mi-icon" /> : "cube",
               sub: item.id === "api" ? "Your provider keys" : connections?.[item.id]?.connected ? "Connected" : "Not connected",
             }))}
             onChange={value => save({ runtime: value })} />

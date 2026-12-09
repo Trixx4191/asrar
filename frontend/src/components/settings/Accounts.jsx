@@ -3,33 +3,35 @@ import Icon from "../Icon";
 import { Button, IconButton, Meter, Spinner, StatusPill, Tile } from "../ui/Controls";
 import { Cell, FieldCell, Group } from "../ui/List";
 import { MenuSelect } from "../ui/Menu";
+import { BrandTile } from "../ui/Brand";
 import { useConfirm } from "../ui/Sheet";
 import { useToast } from "../ui/Toast";
 import { DetailHead, SettingsPage, SubStack, useSave, useSubPages } from "./Page";
 import { api, openExternal } from "../../api";
 import { effortLabel } from "../../catalog";
+import { runtimeBrand } from "../../brands";
 
 // Subscription accounts. Each runs that company's own agent on this computer.
 // autoOpen: open the sign-in page as soon as the backend reports it,
 // remembering what was opened by "loginId" or by "authUrl".
 const PROVIDERS = {
   codex: {
-    name: "ChatGPT", monogram: "G", color: "var(--green)", poll: 2500, autoOpen: null, signIn: "Sign in with ChatGPT",
+    name: "ChatGPT", color: "var(--green)", poll: 2500, autoOpen: null, signIn: "Sign in with ChatGPT",
     device: true, reconnect: true, usage: true, keepLoginResult: true, effort: true,
     missing: <>The Codex runtime is missing. Run <code>npm install</code> in the frontend folder, then refresh.</>,
   },
   claude: {
-    name: "Claude", monogram: "C", color: "var(--orange)", poll: 2000, autoOpen: "loginId", signIn: "Sign in with Claude",
+    name: "Claude", color: "var(--orange)", poll: 2000, autoOpen: "loginId", signIn: "Sign in with Claude",
     reconnect: true, code: true, keepLoginResult: true, effort: true,
     missing: <>The Claude runtime is missing. Install the Python requirements, then refresh.</>,
   },
   muse: {
-    name: "Muse", monogram: "M", color: "var(--blue)", poll: 2000, autoOpen: "loginId", signIn: "Sign in with Meta",
+    name: "Muse", color: "var(--blue)", poll: 2000, autoOpen: "loginId", signIn: "Sign in with Meta",
     reconnect: true, userCode: true, account: "Meta account", effort: true,
     missing: <>The Muse CLI is missing. Set <code>ASRAR_MUSE_BIN</code> or install the CLI, then refresh.</>,
   },
   kimi: {
-    name: "Kimi", monogram: "K", color: "var(--indigo)", poll: 2000, autoOpen: "authUrl", signIn: "Sign in with Kimi",
+    name: "Kimi", color: "var(--indigo)", poll: 2000, autoOpen: "authUrl", signIn: "Sign in with Kimi",
     missing: <>The Kimi CLI is missing. Install it with <code>uv tool install kimi-cli</code>, then refresh.</>,
   },
 };
@@ -57,7 +59,7 @@ function AccountList({ connections, runtime, onOpen, onNavigate }) {
           const connection = connections[id];
           const status = accountStatus(connection);
           return (
-            <Cell key={id} tile={<Tile color={provider.color}>{provider.monogram}</Tile>} title={provider.name}
+            <Cell key={id} tile={<BrandTile brand={runtimeBrand(id)} />} title={provider.name}
               sub={connection?.connected ? accountName(id, connection) : status.label === "Checking…" ? "" : status.label}
               data-nav-key={`account:${id}`} chevron onClick={() => onOpen(id)}>
               {runtime === id
@@ -228,7 +230,7 @@ function AccountDetail({ id, connection, catalog, runtime, preferences, savePref
   return (
     <SettingsPage title={provider.name} back={{ label: "Accounts", onClick: onBack }}
       actions={<IconButton icon="arrow_clockwise" label="Refresh" disabled={!!busy} onClick={refresh} />}>
-      <DetailHead color={provider.color} monogram={provider.monogram} title={provider.name}
+      <DetailHead brand={runtimeBrand(id)} title={provider.name}
         sub={connected ? accountName(id, connection) : null}>
         <StatusPill color={status.color}>{status.label}</StatusPill>
       </DetailHead>

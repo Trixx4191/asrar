@@ -157,7 +157,7 @@ export function MenuItem({ icon, sub, checked, onSelect, destructive = false, di
         menu?.close();
         onSelect?.();
       }}>
-      {icon && <Icon name={icon} className="mi-icon" />}
+      {icon && (typeof icon === "string" ? <Icon name={icon} className="mi-icon" /> : icon)}
       <span className="txt">{children}{sub && <small>{sub}</small>}</span>
       {value && <span className="mi-value">{value}</span>}
       {shortcut && <kbd>{shortcut}</kbd>}

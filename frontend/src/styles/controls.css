@@ -56,6 +56,7 @@
 .capsule:active:not(:disabled) { transform: scale(.96); }
 .capsule:disabled { opacity: .5; }
 .capsule > .icon:first-child { font-size: 15px; color: var(--tint); }
+.capsule > .brand-mark:first-child { width: 15px; height: 15px; color: var(--brand-mark, var(--label)); }
 .capsule .lbl { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .capsule .chev { font-size: 10px; color: var(--label-2); }
 .capsule .warn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); flex: none; }
@@ -77,6 +78,17 @@
 }
 .tile .icon { font-size: 12px; }
 .tile .monogram { font-size: 12px; font-weight: 700; color: #fff; line-height: 1; }
+
+/* Company logos (brands.js). Light mode: the company's own app-icon colours.
+   Dark mode: a dark tile with the coloured logo, like iOS dark app icons. */
+.brand-tile { background: var(--brand-bg, #fff); color: var(--brand-fg, #000); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .14); }
+.brand-tile svg { display: block; width: 64%; height: 64%; }
+html[data-theme="dark"] .brand-tile {
+  background: linear-gradient(#2e2e31, #1c1c1e); color: var(--brand-mark, #fff);
+  box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .16);
+}
+.brand-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; color: var(--brand-mark, currentColor); }
+.brand-mark svg { display: block; width: 100%; height: 100%; }
 
 .spinner { width: 15px; height: 15px; color: var(--label-2); animation: spin .8s steps(8) infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -109,6 +121,7 @@ html[data-motion] .spinner { animation-duration: .8s !important; animation-itera
 .mi:hover:not(:disabled), .mi:focus-visible { background: var(--fill-3); outline: none; }
 .mi:disabled { opacity: .4; }
 .mi .mi-icon { font-size: 16px; width: 18px; text-align: center; color: var(--label-2); }
+.mi .brand-mark.mi-icon { width: 18px; height: 16px; color: var(--brand-mark, var(--label)); }
 .mi .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mi small { display: block; font-size: 11.5px; color: var(--label-2); line-height: 1.35; margin-top: 1px; }
 .mi .mi-value { color: var(--label-2); font-size: 13px; white-space: nowrap; }

@@ -18,6 +18,7 @@ const SHORTCUTS = [
 
 const CREDITS = [
   { name: "Framework7 Icons", license: "MIT License", url: "https://framework7.io/icons/" },
+  { name: "LobeHub Icons", license: "MIT License. Company logos are trademarks of their owners.", url: "https://github.com/lobehub/lobe-icons" },
   { name: "Inter", license: "SIL Open Font License 1.1", url: "https://rsms.me/inter/" },
   { name: "Amiri", license: "SIL Open Font License 1.1", url: "https://www.amirifont.org/" },
   { name: "React", license: "MIT License", url: "https://react.dev/" },

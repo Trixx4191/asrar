@@ -3,20 +3,28 @@ import Icon from "../Icon";
 import { Button, IconButton, Spinner, StatusPill, Switch, Tile } from "../ui/Controls";
 import { Cell, FieldCell, Group } from "../ui/List";
 import { MenuSelect } from "../ui/Menu";
+import { BrandMark, BrandTile } from "../ui/Brand";
 import { useConfirm } from "../ui/Sheet";
 import { useToast } from "../ui/Toast";
 import { DetailHead, SettingsPage, SubStack, useSubPages } from "./Page";
 import { api } from "../../api";
 import { EFFORTS, contextLabel, effortLabel, modelStatus, providerColor } from "../../catalog";
+import { modelBrand, providerBrand, providerName } from "../../brands";
 
 const PROTOCOLS = { openai_compatible: "OpenAI compatible", anthropic: "Anthropic Messages", google: "Google Generate Content" };
 const monogram = provider => (provider || "?").replace(/[^A-Za-z0-9]/g, "").charAt(0).toUpperCase() || "?";
 
+// The maker's logo, or the provider's initial when the logo isn't known.
+function ModelTile({ model }) {
+  const brand = modelBrand(model);
+  return brand ? <BrandTile brand={brand} /> : <Tile color={providerColor(model.provider)}>{monogram(model.provider)}</Tile>;
+}
+
 function ModelCell({ model, onOpen }) {
   const status = modelStatus(model);
   return (
-    <Cell tile={<Tile color={providerColor(model.provider)}>{monogram(model.provider)}</Tile>}
-      title={model.display_name} sub={[model.provider, contextLabel(model.context_window)].filter(Boolean).join(" · ")}
+    <Cell tile={<ModelTile model={model} />}
+      title={model.display_name} sub={[providerName(model.provider), contextLabel(model.context_window)].filter(Boolean).join(" · ")}
       className={model.enabled === false ? "dimmed" : ""} data-nav-key={`model:${model.key}`} chevron
       onClick={() => onOpen(model.key)}>
       <StatusPill color={status.color}>{status.label}</StatusPill>
@@ -127,7 +135,7 @@ function ModelDetail({ model, onBack, refreshModels }) {
 
   return (
     <SettingsPage title={model.display_name} back={{ label: "Models", onClick: onBack }}>
-      <DetailHead color={providerColor(model.provider)} monogram={monogram(model.provider)} title={model.display_name}
+      <DetailHead brand={modelBrand(model)} color={providerColor(model.provider)} monogram={monogram(model.provider)} title={model.display_name}
         sub={<span className="mono selectable">{model.id}</span>}>
         <StatusPill color={status.color}>{status.label}</StatusPill>
       </DetailHead>
@@ -156,7 +164,7 @@ function ModelDetail({ model, onBack, refreshModels }) {
       </Group>
 
       <Group header="Details">
-        <Cell title="Provider" value={model.provider} />
+        <Cell title="Provider" value={providerName(model.provider)} />
         {model.protocol && <Cell title="Protocol" value={PROTOCOLS[model.protocol] || model.protocol} />}
         {model.context_window > 0 && <Cell title="Context window" value={`${Number(model.context_window).toLocaleString()} tokens`} />}
         {model.api_base && <Cell title="Endpoint" value={model.api_base} mono className="wrap-val" />}
@@ -218,7 +226,14 @@ function AddModel({ onBack, onAdded }) {
           <FieldCell label="Model" value={name} onChange={setName} placeholder="Model ID or URL" mono required autoFocus />
           <Cell title="Provider">
             <MenuSelect label="Provider" value={provider}
-              options={[{ value: "", label: "Detect automatically" }, ...providers.map(item => ({ value: item, label: item })), { value: "custom", label: "Custom endpoint" }]}
+              options={[
+                { value: "", label: "Detect automatically", icon: "wand_stars" },
+                ...providers.map(item => {
+                  const brand = providerBrand(item);
+                  return { value: item, label: providerName(item), icon: brand ? <BrandMark brand={brand} className="mi-icon" /> : "cube" };
+                }),
+                { value: "custom", label: "Custom endpoint", icon: "link" },
+              ]}
               onChange={setProvider} />
           </Cell>
         </Group>

@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useState } from "react";
 import Toolbar, { useScrollState } from "../shell/Toolbar";
 import NavStack from "../ui/NavStack";
 import { Tile } from "../ui/Controls";
+import { BrandTile } from "../ui/Brand";
 import { useToast } from "../ui/Toast";
 
 // One Settings page: a toolbar whose title fades in once the large title
@@ -30,10 +31,10 @@ export function SettingsPage({ title, back, actions, className = "", children })
 }
 
 // The big centred header on detail pages.
-export function DetailHead({ icon, color, monogram, title, sub, children }) {
+export function DetailHead({ icon, color, monogram, brand, title, sub, children }) {
   return (
     <div className="detail-head">
-      <Tile icon={icon} color={color} className="big">{monogram}</Tile>
+      {brand ? <BrandTile brand={brand} className="big" /> : <Tile icon={icon} color={color} className="big">{monogram}</Tile>}
       <h2>{title}</h2>
       {sub && <p>{sub}</p>}
       {children}
