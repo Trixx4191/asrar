@@ -47,6 +47,7 @@ and falls back gracefully if anything fails.
 | 🔧 PC Diagnosis    | Read logs, inspect processes, and report system faults   | ✅ Live  |
 | ➕ Model Registry  | Add new models by name or URL — agent self-registers     | ✅ Live  |
 | 🧩 Workflow Skills | Load reusable Markdown playbooks for Git, CI, review, and troubleshooting | ✅ Live  |
+| 🔌 Plugins        | Installs Claude Code plugins (skills, commands, agents, hooks, MCP servers) from marketplaces; see PLUGINS.md | ✅ Live  |
 
 ---
 

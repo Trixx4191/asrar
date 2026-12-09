@@ -124,6 +124,12 @@ only its report.
 - Subagents cannot start more subagents. Their token usage counts toward
   the turn.
 
+## Plugins
+
+Claude Code plugins add skills, commands, subagent types, hooks and MCP
+servers. See [PLUGINS.md](PLUGINS.md) for installing them, the hook protocol,
+and how Claude Code's tool names map onto Asrār's.
+
 ## Tools the agent uses
 
 | Tool | Behaviour |

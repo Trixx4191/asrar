@@ -12,7 +12,7 @@ const body = content => (content || "").replace(/^---\n[\s\S]*?\n---\n?/, "").tr
 function SkillList({ skills, error, loading, onOpen }) {
   return (
     <SettingsPage title="Skills">
-      <Group header={`${skills.length} available`} footer={<>Asrār picks the relevant playbooks for each task. To ask for one, type <code>$skill-name</code> in chat.</>}>
+      <Group header={`${skills.length} available`} footer={<>Asrār picks the relevant playbooks for each task. To ask for one, type <code>$skill-name</code> in chat, or <code>/plugin:skill</code> for a plugin skill.</>}>
         {loading && <Cell title="Loading…" tile={<Tile color="var(--gray)"><Spinner label="Loading" /></Tile>} />}
         {!loading && !skills.length && <Cell title={error || "No skills found."} />}
         {skills.map(skill => (
