@@ -121,7 +121,7 @@ html[data-bg="wallpaper"] .settings-page .group { background: color-mix(in srgb,
 .size-a { color: var(--label-2); font-weight: 600; line-height: 1; width: 16px; text-align: center; }
 .size-a.small { font-size: 12px; }
 .size-a.large { font-size: 20px; }
-.text-preview { padding: 0 16px 14px; color: var(--label-2); line-height: 1.45; }
+.text-preview { padding: 0 16px 14px; line-height: 1.45; }
 
 /* Accounts */
 .code-cell { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 16px 14px; }

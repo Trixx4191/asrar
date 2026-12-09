@@ -30,7 +30,8 @@
 .btn.gray:hover:not(:disabled) { background: var(--fill-1); filter: none; }
 .btn.plain { background: transparent; color: var(--tint); }
 .btn.plain:hover:not(:disabled) { background: var(--tint-softer); filter: none; }
-.btn.danger { background: var(--red); color: #fff; }
+/* A deeper red than --red, so white text on it reaches 4.5:1. */
+.btn.danger { background: #d70015; color: #fff; }
 .btn.danger-text { background: transparent; color: var(--red-text); }
 .btn.danger-text:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 10%, transparent); filter: none; }
 .btn.sm { height: 26px; padding: 0 11px; font-size: 12.5px; border-radius: 13px; }
