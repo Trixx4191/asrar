@@ -79,6 +79,10 @@ def get_provider(name: str, *, model: dict | None = None) -> BaseProvider:
     instance.name = name
     instance.base_url = config["api_base"]
     instance.api_key = setting(config["api_key_env"]).strip()
+    if not instance.api_key and name == "openrouter":
+        # Signed in under Accounts → OpenRouter instead of a key in .env.
+        from core.open_accounts import openrouter_key
+        instance.api_key = openrouter_key()
     instance.local = config["local"]
     instance.api_key_env = config["api_key_env"]
     identity = (name, instance.base_url, instance.api_key_env)

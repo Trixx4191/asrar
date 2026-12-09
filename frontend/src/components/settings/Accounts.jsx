@@ -10,6 +10,7 @@ import { DetailHead, SettingsPage, SubStack, useSave, useSubPages } from "./Page
 import { api, openExternal } from "../../api";
 import { effortLabel } from "../../catalog";
 import { runtimeBrand } from "../../brands";
+import { OllamaPage, OpenRouterPage, openModelsStatus } from "./OpenModels";
 
 // Subscription accounts. Each runs that company's own agent on this computer.
 // autoOpen: open the sign-in page as soon as the backend reports it,
@@ -50,7 +51,23 @@ function accountName(id, connection) {
   return account?.email || account?.label || PROVIDERS[id].account || `${PROVIDERS[id].name} account`;
 }
 
-function AccountList({ connections, runtime, onOpen, onNavigate }) {
+// Open-model accounts load their own state (see OpenModels.jsx).
+function useOpenStates() {
+  const [states, setStates] = useState({});
+  useEffect(() => {
+    let live = true;
+    for (const id of ["openrouter", "ollama"]) {
+      api(`/open-models/${id}`).then(value => live && setStates(old => ({ ...old, [id]: value })))
+        .catch(() => live && setStates(old => ({ ...old, [id]: { connected: false } })));
+    }
+    return () => { live = false; };
+  }, []);
+  return states;
+}
+
+function AccountList({ connections, runtime, onOpen, onOpenModels, onNavigate }) {
+  const open = useOpenStates();
+  const ollama = open.ollama?.running ? { label: `${open.ollama.models.length} model${open.ollama.models.length === 1 ? "" : "s"}`, color: "var(--green)" } : openModelsStatus(open.ollama);
   return (
     <SettingsPage title="Accounts">
       <Group header="Subscriptions" footer="Sign in to use a subscription you already have. Asrār runs each company's own agent on this computer.">
@@ -68,6 +85,16 @@ function AccountList({ connections, runtime, onOpen, onNavigate }) {
             </Cell>
           );
         })}
+      </Group>
+      <Group header="Open models" footer="Free and open models, including uncensored and abliterated ones. Models you add here appear under API models.">
+        <Cell icon="arrow_triangle_branch" color="var(--indigo)" title="OpenRouter" sub="Sign in for free models from many providers"
+          data-nav-key="account:openrouter" chevron onClick={() => onOpenModels("openrouter")}>
+          <StatusPill color={openModelsStatus(open.openrouter).color}>{openModelsStatus(open.openrouter).label}</StatusPill>
+        </Cell>
+        <Cell icon="desktopcomputer" color="var(--gray)" title="Ollama" sub="Run open models on this computer, privately"
+          data-nav-key="account:ollama" chevron onClick={() => onOpenModels("ollama")}>
+          <StatusPill color={ollama.color}>{ollama.label}</StatusPill>
+        </Cell>
       </Group>
       <Group header="Your own keys" footer="Qwen Code sign-in isn't available; add a Qwen model under Models instead.">
         <Cell icon="cube_fill" color="var(--indigo)" title="API models" sub="Use provider API keys from your .env file. Provider billing may apply."
@@ -300,17 +327,20 @@ function AccountDetail({ id, connection, catalog, runtime, preferences, savePref
   );
 }
 
-export default function Accounts({ sub, connections, catalogs, runtime, preferences, savePreferences, refreshAccount, onUseRuntime, onNavigate }) {
+export default function Accounts({ sub, connections, catalogs, runtime, preferences, savePreferences, refreshAccount, onUseRuntime, onNavigate, refreshModels }) {
   const nav = useSubPages(PROVIDERS[sub] ? { key: `account:${sub}`, provider: sub } : null);
   const page = nav.current;
   return (
     <SubStack nav={nav}>
-      {page ? (
+      {page?.open === "openrouter" ? <OpenRouterPage onBack={nav.pop} onModelsChanged={refreshModels} />
+      : page?.open === "ollama" ? <OllamaPage onBack={nav.pop} onModelsChanged={refreshModels} />
+      : page ? (
         <AccountDetail id={page.provider} connection={connections[page.provider]} catalog={catalogs[page.provider] || []}
           runtime={runtime} preferences={preferences} savePreferences={savePreferences} refreshAccount={refreshAccount}
           onUseRuntime={onUseRuntime} onBack={nav.pop} />
       ) : (
         <AccountList connections={connections} runtime={runtime} onNavigate={onNavigate}
+          onOpenModels={id => nav.push({ key: `account:${id}`, open: id }, `account:${id}`)}
           onOpen={id => nav.push({ key: `account:${id}`, provider: id }, `account:${id}`)} />
       )}
     </SubStack>

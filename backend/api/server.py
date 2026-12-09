@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 
 load_dotenv(ROOT / ".env")
 
-from api.routes import chat, models, tasks, debug, conversations, skills, connections, plugins
+from api.routes import chat, models, tasks, debug, conversations, skills, connections, plugins, open_models
 from core import memory
 from providers.transport import provider_client_pool
 from core.muse_bridge import bridge as muse_bridge
@@ -47,6 +47,8 @@ async def lifespan(app):
             await claude_bridge.close()
             await kimi_bridge.close()
             await muse_bridge.close()
+            from core import open_accounts
+            await open_accounts.openrouter.cancel_login()
 
 
 app = FastAPI(title="Asrār Agent API", version="0.14.0", lifespan=lifespan)
@@ -79,6 +81,7 @@ app.include_router(conversations.router, prefix="/conversations", tags=["convers
 app.include_router(skills.router, prefix="/skills", tags=["skills"])
 app.include_router(connections.router, prefix="/connections", tags=["connections"])
 app.include_router(plugins.router, prefix="/plugins", tags=["plugins"])
+app.include_router(open_models.router, prefix="/open-models", tags=["open-models"])
 
 
 @app.get("/")

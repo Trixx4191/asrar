@@ -25,6 +25,8 @@ PROVIDER_DEFAULTS = {
     "cohere": {"api_base": "https://api.cohere.ai/compatibility/v1", "env_key": "COHERE_API_KEY", "protocol": "openai_compatible"},
     "xai": {"api_base": "https://api.x.ai/v1", "env_key": "XAI_API_KEY", "protocol": "openai_compatible"},
     "openai": {"api_base": "https://api.openai.com/v1", "env_key": "OPENAI_API_KEY", "protocol": "openai_compatible"},
+    # Local models through Ollama's OpenAI-compatible endpoint; no key needed.
+    "ollama": {"api_base": "http://127.0.0.1:11434/v1", "env_key": "OLLAMA_API_KEY", "protocol": "openai_compatible"},
 }
 
 
