@@ -1,34 +1,63 @@
-// One palette source for the application, theme cards, and conversation preview.
-export const CHAT_THEMES = [
-  { id: 'rose', name: 'Midnight rose', note: 'Warm & familiar', tint: '#603441', dark: ['#211d25', '#593148', '#713f5a', '#ecc1d5'], light: ['#fffafc', '#f6dce8', '#edc8dc', '#824161'] },
-  { id: 'ocean', name: 'Ocean', note: 'Clear & classic', tint: '#254b70', dark: ['#192633', '#20496b', '#28618a', '#a8d9ff'], light: ['#f9fcff', '#dcefff', '#c3e3ff', '#205e8d'] },
-  { id: 'sage', name: 'Sage', note: 'A quieter space', tint: '#3e5c4c', dark: ['#1d2925', '#305440', '#3b6953', '#bfe2c7'], light: ['#f9fdf9', '#dfefdf', '#c6e4ce', '#366447'] },
-  { id: 'violet', name: 'Dusk', note: 'Soft violet', tint: '#51416d', dark: ['#252131', '#493666', '#614a85', '#d9c6ff'], light: ['#fcfaff', '#eae1fa', '#dcd0f3', '#654493'] },
-  { id: 'amber', name: 'Amber', note: 'A little warmth', tint: '#6d5033', dark: ['#29231e', '#60452c', '#7c5938', '#f5d3a5'], light: ['#fffdf8', '#f6e7d0', '#efd7b3', '#785129'] },
-  { id: 'graphite', name: 'Graphite', note: 'Understated', tint: '#454854', dark: ['#24262c', '#3e424e', '#505563', '#d8dfed'], light: ['#fcfcfd', '#e6e9ef', '#d8dde7', '#4e586c'] },
+// Appearance is a per-device choice, kept in localStorage. Older saves used
+// colour themes, glass sliders and a message font size; normalizeAppearance
+// carries over what still has a meaning (mode, colour, dimming, text size).
+import lilyWallpaper from "./assets/wallpapers/4tyfpm.jpeg";
+import floralWallpaper from "./assets/wallpapers/4bfb4.jpeg";
+import portraitWallpaper from "./assets/wallpapers/424.jpeg";
+
+export const ACCENTS = [
+  { id: "rose", name: "Rose", swatch: "#d93a72" },
+  { id: "blue", name: "Blue", swatch: "#0a7cff" },
+  { id: "indigo", name: "Indigo", swatch: "#5e5ce6" },
+  { id: "teal", name: "Teal", swatch: "#1a9db3" },
+  { id: "green", name: "Green", swatch: "#2fb350" },
+  { id: "orange", name: "Orange", swatch: "#f08a00" },
+  { id: "graphite", name: "Graphite", swatch: "#8e8e93" },
 ];
-export const DEFAULT_APPEARANCE = { transparency: 82, blur: 24, dim: 24, bubbleOpacity: 92, radius: 18, fontSize: 14, chatTheme: 'rose', mode: null };
-const LIMITS = { transparency: [0, 100], blur: [0, 40], dim: [0, 100], bubbleOpacity: [65, 100], radius: [8, 26], fontSize: [12, 18] };
+
+export const BUILTIN_WALLPAPERS = [
+  { id: "lilies", name: "Midnight lilies", image: lilyWallpaper },
+  { id: "floral", name: "Ivory bloom", image: floralWallpaper },
+  { id: "portrait", name: "Lace portrait", image: portraitWallpaper },
+];
+
+export const TEXT_SIZES = { min: 13, max: 18 };
+
+export const DEFAULT_APPEARANCE = {
+  version: 2,
+  mode: null,          // null follows the backend preference (dark by default)
+  accent: "rose",
+  background: "plain", // "plain" or "wallpaper"
+  dim: 30,             // wallpaper dimming, percent
+  textSize: 15,
+  motion: "auto",      // "auto" follows the system; "reduce" always reduces
+};
+
+const OLD_THEMES = { rose: "rose", ocean: "blue", sage: "green", violet: "indigo", amber: "orange", graphite: "graphite" };
+const finite = value => typeof value === "number" && Number.isFinite(value);
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
 export function normalizeAppearance(saved) {
   const result = { ...DEFAULT_APPEARANCE };
-  for (const [key, [min, max]] of Object.entries(LIMITS)) {
-    if (typeof saved?.[key] === 'number' && Number.isFinite(saved[key])) result[key] = Math.max(min, Math.min(max, saved[key]));
-  }
-  if (CHAT_THEMES.some(theme => theme.id === saved?.chatTheme)) result.chatTheme = saved.chatTheme;
-  if (['light', 'dark', 'system'].includes(saved?.mode)) result.mode = saved.mode;
+  if (!saved || typeof saved !== "object") return result;
+  if (["light", "dark", "system"].includes(saved.mode)) result.mode = saved.mode;
+  const accent = saved.accent ?? OLD_THEMES[saved.chatTheme];
+  if (ACCENTS.some(item => item.id === accent)) result.accent = accent;
+  if (["plain", "wallpaper"].includes(saved.background)) result.background = saved.background;
+  if (finite(saved.dim)) result.dim = clamp(Math.round(saved.dim), 0, 80);
+  const size = finite(saved.textSize) ? saved.textSize : finite(saved.fontSize) ? saved.fontSize + 1 : null;
+  if (size !== null) result.textSize = clamp(Math.round(size), TEXT_SIZES.min, TEXT_SIZES.max);
+  if (["auto", "reduce"].includes(saved.motion)) result.motion = saved.motion;
   return result;
 }
-export function themeStyle(appearance, mode) {
-  const theme = CHAT_THEMES.find(theme => theme.id === appearance.chatTheme) || CHAT_THEMES[0];
-  const light = mode === 'light';
-  const [incoming, outgoing, gradient, accent] = theme[light ? 'light' : 'dark'];
-  const alpha = Math.round(appearance.bubbleOpacity * 2.55).toString(16).padStart(2, '0');
-  return {
-    '--theme-tint': light ? `${theme.tint}55` : theme.tint, '--accent': accent, '--gold': accent,
-    '--accent-soft': `${accent}18`, '--bubble-in': `${incoming}${alpha}`, '--bubble-out': `${outgoing}${alpha}`,
-    '--bubble-gradient': `${gradient}${alpha}`, '--chat-ink': light ? '#282630' : '#faf7fc',
-    '--chat-muted': light ? '#635c6a' : '#c8c0ce', '--bubble-border': light ? '#2520351c' : '#ffffff1c',
-    '--chat-accent': accent, '--bubble-radius': `${appearance.radius}px`, '--chat-font-size': `${appearance.fontSize}px`,
-    '--composer-fill': `${incoming}${alpha}`, '--chat-code': light ? '#eeeef4' : '#15141e',
-  };
+
+export function loadAppearance() {
+  try { return normalizeAppearance(JSON.parse(localStorage.getItem("asrar_appearance") || "{}")); }
+  catch { return { ...DEFAULT_APPEARANCE }; }
+}
+
+export function resolveTheme(mode) {
+  if (mode === "light" || mode === "dark") return mode;
+  if (mode === "system") return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  return "dark";
 }
