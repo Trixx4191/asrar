@@ -10,15 +10,7 @@ import { api } from "./api";
 import { readWallpapers, importWallpaper, deleteWallpaper } from "./wallpaperStore";
 import { BUILTIN_WALLPAPERS, DEFAULT_APPEARANCE, loadAppearance } from "./appearance";
 import { animate, viewTransition } from "./motion";
-
-export const RUNTIMES = [
-  { id: "codex", label: "ChatGPT" },
-  { id: "claude", label: "Claude" },
-  { id: "muse", label: "Muse" },
-  { id: "kimi", label: "Kimi" },
-  { id: "api", label: "API models" },
-];
-export const runtimeLabel = id => RUNTIMES.find(item => item.id === id)?.label || "ChatGPT";
+import { runtimeLabel } from "./catalog";
 
 export default function App() {
   return (
