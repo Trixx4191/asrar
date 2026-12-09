@@ -512,6 +512,28 @@ def _bounded(value: str, maximum: int = 100_000) -> str:
     return value[:maximum] + "\n[Output truncated]"
 
 
+async def _requires_authorization(config: dict) -> bool:
+    """Ask a remote server whether it accepts a connection without credentials.
+
+    A refused MCP session surfaces only when its task group closes, so plugin
+    servers (which may or may not need OAuth) are probed with a plain request first."""
+    import httpx
+    headers = {"Accept": "application/json, text/event-stream", **(config.get("headers") or {})}
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
+            if config["transport"] == "sse":
+                async with client.stream("GET", config["url"], headers=headers) as response:
+                    return response.status_code in (401, 403)
+            response = await client.post(config["url"], headers=headers, json={
+                "jsonrpc": "2.0", "id": 0, "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                           "clientInfo": {"name": "Asrar", "version": "1"}},
+            })
+            return response.status_code in (401, 403)
+    except httpx.HTTPError:
+        return False
+
+
 async def _open_session(
     stack: AsyncExitStack, config: dict, *, auth=None,
 ):
@@ -656,16 +678,11 @@ async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None
                 # without credentials, as Claude Code does.
                 if await _token_storage(current_name).get_tokens():
                     auth, callback_server = await _oauth_provider(current_name, config)
-                elif current_name in _needs_authorization:
-                    raise MCPAuthorizationError("Authorize this MCP server on the MCP servers page before using it.")
-            try:
-                session = await _open_session(stack, config, auth=auth)
-                await asyncio.wait_for(session.initialize(), timeout=20)
-            except Exception as exc:
-                if config["auth"] == "auto" and auth is None:
+                elif current_name in _needs_authorization or await _requires_authorization(config):
                     _needs_authorization.add(current_name)
-                    raise MCPAuthorizationError("The server refused an unauthenticated connection; authorize it.") from exc
-                raise
+                    raise MCPAuthorizationError("Authorize this MCP server on the MCP servers page before using it.")
+            session = await _open_session(stack, config, auth=auth)
+            await asyncio.wait_for(session.initialize(), timeout=20)
             capabilities = session.get_server_capabilities()
             tool_count = 0
             if capabilities and capabilities.tools is not None:
@@ -801,8 +818,14 @@ async def test_server(name: str) -> dict:
     if name not in servers:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
     state = SimpleNamespace(catalog=ToolCatalog([]), external_tools={}, mcp_status=[])
-    async with AsyncExitStack() as stack:
-        await connect_tools(state, stack, server_name=name)
+    try:
+        async with AsyncExitStack() as stack:
+            await connect_tools(state, stack, server_name=name)
+    except BaseExceptionGroup as group:  # a transport task failed while closing
+        _logger.warning("MCP server %s test failed (%s)", name, type(group.exceptions[0]).__name__)
+        if not any(item.get("server") == name for item in state.mcp_status):
+            state.mcp_status.append({"server": name, "status": "unavailable",
+                                     "reason": type(group.exceptions[0]).__name__})
     status = next((item for item in state.mcp_status if item.get("server") == name), None)
     if status is None:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
