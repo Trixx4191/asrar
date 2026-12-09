@@ -25,7 +25,7 @@ html[data-theme="light"] {
   --window: #ffffff; --sidebar: #f2f2f5; --grouped: #f2f2f7; --cell: #ffffff; --cell-hover: #f7f7f9; --sb-cell: #ffffff;
   --composer: #ffffff; --menu-bg: rgba(252, 252, 253, .9); --sheet-bg: #ffffff; --seg-thumb: #ffffff; --code: #f6f6f8;
   --material: rgba(255, 255, 255, .74); --material-sidebar: rgba(242, 242, 246, .68);
-  --label: rgba(0, 0, 0, .88); --label-2: rgba(60, 60, 67, .7); --label-3: rgba(60, 60, 67, .42); --label-4: rgba(60, 60, 67, .2);
+  --label: rgba(0, 0, 0, .88); --label-2: rgba(60, 60, 67, .74); --label-3: rgba(60, 60, 67, .42); --label-4: rgba(60, 60, 67, .2);
   --sep: rgba(60, 60, 67, .17); --sep-strong: rgba(60, 60, 67, .3);
   --fill-1: rgba(120, 120, 128, .2); --fill-2: rgba(120, 120, 128, .16); --fill-3: rgba(118, 118, 128, .12); --fill-4: rgba(116, 116, 128, .07);
   --red: #ff3b30; --orange: #ff9500; --yellow: #ffcc00; --green: #34c759; --teal: #30b0c7; --blue: #007aff;
