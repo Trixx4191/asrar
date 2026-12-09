@@ -31,7 +31,7 @@ OLLAMA = os.environ.get("OLLAMA_HOST_URL", "http://127.0.0.1:11434").rstrip("/")
 LOGIN_TIMEOUT = 600
 
 # Words in a model's id or name that mark an uncensored or abliterated build.
-UNCENSORED = re.compile(r"abliterat|uncensor|venice|dolphin|hermes|lexi|nsfw|unfilter|unaligned|josiefied|huihui", re.I)
+UNCENSORED = re.compile(r"abliterat|uncensor|venice|dolphin|\bhermes|\blexi\b|nsfw|unfilter|unaligned|josiefied|huihui", re.I)
 
 # Local models worth suggesting; the user downloads them with Ollama.
 OLLAMA_SUGGESTIONS = [
