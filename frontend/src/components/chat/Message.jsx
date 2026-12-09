@@ -171,6 +171,18 @@ const NOTE_STATES = {
   unsent: { icon: "exclamationmark_circle", label: "Not delivered" },
 };
 
+// The model that answered, with its maker's logo; hover shows the host.
+function ModelChip({ model }) {
+  const brand = modelBrand(model);
+  const host = model.provider && model.provider !== "auto" ? providerName(model.provider) : "";
+  return (
+    <span className="model-chip" title={host ? `${model.display_name} · ${host}` : model.display_name}>
+      {brand && <BrandMark brand={brand} />}
+      <span className="t">{model.display_name}</span>
+    </span>
+  );
+}
+
 export const AssistantMessage = memo(function AssistantMessage({ msg, agentName, showActivity = true, fresh, onRestore, restoreDisabled = false, onImplementPlan }) {
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);

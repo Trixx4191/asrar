@@ -23,7 +23,7 @@ import ollamaSvg from "@lobehub/icons-static-svg/icons/ollama.svg?raw";
 import openaiSvg from "@lobehub/icons-static-svg/icons/openai.svg?raw";
 import openrouterSvg from "@lobehub/icons-static-svg/icons/openrouter.svg?raw";
 import perplexitySvg from "@lobehub/icons-static-svg/icons/perplexity-color.svg?raw";
-import qwenSvg from "@lobehub/icons-static-svg/icons/qwen-color.svg?raw";
+import qwenSvg from "@lobehub/icons-static-svg/icons/qwen.svg?raw";
 import togetherSvg from "@lobehub/icons-static-svg/icons/together-color.svg?raw";
 import xaiSvg from "@lobehub/icons-static-svg/icons/xai.svg?raw";
 import zhipuSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg?raw";
@@ -43,7 +43,8 @@ const BRANDS = Object.fromEntries(Object.entries({
   muse: { name: "Muse", svg: museSvg, bg: "#ffffff" },
   deepseek: { name: "DeepSeek", svg: deepseekSvg, bg: "#ffffff" },
   mistral: { name: "Mistral AI", svg: mistralSvg, bg: "#ffffff" },
-  qwen: { name: "Qwen", svg: qwenSvg, bg: "#ffffff" },
+  // Qwen's blue is too dark on a dark tile, so its one-colour logo is tinted.
+  qwen: { name: "Qwen", svg: qwenSvg, bg: "#ffffff", fg: "#082DFF", mark: "#3D63FF" },
   kimi: { name: "Kimi", svg: kimiSvg, bg: "#ffffff", fg: "#000000" },
   groq: { name: "Groq", svg: groqSvg, bg: "#F55036", fg: "#ffffff", mark: "#F55036" },
   openrouter: { name: "OpenRouter", svg: openrouterSvg, bg: "#6566F1", fg: "#ffffff", mark: "#6566F1" },

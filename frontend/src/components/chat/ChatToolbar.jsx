@@ -2,10 +2,15 @@ import Icon from "../Icon";
 import Toolbar from "../shell/Toolbar";
 import { IconButton } from "../ui/Controls";
 import { MenuButton, MenuItem, MenuSection, MenuSeparator } from "../ui/Menu";
+import { BrandMark } from "../ui/Brand";
 import { useToast } from "../ui/Toast";
 import { api } from "../../api";
 import { PERMISSION_ICONS, PERMISSION_MODES, permissionMode } from "../../permissions";
 import { EFFORTS, RUNTIMES, contextLabel, effortLabel, runtimeLabel } from "../../catalog";
+import { modelBrand, providerName, runtimeBrand } from "../../brands";
+
+// A company logo for a menu row, or a plain symbol when there's no logo.
+const logo = (brand, fallback = "cube") => brand ? <BrandMark brand={brand} className="mi-icon" /> : fallback;
 
 function subscriptionKeys(runtime) {
   return {
@@ -27,6 +32,8 @@ function ModelMenu({ runtime, preferences, models, forceModel, onForceModelChang
     ? forced?.display_name || "Auto"
     : catalog.find(model => (model.model || model.id) === current)?.displayName || current || runtimeLabel(runtime);
 
+  const buttonBrand = runtime === "api" ? (forced ? modelBrand(forced) : null) : runtimeBrand(runtime);
+
   async function setApiEffort(value) {
     try {
       await api(`/models/${encodeURIComponent(forced.key)}`, { method: "PATCH", body: { reasoning_effort: value } });
@@ -37,7 +44,7 @@ function ModelMenu({ runtime, preferences, models, forceModel, onForceModelChang
   const menu = () => <>
     <MenuSection title="Connection">
       {RUNTIMES.map(item => (
-        <MenuItem key={item.id} checked={runtime === item.id} disabled={busy || !preferences}
+        <MenuItem key={item.id} icon={logo(runtimeBrand(item.id))} checked={runtime === item.id} disabled={busy || !preferences}
           sub={item.id === "api" ? null : connections[item.id]?.connected ? null : "Not connected"}
           onSelect={() => { if (item.id !== runtime) onChangeSettings({ runtime: item.id }); }}>{item.label}</MenuItem>
       ))}
@@ -45,10 +52,10 @@ function ModelMenu({ runtime, preferences, models, forceModel, onForceModelChang
     <MenuSeparator />
     {runtime === "api" ? (
       <MenuSection title="Model">
-        <MenuItem checked={!forceModel} disabled={busy} sub="Picks a model for each task" onSelect={() => onForceModelChange(null)}>Auto-select</MenuItem>
+        <MenuItem icon="wand_stars" checked={!forceModel} disabled={busy} sub="Picks a model for each task" onSelect={() => onForceModelChange(null)}>Auto-select</MenuItem>
         {enabled.map(model => (
-          <MenuItem key={model.key} checked={forceModel === model.key} disabled={busy}
-            sub={[model.provider, contextLabel(model.context_window)].filter(Boolean).join(" · ")}
+          <MenuItem key={model.key} icon={logo(modelBrand(model))} checked={forceModel === model.key} disabled={busy}
+            sub={[providerName(model.provider), contextLabel(model.context_window)].filter(Boolean).join(" · ")}
             onSelect={() => onForceModelChange(model.key)}>{model.display_name}</MenuItem>
         ))}
         {forced && (
@@ -97,7 +104,7 @@ function ModelMenu({ runtime, preferences, models, forceModel, onForceModelChang
 
   return (
     <MenuButton className="capsule" label={`Model: ${label}`} title="Connection and model" menu={menu}>
-      <Icon name={runtime === "api" ? "cube" : "person_crop_circle"} />
+      {buttonBrand ? <BrandMark brand={buttonBrand} /> : <Icon name={runtime === "api" ? "cube" : "person_crop_circle"} />}
       <span className="lbl">{label}</span>
       {!connected && <span className="warn-dot" aria-hidden="true" />}
       <Icon name="chevron_down" className="chev" />
