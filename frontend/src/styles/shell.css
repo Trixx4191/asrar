@@ -232,3 +232,7 @@ html[data-bg="wallpaper"] .sb-group { background: color-mix(in srgb, var(--sb-ce
 .app-banner > .icon:first-child { color: var(--red); font-size: 17px; }
 .app-banner-text { flex: 1; min-width: 0; line-height: 1.35; }
 @keyframes drop { from { opacity: 0; transform: translateY(-10px) scale(.97); } }
+
+/* Each open chat lives in its own slot; hidden slots keep streaming. */
+.chat-slot { position: absolute; inset: 0; }
+.chat-slot[hidden] { display: none; }

@@ -283,6 +283,9 @@ async def stream_with_retry(
                     event = await asyncio.wait_for(anext(stream), timeout=timeout)
                 except StopAsyncIteration:
                     break
+                except asyncio.TimeoutError:
+                    waited = idle_timeout if emitted else first_event_timeout
+                    raise TimeoutError(f"the model sent nothing for {round(waited)}s (timed out)") from None
                 if event.get("type") in {"progress", "reasoning"} and not emitted:
                     first_output_deadline = loop.time() + first_event_timeout
                 response = event.get("response") if event.get("type") == "done" else None

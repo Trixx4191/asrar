@@ -223,11 +223,31 @@
       },
       "small_model": true,
       "reasoning_effort": "max"
+    },
+    "openrouter-nvidia-nemotron-3-ultra-550b-a55b-free": {
+      "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "provider": "openrouter",
+      "display_name": "NVIDIA: Nemotron 3 Ultra (free)",
+      "strengths": [
+        "deep_reasoning"
+      ],
+      "context_window": 1000000,
+      "api_base": "https://openrouter.ai/api/v1",
+      "free": true,
+      "priority": 2,
+      "protocol": "openai_compatible",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "enabled": true,
+      "added_at": "2026-12-09T16:57:39.752677",
+      "validation": {
+        "status": "untested"
+      }
     }
   },
   "task_model_map": {
     "deep_reasoning": [
-      "deepseek-r1"
+      "deepseek-r1",
+      "openrouter-nvidia-nemotron-3-ultra-550b-a55b-free"
     ],
     "web_research": [
       "gemini-flash"

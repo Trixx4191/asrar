@@ -2545,7 +2545,7 @@ async def _agent_events(
                         for index in range(0, len(text), 12):
                             yield {"token": text[index:index + 12]}
             except Exception as error:
-                last_error = f"{model['display_name']}: {error}"
+                last_error = f"{model['display_name']}: {str(error) or type(error).__name__}"
                 attempt_failed = True
                 orchestrator.record_failure(provider_name)
             if attempt_failed:
@@ -2762,6 +2762,8 @@ async def _agent_events(
             attempt_incomplete = True
 
         if attempt_failed:
+            _log({"attempt_failed": True, "model": model["display_name"], "error": str(last_error)[:1000],
+                  "tools_so_far": [t["tool"] for t in attempt_tool_calls]})
             if any(_mutating(call) for call in attempt_tool_calls):
                 yield {
                     "done": True, "incomplete": True,
@@ -2815,7 +2817,14 @@ async def _agent_events(
         }
         return
 
-    yield {"error": f"No available provider/model. Last error: {last_error}",
+    hint = ""
+    low = str(last_error).lower()
+    if "504" in low or "timeout" in low or "timed out" in low or "aborted" in low:
+        hint = (" The provider timed out; free models are often overloaded. Try again in a moment, "
+                "or pick a faster model.")
+    elif "429" in low or "rate limit" in low:
+        hint = " The provider is rate limiting this model. Wait a minute or pick another model."
+    yield {"error": f"The model failed and no other model was available to take over. {last_error}{hint}",
            "routing_reason": decision.reason, "task_type": decision.task_type}
 
 

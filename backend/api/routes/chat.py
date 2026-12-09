@@ -153,6 +153,19 @@ async def approve_action(req: ApprovalRequest):
     return ApprovalResponse(status="approved", output=note)
 
 
+def _log_failure(req, conversation_id: str, error: str, trace: str | None = None) -> None:
+    """Failed turns go to the action log too, so they can be diagnosed later."""
+    try:
+        from core.agent import _log
+        entry = {"turn_failed": True, "conversation_id": conversation_id, "model": req.force_model,
+                 "task": req.message[:200], "error": error[:1000]}
+        if trace:
+            entry["trace"] = trace
+        _log(entry)
+    except Exception:
+        pass
+
+
 @router.post("/stream")
 async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(default=None)):
     """SSE streaming — thin wrapper around shared run_task_stream."""
@@ -216,6 +229,7 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
                         memory.remove_steer_messages(conversation_id, event["unsent_steering"])
 
                     if "error" in event:
+                        _log_failure(req, conversation_id, str(event.get("error")))
                         yield f"data: {json.dumps(event)}\n\n"
                         return
 
@@ -242,6 +256,7 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
                     yield f"data: {json.dumps(event)}\n\n"
 
         except Exception as e:
+            _log_failure(req, conversation_id, f"{type(e).__name__}: {e}", traceback.format_exc()[-1500:])
             yield f"data: {json.dumps({'error': str(e), 'trace': traceback.format_exc()[:500]})}\n\n"
             return
 

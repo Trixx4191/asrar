@@ -141,7 +141,7 @@ export default function ChatToolbar({ title, workspace, scroll, runtime, busy, c
       {runtime === "api" && <PermissionMenu preferences={modelProps.preferences} busy={busy} onChangeSettings={modelProps.onChangeSettings} />}
       {canUndo && <IconButton icon="arrow_uturn_left" label="Undo the last turn's file changes" disabled={busy || restoreBusy} onClick={onUndo} />}
       <MenuButton className="icon-btn" label="More" menu={() => <>
-        <MenuItem icon="square_pencil" shortcut="Ctrl ⇧ O" disabled={busy} onSelect={onNewChat}>New chat</MenuItem>
+        <MenuItem icon="square_pencil" shortcut="Ctrl ⇧ O" onSelect={onNewChat}>New chat</MenuItem>
         <MenuItem icon="square_arrow_up" disabled={!canExport || busy} onSelect={onExport}>Export as Markdown</MenuItem>
         {canUndo && <MenuItem icon="arrow_uturn_left" disabled={busy || restoreBusy} onSelect={onUndo}>Undo last turn's changes</MenuItem>}
         {conversationId && <>

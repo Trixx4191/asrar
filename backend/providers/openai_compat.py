@@ -171,6 +171,10 @@ async def openai_stream(
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
+                        if line.startswith(":") and line[1:].strip():
+                            # Keep-alive comment (e.g. ": OPENROUTER PROCESSING"):
+                            # the model is still thinking, so it is not stalled.
+                            yield {"type": "progress"}
                         continue
                     payload = line[5:].strip()
                     if payload == "[DONE]":

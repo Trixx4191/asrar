@@ -43,8 +43,10 @@ function normalizeToolCalls(raw) {
 
 const Chat = forwardRef(function Chat({
   preferences, runtime, agentName = "Asrār", models = [], forceModel, onForceModelChange, onModelsChanged,
-  connection, connections, catalogs, conversations = [], onConversationChange, onConversationsChanged, onDeleteConversation,
-  onBusyChange, onWaitingChange, onChangeSettings, onOpenSettings, onConnect, onUseApi,
+  connection, connections, catalogs, conversations = [], onConversationsChanged, onDeleteConversation,
+  onChangeSettings, onOpenSettings, onConnect, onUseApi,
+  // Several chats stay mounted so a run keeps streaming while another chat is shown.
+  slotKey, initialId = null, active = true, onStateChange, onNewChat,
 }, ref) {
   const confirm = useConfirm();
   const [messages, setMessages] = useState([]);
@@ -84,9 +86,10 @@ const Chat = forwardRef(function Chat({
     if (stickToBottom.current && element) element.scrollTop = element.scrollHeight;
   }, [messages]);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
-  useEffect(() => { onBusyChange?.(loading); }, [loading, onBusyChange]);
-  useEffect(() => { onWaitingChange?.(pendingApprovals.length > 0); }, [pendingApprovals.length, onWaitingChange]);
-  useEffect(() => { onConversationChange?.(conversationId); }, [conversationId, onConversationChange]);
+  useEffect(() => {
+    onStateChange?.(slotKey, { conversationId, busy: loading, waiting: pendingApprovals.length > 0 });
+  }, [slotKey, conversationId, loading, pendingApprovals.length, onStateChange]);
+  useEffect(() => { if (initialId) loadConversation(initialId); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the message list clear of the floating composer, whatever its height.
   useLayoutEffect(() => {
@@ -615,7 +618,7 @@ const Chat = forwardRef(function Chat({
         runtime={runtime} preferences={preferences} models={models} forceModel={forceModel} onForceModelChange={onForceModelChange}
         catalogs={catalogs} connections={connections} busy={loading} onChangeSettings={onChangeSettings} onOpenSettings={onOpenSettings}
         onModelsChanged={onModelsChanged} canUndo={!!conversationId && hasCheckpoints} restoreBusy={restoreBusy} onUndo={undoLastChange}
-        canExport={messages.length > 0} onExport={exportConversation} onNewChat={newChat}
+        canExport={messages.length > 0} onExport={exportConversation} onNewChat={onNewChat || newChat}
         conversationId={conversationId} onDelete={onDeleteConversation} />
 
       <div className="scroll chat-scroll" ref={scrollRef} onScroll={onScroll}>
@@ -647,7 +650,7 @@ const Chat = forwardRef(function Chat({
             <div className="banner warning" role="status">
               <Icon name="exclamationmark_triangle_fill" />
               <span className="banner-text">This chat uses {runtimeLabel(chatRuntime)}. Start a new chat to use {runtimeLabel(runtime)}.</span>
-              <Button size="sm" onClick={newChat} disabled={loading}>New chat</Button>
+              <Button size="sm" onClick={onNewChat || newChat}>New chat</Button>
             </div>
           )}
           {needsAccount && messages.length > 0 && !runtimeMismatch && (
@@ -696,9 +699,9 @@ const Chat = forwardRef(function Chat({
         <div className="hint">{hint}</div>
       </div>
 
-      <ApprovalSheet pending={isApproval(shown) ? shown : null} open={approvalOpen} busy={decisionBusy}
+      <ApprovalSheet pending={isApproval(shown) ? shown : null} open={active && approvalOpen} busy={decisionBusy}
         onAnswer={answerQuestions} onMinimize={() => setMinimized(current?.action_id ?? null)} />
-      <QuestionSheet pending={shown && !isApproval(shown) && shown.questions ? shown : null} open={questionOpen} busy={decisionBusy}
+      <QuestionSheet pending={shown && !isApproval(shown) && shown.questions ? shown : null} open={active && questionOpen} busy={decisionBusy}
         onAnswer={answerQuestions} onMinimize={() => setMinimized(current?.action_id ?? null)} />
     </div>
   );

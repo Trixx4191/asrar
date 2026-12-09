@@ -48,7 +48,7 @@ function focusFirst(selector) {
   target?.focus();
 }
 
-function ChatList({ conversations, activeId, busy, waiting, query, onSelect, onDelete }) {
+function ChatList({ conversations, activeId, runningIds = new Set(), waitingIds = new Set(), query, onSelect, onDelete }) {
   const listRef = useRef(null);
   const glideRef = useRef(null);
   const placed = useRef(false);
@@ -94,11 +94,12 @@ function ChatList({ conversations, activeId, busy, waiting, query, onSelect, onD
           <div className="sb-section" role="presentation">{group.label}</div>
           {group.items.map(item => {
             const active = item.id === activeId;
-            const state = active && waiting ? "waiting" : active && busy ? "running" : null;
+            const running = runningIds.has(item.id);
+            const state = waitingIds.has(item.id) ? "waiting" : running ? "running" : null;
             return (
               <div key={item.id} className={`chat-row${active ? " selected" : ""}`} data-chat={item.id} role="listitem"
-                onContextMenu={event => { event.preventDefault(); if (!busy) setMenu({ id: item.id, anchor: { x: event.clientX, y: event.clientY } }); }}>
-                <button type="button" className="chat-open" aria-current={active ? "page" : undefined} disabled={busy}
+                onContextMenu={event => { event.preventDefault(); if (!running) setMenu({ id: item.id, anchor: { x: event.clientX, y: event.clientY } }); }}>
+                <button type="button" className="chat-open" aria-current={active ? "page" : undefined}
                   title={item.title} onClick={() => { if (!active) onSelect(item.id); }}>
                   <span className="title">{item.title || "Untitled chat"}</span>
                   <span className="meta">
@@ -107,7 +108,7 @@ function ChatList({ conversations, activeId, busy, waiting, query, onSelect, onD
                       : item.short}
                   </span>
                 </button>
-                <button type="button" className="row-more" aria-label={`More for ${item.title || "chat"}`} disabled={busy}
+                <button type="button" className="row-more" aria-label={`More for ${item.title || "chat"}`} disabled={running}
                   onClick={event => {
                     const rect = event.currentTarget.getBoundingClientRect();
                     setMenu({ id: item.id, anchor: { x: rect.right, y: rect.bottom } });
@@ -126,13 +127,13 @@ function ChatList({ conversations, activeId, busy, waiting, query, onSelect, onD
   );
 }
 
-function ChatsPage({ agentName, onNew, busy, searchRef, ...listProps }) {
+function ChatsPage({ agentName, onNew, searchRef, ...listProps }) {
   const [query, setQuery] = useState("");
   return <>
     <div className="sb-top">
       <div className="brand"><span className="ar" lang="ar">أسرار</span><span className="name">{agentName}</span></div>
       <span className="spacer" />
-      <IconButton icon="square_pencil" label="New chat" title="New chat (Ctrl Shift O)" disabled={busy} onClick={onNew} />
+      <IconButton icon="square_pencil" label="New chat" title="New chat (Ctrl Shift O)" onClick={onNew} />
     </div>
     <label className="search">
       <Icon name="search" />
@@ -144,7 +145,7 @@ function ChatsPage({ agentName, onNew, busy, searchRef, ...listProps }) {
       {query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery("")}><Icon name="xmark_circle_fill" /></button>}
     </label>
     <div className="sb-scroll">
-      <ChatList query={query} busy={busy} {...listProps} />
+      <ChatList query={query} {...listProps} />
     </div>
   </>;
 }

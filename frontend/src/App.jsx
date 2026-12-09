@@ -25,7 +25,16 @@ export default function App() {
 function Workspace() {
   const toast = useToast();
   const confirm = useConfirm();
-  const chatRef = useRef(null);
+  // One mounted Chat per open conversation ("slot"): hidden slots keep
+  // streaming, so switching chats never stops a run.
+  const chatRefs = useRef({});
+  const slotSeq = useRef(0);
+  const [slots, setSlots] = useState(() => [{ key: "slot-0", initialId: null }]);
+  const [activeKey, setActiveKey] = useState("slot-0");
+  const [slotState, setSlotState] = useState({});
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+  const chatRef = useMemo(() => ({ get current() { return chatRefs.current[activeKeyRef.current] || null; } }), []);
   const searchRef = useRef(null);
   const settingsLayerRef = useRef(null);
 
@@ -49,9 +58,28 @@ function Workspace() {
   const [error, setError] = useState("");
 
   // Shell state
-  const [activeId, setActiveId] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [waiting, setWaiting] = useState(false);
+  const activeId = slotState[activeKey]?.conversationId ?? null;
+  const runningIds = useMemo(() => new Set(Object.values(slotState).filter(state => state.busy && state.conversationId).map(state => state.conversationId)), [slotState]);
+  const waitingIds = useMemo(() => new Set(Object.values(slotState).filter(state => state.waiting && state.conversationId).map(state => state.conversationId)), [slotState]);
+  const busy = !!slotState[activeKey]?.busy;
+  const onSlotState = useCallback((key, state) => {
+    setSlotState(old => {
+      const previous = old[key];
+      if (previous && previous.conversationId === state.conversationId && previous.busy === state.busy && previous.waiting === state.waiting) return old;
+      return { ...old, [key]: state };
+    });
+  }, []);
+  // Show a slot, and let go of hidden slots that are idle (their chats reload from the server).
+  const showSlot = useCallback((key, extra = null) => {
+    setSlots(old => {
+      const next = extra ? [...old, extra] : old;
+      return next.filter(slot => slot.key === key || slotStateRef.current[slot.key]?.busy || slotStateRef.current[slot.key]?.waiting);
+    });
+    setSlotState(old => Object.fromEntries(Object.entries(old).filter(([slotKey, state]) => slotKey === key || state.busy || state.waiting)));
+    setActiveKey(key);
+  }, []);
+  const slotStateRef = useRef(slotState);
+  slotStateRef.current = slotState;
   const [forceModel, setForceModel] = useState(() => localStorage.getItem("asrar_force_model") || null);
   useEffect(() => { localStorage.setItem("asrar_force_model", forceModel || ""); }, [forceModel]);
   const [mode, setMode] = useState("chat");
@@ -186,13 +214,32 @@ function Workspace() {
   // Conversations
   const selectConversation = useCallback(id => {
     setMode("chat");
-    chatRef.current?.open(id);
-  }, []);
+    const states = slotStateRef.current;
+    const existing = slots.find(slot => (states[slot.key]?.conversationId ?? slot.initialId) === id);
+    if (existing) { showSlot(existing.key); return; }
+    const current = states[activeKeyRef.current];
+    if (current && !current.busy && !current.waiting) {
+      // The shown chat is idle: load the other chat into it, as before.
+      chatRefs.current[activeKeyRef.current]?.open(id);
+      showSlot(activeKeyRef.current);
+      return;
+    }
+    const key = `slot-${++slotSeq.current}`;
+    showSlot(key, { key, initialId: id });
+  }, [slots, showSlot]);
   const newChat = useCallback(() => {
     setMode("chat");
-    chatRef.current?.newChat();
-    requestAnimationFrame(() => chatRef.current?.focusComposer());
-  }, []);
+    const states = slotStateRef.current;
+    const current = states[activeKeyRef.current];
+    if (current && !current.busy && !current.waiting) {
+      chatRefs.current[activeKeyRef.current]?.newChat();
+      showSlot(activeKeyRef.current);
+    } else {
+      const key = `slot-${++slotSeq.current}`;
+      showSlot(key, { key, initialId: null });
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => chatRef.current?.focusComposer()));
+  }, [showSlot, chatRef]);
   const deleteConversation = useCallback(async id => {
     const item = conversations.find(conversation => conversation.id === id);
     const ok = await confirm({
@@ -204,6 +251,7 @@ function Workspace() {
     try {
       await api(`/conversations/${id}`, { method: "DELETE" });
       if (id === activeId) chatRef.current?.newChat();
+      setSlots(old => old.filter(slot => slot.key === activeKeyRef.current || (slotStateRef.current[slot.key]?.conversationId ?? slot.initialId) !== id));
       toast({ text: "Chat deleted", icon: "trash" });
     } catch (e) { toast({ text: e.message, tone: "error" }); }
     fetchConversations();
@@ -216,7 +264,7 @@ function Workspace() {
       const mod = event.metaKey || event.ctrlKey;
       if (!mod || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (event.shiftKey && key === "o") { event.preventDefault(); if (!busy) newChat(); }
+      if (event.shiftKey && key === "o") { event.preventDefault(); newChat(); }
       else if (event.shiftKey && key === "s") { event.preventDefault(); toggleSidebar(); }
       else if (!event.shiftKey && key === ",") { event.preventDefault(); if (mode === "settings") closeSettings(); else openSettings(); }
       else if (!event.shiftKey && key === "k") {
@@ -248,22 +296,28 @@ function Workspace() {
       <div className="wallpaper" aria-hidden="true" style={{ backgroundImage: `url("${wallImage}")` }} />
       <div className={`app${sidebarHidden ? " sidebar-hidden" : ""}`}>
         <Sidebar
-          mode={mode} agentName={agentName} conversations={conversations} activeId={activeId} busy={busy} waiting={waiting}
+          mode={mode} agentName={agentName} conversations={conversations} activeId={activeId} runningIds={runningIds} waitingIds={waitingIds}
           onSelect={selectConversation} onNew={newChat} onDelete={deleteConversation} searchRef={searchRef}
           settingsSection={settings.section} onSettingsSection={section => openSettings(section)}
           onOpenSettings={() => openSettings()} onCloseSettings={closeSettings}
           status={status} onStatus={() => (backendOk === false ? load() : openSettings("accounts", runtime === "api" ? null : runtime))} />
         <main className="detail">
           <div className="layer chat-layer" data-active={mode === "chat"} inert={mode === "chat" ? undefined : ""}>
-            <Chat ref={chatRef}
-              preferences={preferences} runtime={runtime} agentName={agentName}
-              models={models} forceModel={forceModel} onForceModelChange={setForceModel} onModelsChanged={refreshModels}
-              connection={selectedConnection} connections={connections} catalogs={catalogs}
-              conversations={conversations} onConversationChange={setActiveId} onConversationsChanged={fetchConversations}
-              onDeleteConversation={deleteConversation} onBusyChange={setBusy} onWaitingChange={setWaiting}
-              onChangeSettings={changeSettings} onOpenSettings={openSettings}
-              onConnect={() => openSettings("accounts", runtime === "api" ? null : runtime)}
-              onUseApi={() => changeSettings({ runtime: "api" })} />
+            {slots.map(slot => (
+              <div key={slot.key} className="chat-slot" hidden={slot.key !== activeKey} inert={slot.key === activeKey ? undefined : ""}>
+                <Chat ref={instance => { if (instance) chatRefs.current[slot.key] = instance; else delete chatRefs.current[slot.key]; }}
+                  slotKey={slot.key} initialId={slot.initialId} active={slot.key === activeKey && mode === "chat"}
+                  onStateChange={onSlotState} onNewChat={newChat}
+                  preferences={preferences} runtime={runtime} agentName={agentName}
+                  models={models} forceModel={forceModel} onForceModelChange={setForceModel} onModelsChanged={refreshModels}
+                  connection={selectedConnection} connections={connections} catalogs={catalogs}
+                  conversations={conversations} onConversationsChanged={fetchConversations}
+                  onDeleteConversation={deleteConversation}
+                  onChangeSettings={changeSettings} onOpenSettings={openSettings}
+                  onConnect={() => openSettings("accounts", runtime === "api" ? null : runtime)}
+                  onUseApi={() => changeSettings({ runtime: "api" })} />
+              </div>
+            ))}
           </div>
           {settingsMounted && (
             <div className="layer settings-layer" ref={settingsLayerRef} inert={mode === "settings" ? undefined : ""}>
