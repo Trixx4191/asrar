@@ -1,6 +1,7 @@
 """The agent's browser and dev-server tools, against a real Chromium and server."""
 import asyncio
 import os
+import shlex
 import sys
 import tempfile
 import textwrap
@@ -64,7 +65,7 @@ class BrowserToolTest(unittest.TestCase):
     def test_agent_starts_app_and_tests_it_like_a_user(self):
         async def run():
             try:
-                started = await self.call("dev_server", action="start", command=f"{sys.executable} -m http.server 0 --bind 127.0.0.1", name="web")
+                started = await self.call("dev_server", action="start", command=f"{shlex.quote(sys.executable)} -m http.server 0 --bind 127.0.0.1", name="web")
                 self.assertIn("ready at http://localhost:", started)
                 url = started.split("ready at ")[1].split()[0]
 
@@ -128,6 +129,31 @@ class BrowserToolTest(unittest.TestCase):
             result = await self.call("browser_action", action="click", ref="e1")
             self.assertIn("navigate", result)
         asyncio.run(run())
+
+
+class ScreenshotRouteTest(unittest.TestCase):
+    def test_only_browser_screenshots_are_served(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from api.routes import browser as browser_routes
+        app = FastAPI()
+        app.include_router(browser_routes.router, prefix="/browser")
+        client = TestClient(app)
+        headers = {"X-Asrar-Client": "desktop-v1"}
+        with tempfile.TemporaryDirectory() as folder:
+            shots = Path(folder) / ".asrar" / "screenshots"
+            shots.mkdir(parents=True)
+            shot = shots / "shot-1.png"
+            shot.write_bytes(b"\x89PNG fake")
+            other = Path(folder) / "secret.png"
+            other.write_bytes(b"x")
+            with workspace.scope(folder):
+                ok = client.get("/browser/screenshot", params={"path": str(shot)}, headers=headers)
+                self.assertEqual(ok.status_code, 200)
+                self.assertTrue(ok.json()["data_url"].startswith("data:image/png;base64,"))
+                self.assertEqual(client.get("/browser/screenshot", params={"path": str(other)}, headers=headers).status_code, 404)
+                self.assertEqual(client.get("/browser/screenshot", params={"path": "/etc/passwd"}, headers=headers).status_code, 404)
+                self.assertEqual(client.get("/browser/screenshot", params={"path": str(shot)}).status_code, 403)
 
 
 class BrowserWiringTest(unittest.TestCase):

@@ -14,10 +14,13 @@ router = APIRouter(dependencies=[Depends(desktop_client)])
 
 def _allowed(path: Path) -> bool:
     roots = [Path(tempfile.gettempdir()) / "asrar-screenshots"]
+    folders = [workspace.current()]
     try:
-        roots.append(workspace.current() / ".asrar" / "screenshots")
+        from core.preferences import load_preferences
+        folders.append(Path(load_preferences().workspace))  # the chats' workspace
     except Exception:
         pass
+    roots += [Path(folder) / ".asrar" / "screenshots" for folder in folders]
     return (path.suffix == ".png" and path.name.startswith("shot-")
             and any(path.is_relative_to(root.resolve()) for root in roots if root.exists()))
 

@@ -82,7 +82,7 @@ async def start(key: str, *, command: str, cwd: str, name: str | None = None, po
     try:
         process = await asyncio.create_subprocess_shell(
             command, cwd=cwd, stdin=asyncio.subprocess.DEVNULL, stdout=handle, stderr=asyncio.subprocess.STDOUT,
-            env={**os.environ, "BROWSER": "none", "FORCE_COLOR": "0", **(env or {}), **({"PORT": str(port)} if port else {})},
+            env={**os.environ, "BROWSER": "none", "FORCE_COLOR": "0", "PYTHONUNBUFFERED": "1", **(env or {}), **({"PORT": str(port)} if port else {})},
             start_new_session=os.name != "nt")
     finally:
         handle.close()
