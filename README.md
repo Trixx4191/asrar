@@ -25,7 +25,12 @@ Model setup, chat registration, and key troubleshooting: [`MODEL_CONNECTIONS.md`
 | Workspace controls | Choose a starting folder and custom instructions; `AGENTS.md` / `CLAUDE.md` files in the project are read automatically |
 | Account and model controls | Discover available Codex models and reasoning efforts, view subscription usage, reconnect, or switch accounts |
 | Multi-model routing | Routes locally by default, honors manual selection, and falls back after provider failures |
-| Agentic tool loop | Reads/writes files, greps the codebase, runs shell commands, browses the web; keeps going until the task is done (safety cap of 100 tool rounds, set `ASRAR_MAX_TOOL_ROUNDS`, `0` = no cap) and stops early only when tool calls repeat in a loop |
+| Per-chat models | Each chat keeps its own connection and model, like separate Claude/Codex sessions; switch between chats while one is still running |
+| Agentic tool loop | Reads/writes files, greps the codebase, runs shell commands, drives a real browser; keeps going until the task is done (safety cap of 100 tool rounds, set `ASRAR_MAX_TOOL_ROUNDS`, `0` = no cap) and stops early only when tool calls repeat in a loop |
+| Routines | Schedule a chat to run by itself — on an interval, at a set time, once, or when another program calls its web trigger; runs unattended with a permission mode and time limit you set, resumes missed runs, and can keep running in the tray or start at login |
+| Browser testing | `browser`, `browser_action`, and `dev_server` tools start the project's dev server and drive a real Chromium (navigate, click, type, read console/network, resize) so the agent can verify its own UI changes |
+| Asrār-Brain | An optional Obsidian vault of project notes, decisions, fixes, and preferences; a small, relevant slice is added to the model's context automatically, frozen per session so it never busts the prompt cache |
+| Dropped-connection resume | A connection that drops mid-run after tools have already run resumes the turn by re-calling the model (never replaying a tool), so a flaky self-hosted tunnel no longer discards a long run's work |
 | Self-verification | Runs the project's tests (or a quick script check) after code edits, before saying a task is done |
 | Codebase awareness | Searches file contents and filenames before editing, instead of guessing at structure |
 | Diff review | Shows the exact unified diff for every file edit, not just "done" |
@@ -33,8 +38,9 @@ Model setup, chat registration, and key troubleshooting: [`MODEL_CONNECTIONS.md`
 | Checkpoints and undo | Snapshots the workspace before each turn's first change; restore any turn's files, undo the latest turn, or undo a restore |
 | Plan mode and steering | Plan without changing anything, then implement the plan in one click; add notes to a running task |
 | Headless CLI and evals | `scripts/asrar exec` runs the same engine from a terminal; `scripts/asrar eval` scores models on real tasks |
-| Circuit breaker + retry | Backs off a provider after repeated failures; retries transient errors before falling back to a worse model |
+| Circuit breaker + retry | Backs off a provider after repeated failures; retries transient errors, resumes dropped connections mid-turn, then falls back to a worse model |
 | Concurrent tools | Runs independent reads (search/grep/list) in parallel instead of one at a time |
+| Lean, cacheable prompts | Task-sized tool menus (the rest a `discover_tools` call away) and a byte-stable system prefix keep per-turn input tokens — and billed cost on hosted models — down |
 | Persistent memory | Every conversation, plan, and tool call is stored in SQLite and survives a restart |
 | Workflow skills | Loads reusable Markdown playbooks from `skills/` through agent tools |
 
@@ -95,8 +101,9 @@ playbook without an extra discovery round trip. Request a particular skill
 with `$code-review` or `/code-review`; its body loads before the first model
 call. Otherwise the model chooses whether to call `use_skill`.
 
-All 13 bundled skills are adapted for Asrār’s tools. GitHub workflows use an
-installed authenticated `gh` CLI; they do not assume Codex or Copilot APIs.
+All 14 bundled skills are adapted for Asrār’s tools, including `browser-testing`
+for driving the preview UI. GitHub workflows use an installed authenticated
+`gh` CLI; they do not assume Codex or Copilot APIs.
 
 **MCP integrations** — Asrār connects stdio, Streamable HTTP, and legacy SSE
 MCP servers from the shared API agent loop. Use **Settings → MCP servers**
@@ -160,7 +167,7 @@ npm run dev
 ## Testing
 
 ```bash
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -v   # ~470 tests across 37 files
 cd frontend && npx vite build
 ```
 
@@ -197,10 +204,14 @@ Streaming displays routing and first-token timings. A stalled provider has a
 15-second first-event deadline, and transient HTTP errors retry once before
 any output. Rate limits and overloads (429/503/529) wait as long as the
 provider asks: up to 30 seconds per retry and 60 seconds per request. A failed
-connection retries once. A retry re-sends only the model request, never a
-tool. Automatic fallback stops after mutating tool execution to avoid
-replaying side effects. In Read only and Workspace permission modes, commands
-also run in a bubblewrap sandbox (see [`AGENT_ENGINE.md`](./AGENT_ENGINE.md)).
+connection retries once at the stream level. A retry re-sends only the model
+request, never a tool. If a connection still drops after tools have run, the
+turn **resumes** by re-calling the model with the tool results already in
+history (up to `ASRAR_MAX_TURN_RESUMES`, default 5, `0` = off) instead of
+discarding the work; only once that budget is spent does it stop, and fallback
+to another model never replays a mutating tool. In Read only and Workspace
+permission modes, commands also run in a bubblewrap sandbox (see
+[`AGENT_ENGINE.md`](./AGENT_ENGINE.md)).
 
 Independent filesystem, search, and Git reads run off the streaming event loop.
 Three identical inspection/tool-result rounds stop API and Claude tasks with an
@@ -248,6 +259,11 @@ Base URL: `http://127.0.0.1:8000`
 | `GET` | `/conversations/{id}/checkpoints/{checkpoint_id}` | Files that differ between a snapshot and the workspace now |
 | `POST` | `/conversations/{id}/checkpoints/{checkpoint_id}/restore` | Put the files back; returns what changed and an `undo_checkpoint` |
 | `POST` | `/conversations/{id}/undo` | Restore the latest turn not yet restored |
+| `GET` / `POST` | `/routines` | List routines / create one |
+| `PATCH` / `DELETE` | `/routines/{id}` | Update (enable, retime, …) or delete a routine |
+| `POST` | `/routines/{id}/run` · `/{id}/stop` | Start a routine now / stop its active run |
+| `GET` | `/routines/activity` · `/routines/{id}/runs` | Active + recent runs / one routine's run history |
+| `POST` | `/routines/hook/{token}` | Web trigger — any program starts a routine (optional JSON `input`); unauthenticated by token |
 | `GET` | `/models` | List the model registry |
 | `GET` | `/skills` | List discoverable workflow skills |
 | `GET` | `/skills/{name}` | Inspect one skill and its instructions |
@@ -302,7 +318,8 @@ frontend/
   src/            React + Electron desktop UI
 config/
   models.json     the model registry — add a model here to make it routable
-tests/            pytest suite covering the agent loop, tools, and orchestrator
+tests/            pytest suite (37 files, ~470 tests) — agent loop, tools,
+                  orchestrator, routines, connections, and brain
 ```
 
 See [`LAYOUT.md`](./LAYOUT.md) for the annotated file-by-file breakdown, and
@@ -315,3 +332,40 @@ Kimi Code browser sign-in is available in **Settings → Accounts**, alongside C
 ### Meta Muse Code
 
 **Settings → Accounts → Muse** supports Meta account sign-in and coding tasks through the official Muse runtime. The chat model selector shows account-available Muse models and reasoning efforts, including `max`. Wonder Full requires an eligible subscription. A separate Meta API provider is also available. See [Muse connection setup](MUSE_CONNECTIONS.md).
+
+---
+
+## Routines
+
+A routine runs a chat by itself. Create one in **Settings → Routines** (or ask
+in any chat — the agent has a `manage_routine` tool). Each routine has
+instructions, a workspace, a connection/model, a permission mode, and a time
+limit; each run gets its own chat you can open and read.
+
+- **Triggers** — on demand, every N minutes, daily at a time (specific days or
+  weekdays/weekends), once at a set time, or via a **web trigger** URL that any
+  program can `POST` to (with an optional JSON `input`).
+- **Unattended** — runs carry a note that nobody is watching; a step that needs
+  approval pauses the run as *Needs you* and surfaces in the sidebar, rather
+  than blocking silently.
+- **Catch-up** — a run missed while Asrār was closed fires on the next start
+  (unless you turn catch-up off); a once-trigger disables itself after firing.
+- **In the background** — in the desktop app, closing the window keeps Asrār in
+  the tray so routines keep running, and "Start Asrār when I log in" launches it
+  to the tray (on Linux via a per-user autostart entry, no `sudo`). Both toggles
+  are on the Routines page; routines otherwise run only while Asrār is running.
+
+The scheduler is off in tests and can be disabled with `ASRAR_ROUTINES=0`.
+
+## Asrār-Brain
+
+An optional second brain: an Obsidian vault of project notes, decisions, known
+fixes, and your working preferences. When enabled, a small, relevant slice (the
+Home index, the current project's note, and your preferences) is added to the
+model's context, frozen per session so mid-chat vault edits never bust the
+prompt cache. Relevant notes are also attached on demand — to your message (a
+local BM25 search, no model or network), to a file the model opens, and to a
+command that fails (a known fix).
+
+It is enabled when the vault exists; point it elsewhere with `ASRAR_BRAIN=/path`
+or turn it off with `ASRAR_BRAIN_DISABLED=1`.

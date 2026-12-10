@@ -2173,7 +2173,9 @@ def _environment_prompt(mode: str, options: TaskOptions, sandbox_ok: bool) -> st
         "# Environment",
         f"Workspace: {root}",
         f"Platform: {sys.platform}; shell: bash",
-        f"Date: {datetime.now():%Y-%m-%d}",
+        # The date is deliberately not here: it changes daily and would bust the
+        # prompt cache on this otherwise-stable system block. It rides in a
+        # per-turn preamble on the user message instead (see _turn_preamble).
         f"Permission mode: {permissions.MODE_LABELS.get(mode, mode)}. {PERMISSION_PROMPTS.get(mode, '')}",
     ]
     if mode in {"read-only", "workspace-write"} and not sandbox_ok:
@@ -2533,7 +2535,7 @@ async def _agent_events(
             yield {"notice": f"Context compacted: {compacted.compacted_messages} earlier messages were replaced by {source} summary to fit {model['display_name']}'s context window.",
                    "compaction": {"messages": compacted.compacted_messages, "source": compacted.source}}
         messages: list[dict] = _local_context_history(prior) if compact_model else list(prior)
-        messages.append({"role": "user", "content": user_input})
+        messages.append({"role": "user", "content": _turn_preamble() + "\n\n" + user_input})
         turn_start = len(messages) - 1
         attempt_tool_calls: list[dict] = []
         attempt_text = ""
@@ -2542,6 +2544,8 @@ async def _agent_events(
         last_error_raw = ""  # the provider's own error text (no model-name prefix), for resume classification
         turn_resumes = 0
         max_turn_resumes = _max_turn_resumes()
+        turn_input_tokens = 0
+        turn_cache_read = 0  # prompt-cache hits this turn, so caching is visible in the log
         progress = ToolProgressGuard()
 
         yield {
@@ -2632,6 +2636,8 @@ async def _agent_events(
                                         break
                                     text = response.content or text
                                     tool_calls = list(response.tool_calls or [])
+                                    turn_input_tokens += getattr(response, "input_tokens", 0) or 0
+                                    turn_cache_read += getattr(response, "cache_read_tokens", 0) or 0
                 else:
                     text, tool_calls = await orchestrator.call_with_retry(
                         lambda: _llm_call_with_tools(
@@ -2909,7 +2915,7 @@ async def _agent_events(
                     "routing_reason": decision.reason, "tool_calls": attempt_tool_calls,
                     "checkpoint": checkpoint.id if checkpoint else None,
                 }
-                _save_turn(conversation_id, options, messages[turn_start:])
+                _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
                 return
             continue
 
@@ -2926,7 +2932,7 @@ async def _agent_events(
         decision.selected_model = model
         decision.selected_model_key = model_key
         messages.append({"role": "assistant", "content": attempt_text})
-        _save_turn(conversation_id, options, messages[turn_start:])
+        _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
         if conversation_id:
             supervisor.after_response(conversation_id, model_key, model, decision.task_type,
                                       attempt_text, attempt_tool_calls)
@@ -2937,6 +2943,7 @@ async def _agent_events(
             "task": user_input[:120], "task_type": decision.task_type, "model": model["display_name"],
             "tools": [t["tool"] for t in attempt_tool_calls], "stream": streaming,
             "routing_ms": routing_ms, "time_to_first_token_ms": first_token_ms, "total_ms": total_ms,
+            "input_tokens": turn_input_tokens, "cache_read": turn_cache_read,
         })
         yield {
             "done": True,
@@ -2996,6 +3003,23 @@ def _provider_options(model: dict) -> dict:
 def _first_event_timeout(messages: list[dict]) -> float:
     """Large prompts take longer to prefill; never retry a slow but healthy request early."""
     return float(min(120, 30 + context_mgr.context_chars(messages) // 16000))
+
+
+def _turn_preamble() -> str:
+    """Per-turn context that must not sit in the cached system prefix: just the
+    date today. Prepended to the user message for the request, then stripped
+    before the turn is saved so history stays clean and byte-stable."""
+    return f"Today's date: {datetime.now():%Y-%m-%d}."
+
+
+def _turn_for_save(messages: list[dict], turn_start: int, user_input: str) -> list[dict]:
+    """The turn's messages as they should be persisted: the per-turn preamble is
+    removed from the leading user message so saved history carries only what the
+    user actually said (and never a stale date)."""
+    turn = messages[turn_start:]
+    if turn and turn[0].get("role") == "user":
+        return [{**turn[0], "content": user_input}, *turn[1:]]
+    return turn
 
 
 def _mutating(call: dict) -> bool:

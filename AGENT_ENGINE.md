@@ -142,6 +142,12 @@ and how Claude Code's tool names map onto Asrār's.
 
 ## Tools the agent uses
 
+Each task starts with a small, task-sized menu — the tools it is likely to reach
+for first — plus `discover_tools`, which enables a named category (browser,
+agents, routines, git, …) or `all` when a task needs more. This keeps every
+request's tool payload small without hiding any capability; the full set below is
+always one discovery call away.
+
 | Tool | Behaviour |
 |---|---|
 | `read_file` | Line-numbered output with paging. A file longer than 2,000 lines (or 60,000 characters) ends with the `offset` to continue from. PDF, DOCX and notebooks are converted to text; binary files are reported rather than decoded. |
@@ -172,9 +178,14 @@ If it still has not checked, the answer is marked as not verified.
   its prompt cache and avoids switching models in the middle of a task.
   Picking a model manually always wins. Set `ASRAR_PIN_MODEL=0` to turn
   pinning off.
-- **Prompt caching (Claude).** The tool list, the system prompt and the
-  conversation so far are cached between rounds. Each answer's activity line
-  shows how many input tokens came from the cache.
+- **Prompt caching.** The tool list, the system prompt and the conversation so
+  far are cached between rounds. For Claude the system block and last tool carry
+  an explicit cache marker; for hosted API providers the prefix is kept
+  byte-stable so their automatic prefix caching lands — the daily date rides a
+  per-turn preamble on the user message rather than sitting in the system block,
+  and tool menus are task-sized so the cached prefix stays small. Each answer's
+  activity line (and the `cache_read` field in `logs/actions.log`) shows how many
+  input tokens came from the cache.
 - **Reasoning effort and reply length.** These are per-model settings: use
   the **Thinking** menu on a model's card in the Models panel, ask in chat
   ("configure model claude-haiku with reasoning effort high"), or use
@@ -187,12 +198,17 @@ If it still has not checked, the answer is marked as not verified.
   3.7s" in the message), the engine waits that long and sends the same
   request again. It waits at most 30 seconds per retry and 60 seconds per
   request. A longer requested wait usually means a daily quota is used up, so
-  the engine does not wait. If no file or command has been changed or run yet,
-  it falls back to another model. Otherwise it stops and marks the task
-  incomplete. A connection that fails to open is retried once. Only the model
-  request is repeated, never a tool, so retries are safe after tools have run.
+  the engine does not wait, and falls back to another model. A connection that
+  fails to open is retried once at the stream level. Only the model request is
+  ever repeated, never a tool, so retries are safe after tools have run.
   Each retry shows a notice in the chat, for example "GPT-OSS 120B (Groq) is
   rate-limited; retrying in 4s."
+  If a connection still drops *after* tools have run this turn, the engine
+  **resumes** the turn: it waits with backoff and re-calls the same model with
+  the tool results already in the message history, so a flaky self-hosted tunnel
+  no longer discards a long run's work. It resumes up to `ASRAR_MAX_TURN_RESUMES`
+  times (default 5, `0` = off); once that budget is spent it stops and marks the
+  task incomplete, and a fallback to another model never replays a mutating tool.
 
 ---
 
@@ -259,9 +275,13 @@ denied during evals unless you pass `--allow-all`.
 | Variable | Default | Effect |
 |---|---|---|
 | `ASRAR_MAX_TOOL_ROUNDS` | `100` | Tool rounds per task before the engine stops (`0` = no cap) |
+| `ASRAR_MAX_TURN_RESUMES` | `5` | Times a turn re-calls the model after a dropped connection, once tools have run (`0` = off) |
 | `ASRAR_CHECKPOINTS` | `1` | `0` disables workspace snapshots |
 | `ASRAR_PIN_MODEL` | `1` | `0` lets the router switch models mid-conversation |
 | `ASRAR_CONTEXT_MAX_TOKENS` | `160000` | Cap on the per-model context budget |
 | `ASRAR_CONTEXT_MAX_CHARS` | unset | Forces an exact transcript budget in characters |
 | `ASRAR_SHELL_KEEP_SECRETS` | unset | `1` keeps secret-looking variables in the agent's shell |
 | `ASRAR_ROUTING_MODE` | `fast` | `hybrid` adds a model classifier for routing |
+| `ASRAR_ROUTINES` | `1` | `0` disables the routine scheduler (always off in tests) |
+| `ASRAR_BRAIN` | vault path | Points Asrār-Brain at a vault; the brain is on when the vault exists |
+| `ASRAR_BRAIN_DISABLED` | unset | `1` turns Asrār-Brain off |

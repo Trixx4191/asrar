@@ -92,6 +92,7 @@ asrar/
 │   │       ├── conversations.py    Conversation, plan, execution-log, checkpoint and undo APIs
 │   │       ├── connections.py      Account runtimes, preferences, API-engine approval answers
 │   │       ├── models.py           Model registry CRUD and lookup
+│   │       ├── routines.py         Routine CRUD, activity, run/stop, and the web-trigger hook
 │   │       ├── tasks.py             Action-log history
 │   │       └── debug.py             Local diagnostic endpoints
 │   ├── core/
@@ -112,6 +113,8 @@ asrar/
 │   │   ├── instructions.py          AGENTS.md / CLAUDE.md project instructions
 │   │   ├── workspace.py             Task-scoped workspace and path resolution
 │   │   ├── runtime.py               Task-scoped tool menus and usage accounting
+│   │   ├── routines.py              Routine scheduler, run engine, triggers and web tokens
+│   │   ├── brain/                   Asrār-Brain: per-session vault slice, BM25 search, fixes, notes
 │   │   └── skills.py                Skill discovery and Markdown loading
 │   ├── providers/                   Provider adapters and shared API helpers
 │   └── tools/
@@ -120,6 +123,8 @@ asrar/
 │       ├── bash_session.py          Persistent per-chat bash sessions
 │       ├── codesearch.py            ripgrep-backed search_code / find_files
 │       ├── diagnostics.py           Syntax checks after edits
+│       ├── browser.py               browser / browser_action over a real Chromium
+│       ├── dev_server.py            dev_server: start/stop the project's dev server
 │       └── ...                      shell, web, testing, Git, packages, diagnosis
 ├── frontend/
 │   ├── electron/                    Desktop process and IPC bridge

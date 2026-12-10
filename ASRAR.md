@@ -9,7 +9,7 @@
 
 ```
 name        = Asrār
-version     = 0.13.0
+version     = 0.14.0
 tagline     = The agent that works in the shadows, so you don't have to
 language    = en
 personality = direct, calm, efficient — speaks plainly, never over-explains
@@ -48,6 +48,11 @@ and falls back gracefully if anything fails.
 | ➕ Model Registry  | Add new models by name or URL — agent self-registers     | ✅ Live  |
 | 🧩 Workflow Skills | Load reusable Markdown playbooks for Git, CI, review, and troubleshooting | ✅ Live  |
 | 🔌 Plugins        | Installs Claude Code plugins (skills, commands, agents, hooks, MCP servers) from marketplaces; see PLUGINS.md | ✅ Live  |
+| 💬 Per-Chat Models | Each chat keeps its own connection/model; switch chats while one is running | ✅ Live  |
+| ⏰ Routines        | Schedule a chat to run itself — interval, daily, once, or via a web trigger; runs unattended, tray/autostart in the desktop app | ✅ Live  |
+| 🖥️ Browser Testing | Starts the dev server and drives a real Chromium so the agent verifies its own UI changes | ✅ Live  |
+| 🧠 Asrār-Brain     | Adds a small, relevant, per-session-frozen slice of an Obsidian vault (notes, fixes, preferences) to the model's context | ✅ Live  |
+| 🔁 Resume on Drop  | A connection that drops after tools have run resumes the turn instead of discarding the work | ✅ Live  |
 
 ---
 
@@ -176,6 +181,7 @@ asrar/
 
 | Version | Notes                              |
 |---------|------------------------------------|
+| 0.14.0 | Subscription connections (Claude Code, Kimi, Meta Muse) alongside Codex; per-chat connection/model so a chat is pinned to one model like Claude/Codex, and chats can run in parallel. Routines: schedule a chat on an interval, daily, once, or via a web trigger, running unattended (permission mode, time limit, catch-up, Needs-you pauses), with a `manage_routine` agent tool and desktop tray/start-at-login so they run in the background. Browser testing: `browser`/`browser_action`/`dev_server` drive a real Chromium against the project's dev server. Asrār-Brain: an optional Obsidian vault slice added to context, frozen per session, with BM25 search, file anchors and known-fix lookup. Reliability and cost: a dropped connection after tools have run resumes the turn (re-calls the model, never replays a tool; `ASRAR_MAX_TURN_RESUMES`) instead of discarding work; task-sized tool menus plus a byte-stable, cacheable system prefix (the daily date moved to a per-turn preamble) cut per-turn input tokens on hosted models, and cache hits are logged. See UPGRADE_NOTES_v0.14.md. |
 | 0.13.0 | Asrār-native skills with prompt discovery and explicit invocation; local-first routing; current Groq model IDs; shared provider dispatch; preserved native tool history and Gemini signatures; bounded streams, timing events, trusted approvals, and incomplete-work reporting. See UPGRADE_NOTES_v0.13.md. |
 | 0.1.0   | Phase 1: classifier, router, registry |
 | 0.2.0   | Persistent multi-conversation memory (SQLite); agent now asks for project details before creating files instead of generating empty scaffolds |

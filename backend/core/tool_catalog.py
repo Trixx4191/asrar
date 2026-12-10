@@ -36,18 +36,23 @@ LOCAL_GENERAL_CODING_TOOLS = {
 }
 LOCAL_SHELL_TOOLS = {"run_command", "pip_install", "npm_install", "discover_tools", "use_skill"}
 
+# The default menus carry only the tools a task reaches for first. Heavier,
+# occasional capabilities — browsing, subagents, routines — stay one
+# discover_tools call away, so every hosted turn sends a smaller tool payload
+# (less latency on the model's prefill, fewer input tokens billed) without
+# losing any capability.
 PROFILES = {
-    "coding": {"files", "code", "planning", "agents", "browser", "automation"},
+    "coding": {"files", "code", "planning"},
     "document_work": {"files", "planning"},
     "web_research": {"web", "browser"},
     "pc_diagnosis": {"system"},
-    "shell_automation": {"code", "packages", "planning", "automation"},
-    "analysis": {"files", "code", "agents"},
+    "shell_automation": {"code", "packages", "planning"},
+    "analysis": {"files", "code"},
     "summarization": set(),
     "fast_chat": set(),
     "deep_reasoning": set(),
     "multimodal": {"files"},
-    "general": {"files", "code", "planning", "agents", "browser", "automation"},
+    "general": {"files", "code", "planning"},
 }
 
 

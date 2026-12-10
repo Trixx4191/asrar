@@ -242,6 +242,25 @@
       "validation": {
         "status": "untested"
       }
+    },
+    "openrouter-liquid-lfm-3-1.7b-free": {
+      "id": "liquid/lfm-3-1.7b:free",
+      "provider": "openrouter",
+      "display_name": "liquid/lfm-3-1.7b:free",
+      "strengths": [
+        "general"
+      ],
+      "context_window": 32000,
+      "api_base": "https://openrouter.ai/api/v1",
+      "free": false,
+      "priority": 2,
+      "protocol": "openai_compatible",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "enabled": true,
+      "added_at": "2026-12-10T11:53:23.014985",
+      "validation": {
+        "status": "untested"
+      }
     }
   },
   "task_model_map": {
@@ -293,7 +312,8 @@
       "groq-fast",
       "gemini-flash",
       "openai-gpt-4.1",
-      "remote-qwen"
+      "remote-qwen",
+      "openrouter-liquid-lfm-3-1.7b-free"
     ]
   }
 }

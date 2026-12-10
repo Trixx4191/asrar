@@ -161,7 +161,15 @@ class BrowserWiringTest(unittest.TestCase):
         self.assertEqual(permissions.tool_class("browser"), permissions.READ)
         self.assertEqual(permissions.tool_class("browser_action"), permissions.EXEC)
         self.assertEqual(permissions.tool_class("dev_server"), permissions.EXEC)
-        self.assertIn("browser", tool_catalog.PROFILES["coding"])
+        # Browser tools are kept out of the default menu (they are heavy and rarely
+        # the first reach) but stay one discover_tools("browser") call away.
+        self.assertEqual(tool_catalog.GROUPS["browser"], {"browser", "browser_action", "dev_server"})
+        self.assertNotIn("browser", tool_catalog.PROFILES["coding"])
+        cat = tool_catalog.ToolCatalog(agent.TOOL_SCHEMAS)
+        cat.configure("coding", reset=True)
+        cat.discover("browser")
+        self.assertTrue({"browser", "browser_action", "dev_server"}
+                        <= {s["function"]["name"] for s in cat.schemas})
         names = {schema["function"]["name"] for schema in agent.TOOL_SCHEMAS}
         self.assertTrue({"browser", "browser_action", "dev_server"} <= names)
 
