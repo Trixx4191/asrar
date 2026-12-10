@@ -219,7 +219,7 @@
         "status": "ready",
         "ready": true,
         "message": "Authentication, model completion, and streamed tool-result round trip passed",
-        "tested_at": "2026-12-08T23:08:49.599850"
+        "tested_at": "2026-12-10T02:50:24.636993"
       },
       "small_model": true,
       "reasoning_effort": "max"

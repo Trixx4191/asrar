@@ -1,5 +1,6 @@
 """Repeated inspections stop actual SDK work and remain visibly incomplete."""
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -52,6 +53,7 @@ class ClaudeExecutionEfficiencyTest(unittest.IsolatedAsyncioTestCase):
         sdk.ClaudeSDKClient = InspectionClient
         self.patches = [
             patch.object(memory, "DB_PATH", Path(self.temp.name) / "test.db"),
+            patch.dict(os.environ, {"ASRAR_BRAIN_DISABLED": "1"}),  # never the user's real vault
             patch.object(claude_chat, "bridge", self.bridge),
             patch.object(claude_chat, "load_preferences", return_value=self.settings),
             patch.object(claude_chat, "sdk_types", return_value=sdk),

@@ -106,16 +106,31 @@ class AgentRetryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["tools"], ["write_file", "run_command"])
         self.assertIn("could not be reached; retrying in 1s", result["notices"][0])
 
-    async def test_second_connect_timeout_stops_without_replaying_tools(self):
-        provider = ScriptedProvider(WRITE, CONNECT_TIMEOUT, CONNECT_TIMEOUT)
+    async def test_dropped_connection_resumes_the_turn_without_replaying_tools(self):
+        # The stream-level retry gives up after a second connect timeout, but the tool
+        # result is already in the history, so the turn resumes by re-calling the model
+        # (never re-running write_file) and finishes. A flaky tunnel no longer discards work.
+        provider = ScriptedProvider(WRITE, CONNECT_TIMEOUT, CONNECT_TIMEOUT, VERIFY, "Fixed calc.py.")
         result, sleep = await self.run_task(provider)
 
-        self.assertFalse(result["passed"])
+        self.assertTrue(result["passed"], result)
+        self.assertFalse(result["incomplete"])
+        self.assertNotIn("automatic replay was stopped", result["response"])
+        self.assertEqual(result["tools"], ["write_file", "run_command"])  # write_file ran once, not replayed
+        self.assertEqual(len(provider.requests), 5)
+        self.assertTrue(any("Resuming where it left off" in notice for notice in result["notices"]))
+
+    async def test_resume_budget_is_bounded_then_stops_without_replaying_tools(self):
+        # Once the resume budget is spent, it still stops honestly rather than looping
+        # forever or falling over to a model that would replay the mutating tool.
+        provider = ScriptedProvider(WRITE, CONNECT_TIMEOUT, CONNECT_TIMEOUT, CONNECT_TIMEOUT, CONNECT_TIMEOUT)
+        with patch.dict(os.environ, {"ASRAR_MAX_TURN_RESUMES": "1"}):
+            result, sleep = await self.run_task(provider)
+
         self.assertTrue(result["incomplete"])
         self.assertIn("automatic replay was stopped", result["response"])
-        self.assertEqual(sleep.await_count, 1)
-        self.assertEqual(result["tools"], ["write_file"])
-        self.assertEqual(len(provider.requests), 3)
+        self.assertEqual(result["tools"], ["write_file"])  # still never replayed
+        self.assertEqual(len(provider.requests), 5)  # write + 2 timeouts, resume, 2 more timeouts
 
     async def test_spent_quota_is_not_waited_for(self):
         provider = ScriptedProvider(WRITE, DAILY_429)

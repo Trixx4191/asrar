@@ -156,21 +156,22 @@ const Chat = forwardRef(function Chat({
     if (!watchingRun) return undefined;
     const id = conversationId;
     let stopped = false;
-    async function refresh() {
+    // The last refresh (when the run ends) must still land, to show the final reply.
+    async function refresh(last = false) {
       try {
         const data = await api(`/conversations/${id}`);
-        if (stopped || conversationIdRef.current !== id) return;
+        if ((stopped && !last) || conversationIdRef.current !== id) return;
         const fresh = mapMessages(data.conversation?.messages);
         setMessages(old => (old.length === fresh.length && old[old.length - 1]?.content === fresh[fresh.length - 1]?.content ? old : fresh));
         const pendingData = await api(`/connections/api/pending?conversation_id=${encodeURIComponent(id)}`).catch(() => ({}));
-        if (!stopped && conversationIdRef.current === id) {
+        if ((!stopped || last) && conversationIdRef.current === id) {
           setPendingApprovals((pendingData.pending || []).map(event => ({ ...event, runtime: "api" })));
         }
       } catch { /* the backend may be restarting */ }
     }
     refresh();
     const timer = setInterval(refresh, 3000);
-    return () => { stopped = true; clearInterval(timer); refresh(); };
+    return () => { stopped = true; clearInterval(timer); refresh(true); };
   }, [watchingRun, conversationId, backgroundRun]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the message list clear of the floating composer, whatever its height.

@@ -63,10 +63,9 @@ def load_preferences() -> Preferences:
         return settings.model_copy(update={"access_mode": "workspace-write", "network_access": True, "web_search": "live"})
 
 
-def task_preferences() -> Preferences:
+def for_task(settings: Preferences) -> Preferences:
     """Preferences for the running task: a task given its own workspace (a
     routine run, for example) uses that folder instead of the saved one."""
-    settings = load_preferences()
     from core import workspace
     if workspace.active():
         settings = settings.model_copy(update={"workspace": str(workspace.current())})

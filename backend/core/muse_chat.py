@@ -8,7 +8,7 @@ import uuid
 from core import memory
 from core.codex_chat import session_for, save_session
 from core.muse_bridge import bridge, MuseError
-from core.preferences import load_preferences, task_preferences
+from core.preferences import for_task, load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 
 
@@ -43,7 +43,7 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         async with bridge._auth_lock:
             if bridge.login:
                 raise MuseError("Finish or cancel pending Muse sign-in before starting a task")
-            settings = task_preferences()
+            settings = for_task(load_preferences())
             if bridge.process and bridge.network != settings.network_access:
                 if len(bridge.active) > 1:
                     raise MuseError("Stop other Muse tasks before changing network permissions")

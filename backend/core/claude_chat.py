@@ -15,7 +15,7 @@ from tools.shell import is_navigation_only
 from core import brain, memory
 from core.claude_bridge import bridge, sdk_types, executable, sdk_environment, ClaudeError
 from core.codex_chat import session_for, save_session
-from core.preferences import load_preferences, task_preferences
+from core.preferences import for_task, load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
 from providers.configuration import redact_secrets
@@ -224,7 +224,7 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
     tools = []
     try:
         account = await bridge.require_account()
-        settings = task_preferences()
+        settings = for_task(load_preferences())
         scope = bridge.scope(account)
         existing = session_for(conversation_id)
         if existing and existing["runtime"] != "claude":

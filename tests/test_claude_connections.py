@@ -12,6 +12,7 @@ import httpx
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'backend'))
+os.environ["ASRAR_BRAIN_DISABLED"] = "1"  # these tests never touch the user's real vault
 from core import claude_bridge, claude_chat, memory, preferences
 from core.codex_chat import save_session, session_for
 from core.claude_bridge import ClaudeBridge, ClaudeError

@@ -1494,6 +1494,19 @@ _LOOP_GUARD_TOOLS = {
 
 
 DEFAULT_MAX_TOOL_ROUNDS = 100
+# How many times one turn may re-call the model after a dropped connection
+# *once tools have already run*. Re-sending repeats only the model call, never a
+# tool (the results are already in `messages`), so a flaky self-hosted tunnel no
+# longer throws away a long run's work. 0 disables it.
+DEFAULT_MAX_TURN_RESUMES = 5
+
+
+def _max_turn_resumes() -> int:
+    raw = setting("ASRAR_MAX_TURN_RESUMES", "").strip()
+    try:
+        return max(0, int(raw)) if raw else DEFAULT_MAX_TURN_RESUMES
+    except ValueError:
+        return DEFAULT_MAX_TURN_RESUMES
 
 
 def _max_tool_rounds() -> int:
@@ -2526,6 +2539,9 @@ async def _agent_events(
         attempt_text = ""
         attempt_failed = False
         attempt_incomplete = False
+        last_error_raw = ""  # the provider's own error text (no model-name prefix), for resume classification
+        turn_resumes = 0
+        max_turn_resumes = _max_turn_resumes()
         progress = ToolProgressGuard()
 
         yield {
@@ -2610,6 +2626,7 @@ async def _agent_events(
                                     if not getattr(response, "success", True):
                                         error = getattr(response, "error", None) or "stream failed"
                                         last_error = f"{model['display_name']}: {error}"
+                                        last_error_raw = str(error)
                                         attempt_failed = True
                                         orchestrator.record_failure(provider_name)
                                         break
@@ -2632,6 +2649,7 @@ async def _agent_events(
                     )
                     if _is_provider_error_text(text) and not tool_calls:
                         last_error = f"{model['display_name']}: {text}"
+                        last_error_raw = text
                         attempt_failed = True
                         orchestrator.record_failure(provider_name)
                     elif streaming and text:
@@ -2640,10 +2658,33 @@ async def _agent_events(
                         for index in range(0, len(text), 12):
                             yield {"token": text[index:index + 12]}
             except Exception as error:
-                last_error = f"{model['display_name']}: {str(error) or type(error).__name__}"
+                last_error_raw = str(error) or f"Provider error: {type(error).__name__}"
+                last_error = f"{model['display_name']}: {last_error_raw}"
                 attempt_failed = True
                 orchestrator.record_failure(provider_name)
             if attempt_failed:
+                # A dropped connection after tools have run is not fatal: the tool
+                # results are already in `messages`, so re-calling the model resumes
+                # the turn without repeating any side effect. Only give up (and fail
+                # over / report) once the resume budget is spent or the error is not
+                # the kind that a plain re-send can clear (e.g. a 400 or a quota).
+                kind = orchestrator.retry_kind(last_error_raw)
+                if (kind in ("connect", "transient") and attempt_tool_calls
+                        and turn_resumes < max_turn_resumes):
+                    turn_resumes += 1
+                    delay = orchestrator.retry_delay_seconds(turn_resumes - 1, last_error_raw)
+                    _log({"turn_resume": True, "model": model["display_name"], "attempt": turn_resumes,
+                          "delay": delay, "tools_so_far": len(attempt_tool_calls),
+                          "error": str(last_error_raw)[:200]})
+                    yield {"notice": f"The connection to {model['display_name']} dropped after "
+                                     f"{len(attempt_tool_calls)} tool call(s). Resuming where it left off "
+                                     f"(attempt {turn_resumes} of {max_turn_resumes})…",
+                           "resume": {"attempt": turn_resumes, "max": max_turn_resumes, "delay": delay}}
+                    attempt_failed = False
+                    last_error = None
+                    last_error_raw = ""
+                    await orchestrator._sleep(delay)
+                    continue
                 break
 
             if not tool_calls:
