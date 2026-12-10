@@ -504,6 +504,10 @@ async def stop(routine_id: str) -> bool:
         await run.task
     except (asyncio.CancelledError, Exception):
         pass
+    if _active.get(routine_id) is run:
+        # Cancelled before the run began, so its own cleanup never ran.
+        _active.pop(routine_id, None)
+        _set_run(run.run_id, status="stopped", finished_at=_iso(_now()), error="Stopped.")
     return True
 
 

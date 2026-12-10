@@ -1019,7 +1019,7 @@ TOOL_SCHEMAS.append(DISCOVERY_SCHEMA)
 def _routine_fields(args: dict) -> dict:
     data = {key: args[key] for key in ("name", "prompt", "workspace", "permission_mode", "max_minutes", "enabled")
             if args.get(key) is not None}
-    if args.get("every_minutes"):
+    if args.get("every_minutes") is not None:
         data["trigger"] = {"kind": "interval", "minutes": args["every_minutes"]}
     elif args.get("daily_at"):
         data["trigger"] = {"kind": "daily", "time": args["daily_at"], "days": args.get("days")}
