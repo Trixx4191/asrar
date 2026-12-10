@@ -10,6 +10,7 @@ export const SETTINGS_SECTIONS = [
     { id: "accounts", label: "Accounts", icon: "person_crop_circle_fill", color: "var(--orange)", keywords: "chatgpt codex claude kimi muse meta sign in login usage subscription" },
     { id: "mcp", label: "MCP servers", icon: "rectangle_3_offgrid_fill", color: "var(--teal)", keywords: "tools model context protocol oauth stdio remote" },
     { id: "plugins", label: "Plugins", icon: "square_stack_3d_up_fill", color: "var(--indigo)", keywords: "claude code plugin marketplace install commands agents hooks extensions" },
+    { id: "routines", label: "Routines", icon: "alarm_fill", color: "var(--orange)", keywords: "schedule scheduled recurring cron timer automation webhook trigger background later every daily" },
     { id: "skills", label: "Skills", icon: "wand_stars", color: "var(--purple)", keywords: "playbooks workflows instructions" },
     { id: "activity", label: "Activity", icon: "chart_bar_fill", color: "var(--pink)", keywords: "history tasks log runs" },
   ],

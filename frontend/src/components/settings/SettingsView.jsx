@@ -8,6 +8,7 @@ import MCPServers from "./MCPServers";
 import Skills from "./Skills";
 import Plugins from "./Plugins";
 import Activity from "./Activity";
+import Routines from "./Routines";
 import About from "./About";
 
 const PAGES = {
@@ -20,6 +21,7 @@ const PAGES = {
   plugins: Plugins,
   skills: Skills,
   activity: Activity,
+  routines: Routines,
   about: About,
 };
 

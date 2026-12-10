@@ -7,7 +7,7 @@ from pathlib import Path
 
 from core import memory
 from core.codex_bridge import bridge, AUTH_HOME, CodexError
-from core.preferences import load_preferences
+from core.preferences import load_preferences, task_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 
 
@@ -40,7 +40,7 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
     model_name = model or "Codex"
     try:
         account = await bridge.require_account()
-        settings = load_preferences()
+        settings = task_preferences()
         if context_files:
             files = []
             for value in context_files:

@@ -166,45 +166,28 @@ def _log_failure(req, conversation_id: str, error: str, trace: str | None = None
         pass
 
 
-@router.post("/stream")
-async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(default=None)):
-    """SSE streaming — thin wrapper around shared run_task_stream."""
-    check_conversation(req.conversation_id, req.runtime)
-    if req.runtime != "api" and x_asrar_client != "desktop-v1":
-        raise HTTPException(403, "Use the Asrār desktop client")
-
-    async def generator():
-        conversation_id = req.conversation_id or memory.create_conversation(
-            title=memory.auto_title(req.message)
-        )
-        yield f"data: {json.dumps({'conversation_id': conversation_id})}\n\n"
-
-        if req.runtime == "muse":
-            from core.muse_chat import stream_chat as muse_stream
-            async with aclosing(muse_stream(req.message, conversation_id, req.muse_model, req.muse_effort, req.context_files)) as runtime_events:
+async def turn_events(req: ChatRequest, conversation_id: str, workspace_path: str | None = None):
+    """One chat turn as events, for any runtime. Shared by the chat stream and
+    by routines, which run the same turn with nobody watching."""
+    from core import workspace as workspace_ctx
+    yield {"conversation_id": conversation_id}
+    with workspace_ctx.scope(workspace_path):
+        if req.runtime != "api":
+            if req.runtime == "muse":
+                from core.muse_chat import stream_chat as muse_stream
+                runtime_stream = muse_stream(req.message, conversation_id, req.muse_model, req.muse_effort, req.context_files)
+            elif req.runtime == "kimi":
+                from core.kimi_chat import stream_chat as kimi_stream
+                runtime_stream = kimi_stream(req.message, conversation_id, req.kimi_model, req.context_files)
+            elif req.runtime == "claude":
+                from core.claude_chat import stream_chat as claude_stream
+                runtime_stream = claude_stream(req.message, conversation_id, req.claude_model, req.claude_effort, req.context_files)
+            else:
+                from core.codex_chat import stream_chat as codex_stream
+                runtime_stream = codex_stream(req.message, conversation_id, req.codex_model, req.reasoning_effort, req.context_files)
+            async with aclosing(runtime_stream) as runtime_events:
                 async for event in runtime_events:
-                    yield f"data: {json.dumps(event)}\n\n"
-            return
-
-        if req.runtime == "kimi":
-            from core.kimi_chat import stream_chat as kimi_stream
-            async with aclosing(kimi_stream(req.message, conversation_id, req.kimi_model, req.context_files)) as runtime_events:
-                async for event in runtime_events:
-                    yield f"data: {json.dumps(event)}\n\n"
-            return
-
-        if req.runtime == "claude":
-            from core.claude_chat import stream_chat as claude_stream
-            async with aclosing(claude_stream(req.message, conversation_id, req.claude_model, req.claude_effort, req.context_files)) as runtime_events:
-                async for event in runtime_events:
-                    yield f"data: {json.dumps(event)}\n\n"
-            return
-
-        if req.runtime == "codex":
-            from core.codex_chat import stream_chat
-            async with aclosing(stream_chat(req.message, conversation_id, req.codex_model, req.reasoning_effort, req.context_files)) as runtime_events:
-                async for event in runtime_events:
-                    yield f"data: {json.dumps(event)}\n\n"
+                    yield event
             return
 
         history = memory.get_history(conversation_id)
@@ -222,7 +205,8 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
                 force_model=req.force_model,
                 conversation_id=conversation_id,
                 options=TaskOptions(user_message_id=user_message_id if isinstance(user_message_id, int) else None,
-                                    plan_mode=req.plan_mode, permission_mode=req.permission_mode),
+                                    plan_mode=req.plan_mode, permission_mode=req.permission_mode,
+                                    workspace=workspace_path),
             )) as task_events:
                 async for event in task_events:
                     if event.get("unsent_steering"):
@@ -230,7 +214,7 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
 
                     if "error" in event:
                         _log_failure(req, conversation_id, str(event.get("error")))
-                        yield f"data: {json.dumps(event)}\n\n"
+                        yield event
                         return
 
                     if event.get("token"):
@@ -253,12 +237,28 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
                         model_used = event.get("model") or model_used
                         task_type = event.get("task_type") or task_type
 
-                    yield f"data: {json.dumps(event)}\n\n"
+                    yield event
 
         except Exception as e:
             _log_failure(req, conversation_id, f"{type(e).__name__}: {e}", traceback.format_exc()[-1500:])
-            yield f"data: {json.dumps({'error': str(e), 'trace': traceback.format_exc()[:500]})}\n\n"
+            yield {"error": str(e), "trace": traceback.format_exc()[:500]}
             return
+
+
+@router.post("/stream")
+async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(default=None)):
+    """SSE streaming — thin wrapper around shared run_task_stream."""
+    check_conversation(req.conversation_id, req.runtime)
+    if req.runtime != "api" and x_asrar_client != "desktop-v1":
+        raise HTTPException(403, "Use the Asrār desktop client")
+
+    async def generator():
+        conversation_id = req.conversation_id or memory.create_conversation(
+            title=memory.auto_title(req.message)
+        )
+        async with aclosing(turn_events(req, conversation_id)) as events:
+            async for event in events:
+                yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(generator(), media_type="text/event-stream", headers={
         "Cache-Control": "no-cache", "X-Accel-Buffering": "no",

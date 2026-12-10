@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid
 
 from core import memory
-from core.preferences import load_preferences
+from core.preferences import load_preferences, task_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.codex_chat import session_for, save_session
 from core.kimi_bridge import bridge, spawn, ACPClient, KimiError
@@ -31,7 +31,7 @@ async def stream_chat(message, conversation_id, model=None, context_files=None):
                 raise KimiError("Finish or cancel the pending Kimi sign-in first")
             if not bridge.account():
                 raise KimiError("Sign in with Kimi in Accounts before sending a task")
-            settings = load_preferences()
+            settings = task_preferences()
             scope = bridge.scope()
         workspace = Path(settings.workspace)
         existing = session_for(conversation_id)

@@ -59,9 +59,8 @@ function Workspace() {
 
   // Shell state
   const activeId = slotState[activeKey]?.conversationId ?? null;
-  const runningIds = useMemo(() => new Set(Object.values(slotState).filter(state => state.busy && state.conversationId).map(state => state.conversationId)), [slotState]);
-  const waitingIds = useMemo(() => new Set(Object.values(slotState).filter(state => state.waiting && state.conversationId).map(state => state.conversationId)), [slotState]);
   const busy = !!slotState[activeKey]?.busy;
+
   const onSlotState = useCallback((key, state) => {
     setSlotState(old => {
       const previous = old[key];
@@ -120,6 +119,69 @@ function Workspace() {
     } catch (e) { setBackendOk(false); setError(e.message); }
   }, [refreshModels, refreshAccounts, fetchConversations]);
   useEffect(() => { load(); }, [load]);
+
+  // Routine runs work in their own chats in the background: show them in the
+  // sidebar, let an open chat follow along, and alert when one finishes or waits.
+  const [routineRuns, setRoutineRuns] = useState({}); // conversation_id -> status
+  const selectConversationRef = useRef(null);
+  const seenRuns = useRef(null); // ids of finished runs already reported
+  const knownActive = useRef({});
+  useEffect(() => {
+    if (!backendOk) return undefined;
+    let stopped = false;
+    const notify = (title, body, conversationId) => {
+      toast({ text: `${title}: ${body}`, icon: "alarm_fill" });
+      if (document.hasFocus() || typeof Notification === "undefined") return;
+      const show = () => {
+        const note = new Notification(title, { body });
+        note.onclick = () => { window.focus(); selectConversationRef.current?.(conversationId); };
+      };
+      if (Notification.permission === "granted") show();
+      else if (Notification.permission !== "denied") Notification.requestPermission().then(result => { if (result === "granted") show(); });
+    };
+    const LABELS = { done: "finished", incomplete: "finished, but incomplete", failed: "failed", timed_out: "hit its time limit", stopped: "was stopped" };
+    async function poll() {
+      try {
+        const data = await api("/routines/activity");
+        if (stopped) return;
+        const active = Object.fromEntries((data.active || []).map(run => [run.conversation_id, run]));
+        const finished = (data.recent || []).filter(run => LABELS[run.status]);
+        if (seenRuns.current === null) {
+          seenRuns.current = new Set(finished.map(run => run.id)); // don't replay old results at startup
+        } else {
+          for (const run of finished) {
+            if (seenRuns.current.has(run.id)) continue;
+            seenRuns.current.add(run.id);
+            notify(run.routine_name, LABELS[run.status], run.conversation_id);
+          }
+        }
+        let changed = false;
+        for (const [id, run] of Object.entries(active)) {
+          const before = knownActive.current[id];
+          if (!before) changed = true;
+          if (run.status === "needs_you" && before?.status !== "needs_you") notify(run.name, "waiting for your approval", id);
+        }
+        if (Object.keys(knownActive.current).some(id => !active[id])) changed = true;
+        knownActive.current = active;
+        if (changed) fetchConversations();
+        setRoutineRuns(old => {
+          const next = Object.fromEntries(Object.entries(active).map(([id, run]) => [id, run.status]));
+          return JSON.stringify(old) === JSON.stringify(next) ? old : next;
+        });
+      } catch { /* offline: the health check reports it */ }
+    }
+    poll();
+    const timer = setInterval(poll, 4000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [backendOk, toast, fetchConversations]);
+  const runningIds = useMemo(() => new Set([
+    ...Object.values(slotState).filter(state => state.busy && state.conversationId).map(state => state.conversationId),
+    ...Object.keys(routineRuns),
+  ]), [slotState, routineRuns]);
+  const waitingIds = useMemo(() => new Set([
+    ...Object.values(slotState).filter(state => state.waiting && state.conversationId).map(state => state.conversationId),
+    ...Object.entries(routineRuns).filter(([, status]) => status === "needs_you").map(([id]) => id),
+  ]), [slotState, routineRuns]);
 
   const backendRef = useRef(backendOk);
   backendRef.current = backendOk;
@@ -227,6 +289,7 @@ function Workspace() {
     const key = `slot-${++slotSeq.current}`;
     showSlot(key, { key, initialId: id });
   }, [slots, showSlot]);
+  selectConversationRef.current = selectConversation;
   const newChat = useCallback(() => {
     setMode("chat");
     const states = slotStateRef.current;
@@ -308,6 +371,7 @@ function Workspace() {
                 <Chat ref={instance => { if (instance) chatRefs.current[slot.key] = instance; else delete chatRefs.current[slot.key]; }}
                   slotKey={slot.key} initialId={slot.initialId} active={slot.key === activeKey && mode === "chat"}
                   onStateChange={onSlotState} onNewChat={newChat}
+                  backgroundRun={routineRuns[slotState[slot.key]?.conversationId ?? slot.initialId] || null}
                   preferences={preferences} runtime={runtime} agentName={agentName}
                   models={models} forceModel={forceModel} onForceModelChange={setForceModel} onModelsChanged={refreshModels}
                   connections={connections} catalogs={catalogs}
@@ -329,7 +393,7 @@ function Workspace() {
                 onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpaperStorageError={wallpaperStorageError}
                 models={models} refreshModels={refreshModels}
                 connections={connections} catalogs={catalogs} refreshAccount={refreshAccount} refreshAccounts={refreshAccounts}
-                onUseRuntime={switchRuntime} backendOk={backendOk} />
+                onUseRuntime={switchRuntime} backendOk={backendOk} onOpenChat={selectConversation} />
             </div>
           )}
           {error && (

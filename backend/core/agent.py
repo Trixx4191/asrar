@@ -85,7 +85,7 @@ browser, click through it with browser_action, read console and network errors, 
 screenshot. Never ask the user to check it manually. Load the browser-testing skill for the full routine.
 
 Your native tool menu is scoped to this task. Call discover_tools for additional categories:
-files, code, web, browser, git, system, packages, models, skills, mcp, planning, or all. Discover mcp to
+files, code, web, browser, automation, git, system, packages, models, skills, mcp, planning, or all. Discover mcp to
 connect configured Model Context Protocol servers and expose their tools. Discovery adds tools for
 later calls without executing them. Load a matching workflow skill with use_skill before applying
 it; use list_skills if no catalog was supplied.
@@ -423,6 +423,42 @@ TOOL_SCHEMAS: list[dict] = [
                     "port": {"type": "integer"},
                     "cwd": {"type": "string", "description": "Folder to run in, relative to the workspace"},
                     "search": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "manage_routine",
+            "description": (
+                "Routines are saved tasks Asrār runs by itself later: on a schedule, once at a set time, or when "
+                "another program calls their web trigger. Each run is a new chat the user can open. Use this when "
+                "the user asks for something recurring or later (\"every morning\", \"each hour\", \"tomorrow at 9\"). "
+                "Actions: list; create (name, prompt, and a schedule: every_minutes, or daily_at HH:MM with optional "
+                "days like 'weekdays' or 'mon,wed', or once_at ISO datetime; none means only on demand); update "
+                "(routine_id plus fields, enabled=false to pause); delete; run (start now); runs (recent results). "
+                "Write the prompt as complete instructions for an agent that has no access to this conversation. "
+                "Runs use workspace-write permissions unless permission_mode says otherwise; tell the user the schedule "
+                "you set."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "create", "update", "delete", "run", "runs"]},
+                    "routine_id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "prompt": {"type": "string"},
+                    "every_minutes": {"type": "integer"},
+                    "daily_at": {"type": "string", "description": "HH:MM, local time"},
+                    "days": {"type": "string", "description": "weekdays, weekends, or a list like mon,wed,fri"},
+                    "once_at": {"type": "string", "description": "ISO local date and time, e.g. 2026-12-24T09:00"},
+                    "workspace": {"type": "string", "description": "Folder the routine works in (default: the current workspace)"},
+                    "model": {"type": "string", "description": "Model key from list_models (default: auto-select)"},
+                    "permission_mode": {"type": "string", "enum": ["read-only", "ask", "workspace-write", "full-access"]},
+                    "max_minutes": {"type": "integer"},
+                    "enabled": {"type": "boolean"},
                 },
                 "required": ["action"],
             },
@@ -980,6 +1016,62 @@ def _sandbox_hint(text: str) -> str:
 TOOL_SCHEMAS.append(DISCOVERY_SCHEMA)
 
 
+def _routine_fields(args: dict) -> dict:
+    data = {key: args[key] for key in ("name", "prompt", "workspace", "permission_mode", "max_minutes", "enabled")
+            if args.get(key) is not None}
+    if args.get("every_minutes"):
+        data["trigger"] = {"kind": "interval", "minutes": args["every_minutes"]}
+    elif args.get("daily_at"):
+        data["trigger"] = {"kind": "daily", "time": args["daily_at"], "days": args.get("days")}
+    elif args.get("once_at"):
+        data["trigger"] = {"kind": "once", "at": args["once_at"]}
+    if args.get("model"):
+        data["models"] = {"force_model": args["model"]}
+    return data
+
+
+def _routine_line(item: dict) -> str:
+    state = "running" if item.get("active") else ("on" if item["enabled"] else "paused")
+    nxt = f", next {item['next_run_at'].replace('T', ' ')[:16]}" if item.get("next_run_at") and item["enabled"] else ""
+    return f"- {item['name']} [{item['id']}] — {item['schedule']} ({state}{nxt})"
+
+
+async def _manage_routine(args: dict) -> str:
+    from core import routines
+    action = args.get("action")
+    try:
+        if action == "list":
+            items = [routines.public(item) for item in routines.all_routines()]
+            return "\n".join(_routine_line(item) for item in items) or "No routines yet."
+        if action == "create":
+            data = _routine_fields(args)
+            data.setdefault("workspace", str(workspace.current()))
+            item = routines.public(routines.create(data))
+            return (f"Created routine {item['name']} [{item['id']}]: {item['schedule']}"
+                    + (f", first run {item['next_run_at'].replace('T', ' ')[:16]}" if item.get("next_run_at") else "")
+                    + f". Works in {item['workspace']} with {item['permission_mode']} permissions."
+                    + " The user can see and edit it under Settings › Routines.")
+        routine_id = args.get("routine_id") or ""
+        if not routines.get(routine_id):
+            return "Error: no routine with that id. Use action list to find it."
+        if action == "update":
+            item = routines.public(routines.update(routine_id, _routine_fields(args)))
+            return "Updated.\n" + _routine_line(item)
+        if action == "delete":
+            await routines.delete(routine_id)
+            return "Deleted the routine."
+        if action == "run":
+            state = await routines.start(routine_id, "manual")
+            return f"Started. The run is in chat {state['conversation_id']}."
+        if action == "runs":
+            rows = routines.runs(routine_id, 10)
+            return "\n".join(f"- {row['started_at'].replace('T', ' ')[:16]} {row['status']}: "
+                             f"{(row.get('summary') or row.get('error') or '')[:160]}" for row in rows) or "No runs yet."
+        return "Error: unknown action."
+    except routines.RoutineError as exc:
+        return f"Error: {exc}"
+
+
 async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = None) -> str:
     """Run the selected tool and return its result to the agent loop."""
     try:
@@ -1139,6 +1231,9 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
                 return dev_server.listing(key)
             except dev_server.DevServerError as exc:
                 return f"Error: {exc}"
+
+        elif name == "manage_routine":
+            return await _manage_routine(args)
 
         elif name == "fetch_page":
             r = await web.fetch_page(args["url"])

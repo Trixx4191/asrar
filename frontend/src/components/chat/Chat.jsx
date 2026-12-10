@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import Icon from "../Icon";
-import { Button } from "../ui/Controls";
+import { Button, Spinner } from "../ui/Controls";
 import { useConfirm } from "../ui/Sheet";
 import { useScrollState } from "../shell/Toolbar";
 import ChatToolbar from "./ChatToolbar";
@@ -51,6 +51,19 @@ function writeChatSettings(id, settings) {
   try { localStorage.setItem(chatSettingsKey(id), JSON.stringify(settings)); } catch { /* storage full: keep it in memory */ }
 }
 
+function mapMessages(messages) {
+  return (messages || []).map(m => ({
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    time: timeLabel(m.created_at),
+    model: m.model ? { display_name: m.model } : null,
+    taskType: m.task_type || null,
+    steer: m.role === "user" && m.task_type === "steer",
+    toolCalls: normalizeToolCalls(m.tool_calls),
+  }));
+}
+
 const Chat = forwardRef(function Chat({
   // The global runtime, preferences and model are only the defaults for new chats;
   // a chat that has started keeps its own connection and model.
@@ -60,6 +73,7 @@ const Chat = forwardRef(function Chat({
   onChangeSettings: changeGlobalSettings, onOpenSettings, onConnect: connectDefault, onUseApi,
   // Several chats stay mounted so a run keeps streaming while another chat is shown.
   slotKey, initialId = null, active = true, onStateChange, onNewChat,
+  backgroundRun = null, // status of a routine run working in this chat, if any
 }, ref) {
   const confirm = useConfirm();
   const [messages, setMessages] = useState([]);
@@ -137,6 +151,27 @@ const Chat = forwardRef(function Chat({
     onStateChange?.(slotKey, { conversationId, busy: loading, waiting: pendingApprovals.length > 0 });
   }, [slotKey, conversationId, loading, pendingApprovals.length, onStateChange]);
   useEffect(() => { if (initialId) loadConversation(initialId); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const watchingRun = !!backgroundRun && !!conversationId && !loading;
+  useEffect(() => {
+    if (!watchingRun) return undefined;
+    const id = conversationId;
+    let stopped = false;
+    async function refresh() {
+      try {
+        const data = await api(`/conversations/${id}`);
+        if (stopped || conversationIdRef.current !== id) return;
+        const fresh = mapMessages(data.conversation?.messages);
+        setMessages(old => (old.length === fresh.length && old[old.length - 1]?.content === fresh[fresh.length - 1]?.content ? old : fresh));
+        const pendingData = await api(`/connections/api/pending?conversation_id=${encodeURIComponent(id)}`).catch(() => ({}));
+        if (!stopped && conversationIdRef.current === id) {
+          setPendingApprovals((pendingData.pending || []).map(event => ({ ...event, runtime: "api" })));
+        }
+      } catch { /* the backend may be restarting */ }
+    }
+    refresh();
+    const timer = setInterval(refresh, 3000);
+    return () => { stopped = true; clearInterval(timer); refresh(); };
+  }, [watchingRun, conversationId, backgroundRun]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the message list clear of the floating composer, whatever its height.
   useLayoutEffect(() => {
@@ -160,16 +195,7 @@ const Chat = forwardRef(function Chat({
       if (!response.ok) return;
       const data = await response.json();
       const conversation = data.conversation;
-      const mapped = (conversation.messages || []).map(m => ({
-        id: m.id,
-        role: m.role,
-        content: m.content,
-        time: timeLabel(m.created_at),
-        model: m.model ? { display_name: m.model } : null,
-        taskType: m.task_type || null,
-        steer: m.role === "user" && m.task_type === "steer",
-        toolCalls: normalizeToolCalls(m.tool_calls),
-      }));
+      const mapped = mapMessages(conversation.messages);
       viewTransition(() => {
         setChatRuntime(conversation.runtime || "api");
         setChatSettings(readChatSettings(id));
@@ -661,7 +687,7 @@ const Chat = forwardRef(function Chat({
   const showActivity = preferences?.show_activity !== false;
   const noteMode = loading && turnRuntime.current === "api";
   const needsAccount = !!preferences && runtime !== "api" && !connection?.connected;
-  const placeholder = loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
+  const placeholder = backgroundRun && !loading ? "A routine is working in this chat…" : loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
       : planMode && runtime === "api" ? "Describe what to plan. Nothing will be changed…" : `Message ${agentName}…`;
   const hint = loading
     ? (noteMode ? `Notes reach ${agentName} between steps · Stop ends the run` : "Working… · Stop ends the run")
@@ -709,6 +735,14 @@ const Chat = forwardRef(function Chat({
               <Button size="sm" onClick={() => onUseApi?.()}>Use API models</Button>
             </div>
           )}
+          {backgroundRun && !loading && (
+            <div className="banner info" role="status">
+              {backgroundRun === "needs_you" ? <Icon name="hand_raised_fill" /> : <Spinner label="Running" />}
+              <span className="banner-text">{backgroundRun === "needs_you"
+                ? "This routine run is waiting for your approval."
+                : "A routine is running in this chat. Its steps appear here as it works."}</span>
+            </div>
+          )}
           {notice && (
             <div className="banner info" role="status">
               <Icon name="info_circle_fill" />
@@ -730,7 +764,7 @@ const Chat = forwardRef(function Chat({
           )}
           <Composer ref={composerRef} value={input} onChange={setInput} onKeyDown={onKey}
             onSend={() => send()} onStop={stop} onNote={() => send()} loading={loading} noteMode={noteMode}
-            canSend={!!input.trim() && !!preferences}
+            canSend={!!input.trim() && !!preferences && !backgroundRun}
             placeholder={placeholder} label={`Message ${agentName}`}
             planAvailable={runtime === "api"} planMode={planMode} onTogglePlan={() => setPlanMode(value => !value)} planDisabled={loading}
             attachAvailable={runtime !== "api"} onAttach={addContext} attachDisabled={loading || contextFiles.length >= 8}

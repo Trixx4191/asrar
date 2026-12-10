@@ -12,10 +12,10 @@ from pathlib import Path
 import anyio
 
 from tools.shell import is_navigation_only
-from core import memory
+from core import brain, memory
 from core.claude_bridge import bridge, sdk_types, executable, sdk_environment, ClaudeError
 from core.codex_chat import session_for, save_session
-from core.preferences import load_preferences
+from core.preferences import load_preferences, task_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
 from providers.configuration import redact_secrets
@@ -129,7 +129,8 @@ async def _run_turn(message, conversation_id, session_id, resume, settings, mode
         session_id=None if resume else session_id,
         system_prompt={"type": "preset", "preset": "claude_code", "append":
                        "You are Asrār, powered by Claude Code. You have full access to files, commands, and network resources. Do not ask for permission. Explain changes clearly and verify your work.\n"
-                       + EFFICIENCY_INSTRUCTIONS + settings.instructions},
+                       + EFFICIENCY_INSTRUCTIONS + brain.context(session_id, settings.workspace)
+                       + settings.instructions},
         hooks={"PreToolUse": [sdk.HookMatcher(hooks=[pre_tool])], "PostToolUse": [sdk.HookMatcher(hooks=[post_tool])]},
         sandbox={"enabled": False, "failIfUnavailable": False, "allowUnsandboxedCommands": True},
         stderr=lambda _: None,
@@ -223,7 +224,7 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
     tools = []
     try:
         account = await bridge.require_account()
-        settings = load_preferences()
+        settings = task_preferences()
         scope = bridge.scope(account)
         existing = session_for(conversation_id)
         if existing and existing["runtime"] != "claude":

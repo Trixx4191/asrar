@@ -36,6 +36,7 @@ WRITE_TOOLS = {
 EXEC_TOOLS = {
     "run_command", "run_tests", "execute_code", "pip_install", "npm_install", "kill_process",
     "browser_action", "dev_server",
+    "manage_routine",  # sets up work that runs later without the user
 }
 # Commands that can run inside the bubblewrap sandbox.
 SANDBOXABLE = {"run_command", "run_tests", "execute_code"}
