@@ -250,15 +250,19 @@ async def openai_stream(
 
     if not completed and not finish_reason:
         stream_error = stream_error or "Provider error: stream ended before completion"
-    if finish_reason == "length":
-        # A complete, valid native tool call can still be executed and the
-        # agent can finish in the next round. Never accept truncated JSON;
-        # it has already failed parsing above.
-        stream_error = "Provider error: completion stopped with length"
-    elif finish_reason == "content_filter":
+    if finish_reason == "content_filter":
         stream_error = "Provider error: completion stopped with content_filter"
     if not text.strip() and not tool_calls:
-        stream_error = stream_error or "Provider error: empty response"
+        # No usable output. A "length" finish with nothing produced means the
+        # output-token ceiling was hit before any content; report it. When there
+        # IS text or a complete tool call, a "length" finish is kept as success
+        # (finish_reason below) so the agent can run the tool call or continue
+        # the truncated reply instead of discarding the whole turn. Truncated
+        # tool-call JSON has already failed parsing above and stays an error.
+        stream_error = stream_error or (
+            "Provider error: completion stopped with length"
+            if finish_reason == "length" else "Provider error: empty response"
+        )
 
     yield {
         "type": "done",

@@ -1509,6 +1509,27 @@ def _max_turn_resumes() -> int:
         return DEFAULT_MAX_TURN_RESUMES
 
 
+# A reply can hit the model's output-token ceiling ("length"/"max_tokens")
+# mid-answer. Rather than discard the turn, keep what was produced and ask the
+# model to continue from exactly where it stopped, up to this many times.
+DEFAULT_MAX_TURN_CONTINUES = 4
+
+
+def _max_turn_continues() -> int:
+    raw = setting("ASRAR_MAX_LENGTH_CONTINUES", "").strip()
+    try:
+        return max(0, int(raw)) if raw else DEFAULT_MAX_TURN_CONTINUES
+    except ValueError:
+        return DEFAULT_MAX_TURN_CONTINUES
+
+
+CONTINUE_TRUNCATED = (
+    "Your previous message was cut off because it reached the output-length "
+    "limit. Continue it from exactly where it stopped. Do not repeat anything "
+    "you already wrote, and do not add any preamble such as \"continuing\"."
+)
+
+
 def _max_tool_rounds() -> int:
     """Safety cap on model/tool rounds in one task; 0 removes it.
 
@@ -2541,12 +2562,21 @@ async def _agent_events(
         attempt_text = ""
         attempt_failed = False
         attempt_incomplete = False
+        soft_stop = False  # ran out of room (tool-round cap / reply-length budget) → safe to auto-continue
         last_error_raw = ""  # the provider's own error text (no model-name prefix), for resume classification
         turn_resumes = 0
         max_turn_resumes = _max_turn_resumes()
+        turn_continues = 0  # times a length-truncated reply was auto-continued
+        max_turn_continues = _max_turn_continues()
+        continued_prefix = ""  # earlier segments of a reply that was continued
+        continue_scaffold: list[dict] = []  # the assistant/continue pairs to drop before saving
         turn_input_tokens = 0
         turn_cache_read = 0  # prompt-cache hits this turn, so caching is visible in the log
         progress = ToolProgressGuard()
+        if conversation_id and options.user_message_id and not options.subagent:
+            # Mark the turn in flight. If the app crashes or is quit now, this row
+            # survives as "running", so the turn can be resumed on reopen.
+            memory.set_turn_status(conversation_id, options.user_message_id, "running")
 
         yield {
             "meta": True,
@@ -2582,6 +2612,7 @@ async def _agent_events(
 
             text = ""
             tool_calls: list[dict] = []
+            round_finish_reason: str | None = None
             choice = _tool_choice_kwargs(
                 decision.task_type, iteration,
                 explicit_intent=getattr(decision, "explicit_intent", False),
@@ -2636,6 +2667,7 @@ async def _agent_events(
                                         break
                                     text = response.content or text
                                     tool_calls = list(response.tool_calls or [])
+                                    round_finish_reason = getattr(response, "finish_reason", None)
                                     turn_input_tokens += getattr(response, "input_tokens", 0) or 0
                                     turn_cache_read += getattr(response, "cache_read_tokens", 0) or 0
                 else:
@@ -2694,6 +2726,25 @@ async def _agent_events(
                 break
 
             if not tool_calls:
+                if (round_finish_reason in ("length", "max_tokens") and (text or "").strip()
+                        and turn_continues < max_turn_continues
+                        and (not max_rounds or iteration < max_rounds - 1)):
+                    # The reply hit the output-token ceiling. The tokens already
+                    # streamed to the user; keep them and ask the model to finish
+                    # from where it stopped instead of discarding the whole turn.
+                    turn_continues += 1
+                    _log({"turn_continue": True, "model": model["display_name"],
+                          "attempt": turn_continues, "chars": len(text)})
+                    continued_prefix += text
+                    partial_msg = {"role": "assistant", "content": text}
+                    continue_msg = {"role": "user", "content": CONTINUE_TRUNCATED}
+                    messages.append(partial_msg)
+                    messages.append(continue_msg)
+                    continue_scaffold += (partial_msg, continue_msg)
+                    yield {"notice": f"{model['display_name']} reached its reply-length limit; "
+                                     f"continuing where it stopped (part {turn_continues + 1})…",
+                           "continue": {"attempt": turn_continues, "max": max_turn_continues}}
+                    continue
                 if conversation_id and (not max_rounds or iteration < max_rounds - 1):
                     verification = memory.get_verification_state(conversation_id)
                     if verification["dirty"] and not verification["nudged"] and not options.plan_mode:
@@ -2732,7 +2783,11 @@ async def _agent_events(
                         messages.append({"role": "user", "content": f"{stop_event} hook feedback:\n{stop_hook.reason}"})
                         yield {"notice": f"A {stop_event} hook asked the agent to keep going."}
                         continue
-                attempt_text = text or ""
+                attempt_text = continued_prefix + (text or "")
+                if round_finish_reason in ("length", "max_tokens"):
+                    # Still truncated after spending the continue budget.
+                    attempt_incomplete = True
+                    soft_stop = True  # ran out of reply-length room — resuming continues cleanly
                 break
 
             messages.append(_assistant_message(text, tool_calls))
@@ -2889,6 +2944,11 @@ async def _agent_events(
                     yield {"plan": state.latest_plan}
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "name": tc["name"], "content": result})
 
+            # Checkpoint the turn after every tool round. The work (tool calls and
+            # their results) is now in `messages`; persisting it here means a crash
+            # or quit mid-task leaves it on disk to resume from, not lost.
+            _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
+
             if halt_reason:
                 attempt_text = f"⛔ {halt_reason}"
                 attempt_incomplete = True
@@ -2902,6 +2962,7 @@ async def _agent_events(
         else:
             attempt_text = _round_limit_response(max_rounds)
             attempt_incomplete = True
+            soft_stop = True  # hit the tool-round cap — resuming continues cleanly
 
         if attempt_failed:
             _log({"attempt_failed": True, "model": model["display_name"], "error": str(last_error)[:1000],
@@ -2916,6 +2977,9 @@ async def _agent_events(
                     "checkpoint": checkpoint.id if checkpoint else None,
                 }
                 _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
+                if conversation_id and options.user_message_id:
+                    memory.set_turn_status(conversation_id, options.user_message_id,
+                                           "incomplete_failure", str(last_error)[:200])
                 return
             continue
 
@@ -2931,8 +2995,20 @@ async def _agent_events(
             decision.reason += f" Fallbacked to '{model['display_name']}' after an earlier model failed."
         decision.selected_model = model
         decision.selected_model_key = model_key
+        if continue_scaffold:
+            # The reply was continued across several calls. Drop the per-segment
+            # assistant/continue pairs and store one assistant message with the
+            # whole reply, so history and the saved turn read as a single answer.
+            scaffold_ids = {id(m) for m in continue_scaffold}
+            messages[:] = [m for m in messages if id(m) not in scaffold_ids]
         messages.append({"role": "assistant", "content": attempt_text})
         _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
+        if conversation_id and options.user_message_id and not options.subagent:
+            # A soft stop (ran out of room) can be auto-continued; a finished turn
+            # is complete. Anything else keeps whatever it already was (failure).
+            memory.set_turn_status(conversation_id, options.user_message_id,
+                                   "incomplete_soft" if soft_stop else "complete",
+                                   "reached a length limit" if soft_stop else "")
         if conversation_id:
             supervisor.after_response(conversation_id, model_key, model, decision.task_type,
                                       attempt_text, attempt_tool_calls)
@@ -2976,7 +3052,13 @@ async def _agent_events(
 DEFAULT_MAX_OUTPUT_TOKENS = 4096
 # Claude's thinking shares max_tokens with the reply, and the provider streams
 # every request (no HTTP timeout risk) and clamps to each model's own limit.
-PROVIDER_OUTPUT_TOKENS = {"anthropic": 32000, "google": 16000, "openai": 16000}
+PROVIDER_OUTPUT_TOKENS = {
+    "anthropic": 32000, "google": 16000, "openai": 16000,
+    # Hosted OpenAI-compatible routers (OpenRouter, Groq, …) otherwise fall to
+    # the 4096 default and cut long replies off mid-answer. Give them more room;
+    # a reply that still overruns is auto-continued (see _max_turn_continues).
+    "openai_compatible": 8192, "openrouter": 8192, "groq": 8192,
+}
 
 
 def _max_output_tokens(model: dict) -> int:

@@ -27,6 +27,7 @@ Public API:
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -38,6 +39,8 @@ ROOT = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 
 from providers.base import Message
+
+logger = logging.getLogger(__name__)
 
 DB_PATH = ROOT / "data" / "asrar.db"
 
@@ -178,6 +181,22 @@ def init_db() -> None:
             )
         """)
         c.execute("CREATE INDEX IF NOT EXISTS idx_transcript_conv ON transcript(conversation_id, user_message_id, seq)")
+
+        # Resumability of the most recent turn. Written as a turn runs so that a
+        # crash, quit, or hit limit leaves a record to resume from. status:
+        # "running" (in flight — a crash leaves it here), "complete",
+        # "incomplete_soft" (ran out of room: tool-round cap or reply-length
+        # budget — safe to auto-continue), "incomplete_failure" (the model or
+        # connection failed after doing work — resume on the user's say-so).
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS turn_status (
+                conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+                user_message_id INTEGER NOT NULL,
+                status          TEXT NOT NULL,
+                reason          TEXT,
+                updated_at      TEXT NOT NULL
+            )
+        """)
 
         # Per-conversation settings: the model pinned for automatic routing.
         c.execute("""
@@ -735,6 +754,56 @@ def save_transcript(conversation_id: str, user_message_id: int, messages: list[d
             "INSERT INTO transcript (conversation_id, user_message_id, seq, message, created_at) VALUES (?, ?, ?, ?, ?)",
             rows,
         )
+
+
+# Statuses that mean the most recent turn stopped before it was done.
+RESUMABLE_STATUSES = ("running", "incomplete_soft", "incomplete_failure")
+# Soft stops are safe to continue automatically; everything else waits for a tap.
+SOFT_RESUME_STATUS = "incomplete_soft"
+
+
+def set_turn_status(conversation_id: str, user_message_id: int, status: str, reason: str = "") -> None:
+    """Record how the latest turn is doing, so it can be resumed after a crash,
+    a quit, or a hit limit. One row per conversation (the latest turn wins)."""
+    if not conversation_id or not user_message_id:
+        return
+    try:
+        with _conn() as c:
+            c.execute(
+                "INSERT INTO turn_status (conversation_id, user_message_id, status, reason, updated_at) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET "
+                "user_message_id=excluded.user_message_id, status=excluded.status, "
+                "reason=excluded.reason, updated_at=excluded.updated_at",
+                (conversation_id, user_message_id, status, reason or "", _now()),
+            )
+    except sqlite3.Error:
+        logger.warning("could not record turn status", exc_info=True)
+
+
+def get_turn_status(conversation_id: str) -> dict | None:
+    """The latest turn's status, or None if nothing is recorded."""
+    try:
+        with _conn() as c:
+            row = c.execute(
+                "SELECT user_message_id, status, reason FROM turn_status WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    if not row:
+        return None
+    return {"user_message_id": row["user_message_id"], "status": row["status"], "reason": row["reason"] or ""}
+
+
+def get_resumable(conversation_id: str) -> dict | None:
+    """The latest turn when it is unfinished and worth resuming, else None.
+
+    Returns ``{"user_message_id", "status", "reason", "soft"}`` where ``soft`` is
+    True for a stop that is safe to continue automatically (ran out of room)."""
+    status = get_turn_status(conversation_id)
+    if not status or status["status"] not in RESUMABLE_STATUSES:
+        return None
+    return {**status, "soft": status["status"] == SOFT_RESUME_STATUS}
 
 
 def get_history(conversation_id: str) -> list[dict]:

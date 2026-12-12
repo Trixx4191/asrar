@@ -219,7 +219,7 @@
         "status": "ready",
         "ready": true,
         "message": "Authentication, model completion, and streamed tool-result round trip passed",
-        "tested_at": "2026-12-10T02:50:24.636993"
+        "tested_at": "2026-12-12T17:15:37.725243"
       },
       "small_model": true,
       "reasoning_effort": "max"
@@ -258,6 +258,25 @@
       "api_key_env": "OPENROUTER_API_KEY",
       "enabled": true,
       "added_at": "2026-12-10T11:53:23.014985",
+      "validation": {
+        "status": "untested"
+      }
+    },
+    "openrouter-openrouter-free": {
+      "id": "openrouter/free",
+      "provider": "openrouter",
+      "display_name": "Free Models Router",
+      "strengths": [
+        "general"
+      ],
+      "context_window": 200000,
+      "api_base": "https://openrouter.ai/api/v1",
+      "free": true,
+      "priority": 2,
+      "protocol": "openai_compatible",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "enabled": true,
+      "added_at": "2026-12-10T16:09:45.158991",
       "validation": {
         "status": "untested"
       }
@@ -313,7 +332,8 @@
       "gemini-flash",
       "openai-gpt-4.1",
       "remote-qwen",
-      "openrouter-liquid-lfm-3-1.7b-free"
+      "openrouter-liquid-lfm-3-1.7b-free",
+      "openrouter-openrouter-free"
     ]
   }
 }

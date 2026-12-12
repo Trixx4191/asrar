@@ -118,6 +118,7 @@ function createWindow() {
     width: 1440, height: 920, minWidth: 760, minHeight: 600,
     frame: false, titleBarStyle: "hidden", transparent: true,
     backgroundColor: "#00000000", roundedCorners: true,
+    icon: path.join(__dirname, "icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
