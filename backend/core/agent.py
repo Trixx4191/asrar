@@ -1786,7 +1786,7 @@ CLAUDE_TOOL_EQUIVALENTS = {
     "Write": {"write_file", "create_project"},
     "Edit": {"edit_file", "apply_patch"}, "MultiEdit": {"multi_edit", "apply_patch"}, "NotebookEdit": {"edit_file"},
     "Glob": {"find_files"}, "Grep": {"search_code", "semantic_search"}, "LS": {"list_dir"},
-    "WebFetch": {"fetch_page", "download_url"}, "WebSearch": {"web_search"},
+    "WebFetch": {"fetch_page", "download_url"}, "WebSearch": {"web_search", "search_dark_web"},
     "TodoWrite": {"update_plan"}, "Task": {"spawn_agent"}, "Agent": {"spawn_agent"},
     "Skill": {"use_skill", "list_skills"}, "SlashCommand": {"use_skill", "list_skills"},
 }

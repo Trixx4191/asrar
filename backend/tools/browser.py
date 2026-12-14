@@ -115,9 +115,19 @@ class BrowserManager:
         if self._playwright is None:
             self._playwright = await async_playwright().start()
         args = ["--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage"]
+        launch_kwargs = {}
+        # Route the whole browser through Tor when the user asked for it, so .onion
+        # sites load and clearnet browsing is anonymised. (Chromium does remote DNS
+        # over SOCKS5, so hidden services resolve.)
+        try:
+            from core import tor
+            if tor.route_all():
+                launch_kwargs["proxy"] = {"server": tor.proxy_url()}
+        except Exception:
+            pass
         try:
             self._browser = await self._playwright.chromium.launch(
-                executable_path=chromium_path(), headless=not self.headed, args=args)
+                executable_path=chromium_path(), headless=not self.headed, args=args, **launch_kwargs)
         except Exception as exc:
             raise BrowserError(
                 "Could not start a browser. Install Chromium or Chrome, or run "

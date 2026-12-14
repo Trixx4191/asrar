@@ -137,27 +137,81 @@ def _extract_onions(html: str, exclude: set[str] | None = None) -> list[SearchRe
     return results
 
 
+# JavaScript that reads Ahmia's rendered results. Each hit links through an
+# internal /search/redirect?...&redirect_url=<real onion> wrapper, so the true
+# address lives in that query param, with the title as the link text.
+_AHMIA_EXTRACT_JS = r"""() => {
+  const out = []; const seen = new Set();
+  for (const a of document.querySelectorAll('a[href*="redirect_url="]')) {
+    let u;
+    try { u = decodeURIComponent((a.href.match(/redirect_url=([^&]+)/) || [])[1] || ''); }
+    catch (e) { continue; }
+    if (!u || !/\.onion/.test(u)) continue;
+    const host = u.replace(/^https?:\/\//, '').split('/')[0];
+    if (seen.has(host)) continue; seen.add(host);
+    const box = a.closest('li,article') || a.parentElement;
+    const p = box && box.querySelector('p');
+    out.push({
+      title: (a.innerText || '').trim().slice(0, 120),
+      url: u,
+      snippet: (p ? p.innerText : '').trim().slice(0, 300),
+    });
+  }
+  return out;
+}"""
+
+
 async def search_onion(query: str, max_results: int = 8) -> WebToolResult:
     """Search Tor hidden services via Ahmia (which excludes abuse material from
-    its index). The search runs over Tor; results are .onion links to fetch."""
+    its index). Ahmia's results render with JavaScript and the search form carries
+    an anti-scrape token, so this drives a headless browser over Tor rather than a
+    plain HTTP request. Results are .onion links to open with fetch_page."""
     proxy = tor.proxy_url()
     if not tor.available(proxy):
         return WebToolResult(success=False, error=tor.unreachable_message(proxy))
-    url = f"http://{tor.AHMIA_ONION}/search/"
-    try:
-        async with httpx.AsyncClient(timeout=60, follow_redirects=True, proxy=proxy) as client:
-            r = await client.get(url, params={"q": query},
-                                 headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/120.0"})
-            r.raise_for_status()
-            html = r.text
-    except Exception as e:
-        return WebToolResult(success=False, error=f"Dark-web search failed over Tor: {e}")
 
-    results = _extract_onions(html, exclude={tor.AHMIA_ONION.split(".")[0]})
+    from tools import browser as _browser
+    ok, msg = _browser.available()
+    if not ok:
+        return WebToolResult(success=False, error=f"Dark-web search needs the browser: {msg}")
+
+    pw = br = None
+    try:
+        from playwright.async_api import async_playwright
+        pw = await async_playwright().start()
+        br = await pw.chromium.launch(
+            headless=True, executable_path=_browser.chromium_path(),
+            proxy={"server": proxy},
+            args=["--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage"],
+        )
+        page = await br.new_page()
+        await page.goto(f"http://{tor.AHMIA_ONION}/", wait_until="domcontentloaded", timeout=90000)
+        await page.fill("input[name=q]", query)
+        await page.press("input[name=q]", "Enter")
+        try:
+            await page.wait_for_selector('a[href*="redirect_url="]', timeout=45000)
+        except Exception:
+            pass  # fall through to whatever rendered
+        await page.wait_for_timeout(1500)
+        rows = await page.evaluate(_AHMIA_EXTRACT_JS)
+        html = await page.content()
+    except Exception as e:
+        return WebToolResult(success=False, error=f"Dark-web search failed over Tor: {str(e).splitlines()[0][:200]}")
+    finally:
+        try:
+            if br:
+                await br.close()
+            if pw:
+                await pw.stop()
+        except Exception:
+            pass
+
+    results = [SearchResult(title=r["title"] or "(untitled)", url=r["url"], snippet=r.get("snippet", ""))
+               for r in (rows or []) if r.get("url")]
+    if not results:  # fallback: scrape onion links straight out of the HTML
+        results = _extract_onions(html, exclude={tor.AHMIA_ONION.split(".")[0]})
     if not results:
-        return WebToolResult(success=False, error=(
-            "No hidden services found (the index may be JS-only right now). "
-            "Try the browser tool over Tor for a JS-rendered search."))
+        return WebToolResult(success=False, error="No hidden services found for that query.")
     return WebToolResult(success=True, results=results[:max_results])
 
 
