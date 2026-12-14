@@ -7,7 +7,7 @@ import { BrandMark } from "../ui/Brand";
 import { modelBrand, providerName } from "../../brands";
 import DiffView, { diffFiles } from "./DiffView";
 import { screenshotPaths, toolArgument, toolInfo, toolSummary } from "./tools";
-import { api } from "../../api";
+import { api, API } from "../../api";
 import { permissionMode } from "../../permissions";
 
 const compact = value => {
@@ -148,6 +148,36 @@ function FileChange({ file, defaultOpen }) {
   </>;
 }
 
+function attachmentSize(n) {
+  if (n == null) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = n, i = 0;
+  while (value >= 1024 && i < units.length - 1) { value /= 1024; i += 1; }
+  return i === 0 ? `${value} B` : `${value.toFixed(1)} ${units[i]}`;
+}
+
+// Files Asrār sent the user: a download card per file (zips get a box icon).
+function Attachments({ items }) {
+  return (
+    <div className="attachments">
+      {items.map(file => {
+        const zip = /\.zip$/i.test(file.name || "");
+        return (
+          <a key={file.id} className="attachment" href={`${API}${file.url}`} download={file.name}
+            target="_blank" rel="noreferrer">
+            <Tile icon={zip ? "archivebox_fill" : "doc_fill"} color={zip ? "var(--purple)" : "var(--blue)"} />
+            <span className="attachment-info">
+              <span className="attachment-name" title={file.name}>{file.name}</span>
+              <span className="attachment-size">{attachmentSize(file.size)}</span>
+            </span>
+            <Icon name="arrow_down_circle_fill" className="attachment-dl" />
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
 function Changes({ diffs }) {
   const files = diffFiles(diffs);
   if (!files.length) return null;
@@ -256,6 +286,7 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
       )}
       {waitingForText && <div className="typing" aria-label="Working"><i /><i /><i /></div>}
       {!!msg.content && <Markdown text={msg.content} className={streaming ? "streaming" : ""} />}
+      {msg.attachments?.length > 0 && <Attachments items={msg.attachments} />}
       {msg.notice && <div className="banner info msg-notice" role="status"><Icon name="info_circle_fill" /><span className="banner-text">{msg.notice}</span></div>}
       {onImplementPlan && msg.planMode && !streaming && msg.content && (
         <div className="plan-actions">

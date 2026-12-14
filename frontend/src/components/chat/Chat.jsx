@@ -515,6 +515,10 @@ const Chat = forwardRef(function Chat({
             // A write or edit changed an existing file: show exactly what changed.
             updateAssistant(m => ({ ...m, diffs: [...(m.diffs || []), { path: chunk.path, diff: chunk.unified_diff }] }));
 
+          } else if (chunk.attachment) {
+            // A file Asrār is sending the user: show a download card.
+            updateAssistant(m => ({ ...m, attachments: [...(m.attachments || []), chunk.attachment] }));
+
           } else if (chunk.nudge) {
             // The agent left code unverified and is going back to check its work.
             updateAssistant(m => ({ ...m, nudging: true, nudgeFiles: chunk.files || [] }));

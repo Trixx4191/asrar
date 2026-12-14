@@ -41,6 +41,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from core.classifier import classify_task
 from core.router import route, route_async, load_registry
 from core import supervisor, memory, hooks, orchestrator, skills as skill_catalog
+from core import delivery
 from core import context as context_mgr
 from core import runtime as runtime_mgr
 from core.tool_catalog import DISCOVERY_SCHEMA
@@ -301,7 +302,7 @@ TOOL_SCHEMAS: list[dict] = [
         "type": "function",
         "function": {
             "name": "download_url",
-            "description": "Download a file from a URL and save it locally.",
+            "description": "Download a file from a URL and save it locally. Works on clearnet and .onion (routed over Tor).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -310,6 +311,29 @@ TOOL_SCHEMAS: list[dict] = [
                     "overwrite": {"type": "boolean", "description": "Overwrite if exists (default false)"},
                 },
                 "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_file",
+            "description": (
+                "Send a file to the user as a download in the chat. Use this whenever the user asks you to "
+                "send, deliver, give, or share a file, folder, or zip — for example after downloading "
+                "something from a site, creating a file, or gathering several files. Pass one path or several; "
+                "a folder, multiple paths, or a zip_name produces a .zip automatically. Paths may be absolute "
+                "or relative to the workspace."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "paths": {"type": "array", "items": {"type": "string"},
+                              "description": "File or folder path(s) to send. One file is sent as-is; a folder or multiple paths are zipped."},
+                    "path": {"type": "string", "description": "A single path to send (alternative to paths)."},
+                    "zip_name": {"type": "string", "description": "Name for the .zip when bundling (optional; forces zipping)."},
+                    "name": {"type": "string", "description": "Rename the delivered file as the user sees it (optional)."},
+                },
             },
         },
     },
@@ -1220,6 +1244,15 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             )
             return r.content if r.success else f"Error: {r.error}"
 
+        elif name == "send_file":
+            r = await asyncio.to_thread(
+                files.send_file,
+                path=args.get("path"), paths=args.get("paths"),
+                name=args.get("name"), zip_name=args.get("zip_name"),
+                workspace=str(workspace.current()),
+            )
+            return r.content if r.success else f"Error: {r.error}"
+
         elif name == "web_search":
             return await web.search_and_summarize(args["query"])
 
@@ -1782,7 +1815,7 @@ CLAUDE_TOOL_EQUIVALENTS = {
     "Bash": {"run_command", "run_tests", "execute_code", "git_status", "git_diff", "git_log", "git_commit",
              "pip_install", "npm_install", "list_processes", "inspect_process", "kill_process"},
     "BashOutput": {"list_processes", "inspect_process"}, "KillShell": {"kill_process"}, "KillBash": {"kill_process"},
-    "Read": {"read_file"}, "NotebookRead": {"read_file"},
+    "Read": {"read_file", "send_file"}, "NotebookRead": {"read_file"},
     "Write": {"write_file", "create_project"},
     "Edit": {"edit_file", "apply_patch"}, "MultiEdit": {"multi_edit", "apply_patch"}, "NotebookEdit": {"edit_file"},
     "Glob": {"find_files"}, "Grep": {"search_code", "semantic_search"}, "LS": {"list_dir"},
@@ -2903,6 +2936,7 @@ async def _agent_events(
                                           "workspace": checkpoint.workspace, "created_at": checkpoint.created_at}}
 
             diffs_by_index: dict[int, list[dict]] = {}
+            attachments_by_index: dict[int, list[dict]] = {}
 
             async def _run_one(name, args, index):
                 verdict = verdicts.get(index) or permissions.Decision("allow")
@@ -2920,6 +2954,9 @@ async def _agent_events(
                 found = get_last_diffs()
                 if found:
                     diffs_by_index[index] = found
+                offered = delivery.take_offered()
+                if offered:
+                    attachments_by_index[index] = offered
                 return result
 
             tool_results = list(await orchestrator.run_tool_calls(tool_calls, _run_one, parallel_safe=_parallel_safe))
@@ -2966,6 +3003,8 @@ async def _agent_events(
                 yield {"tool_result": tc["name"], "tool_call_id": tc["id"], "preview": result[:300], "success": tool_success}
                 for diff in diffs_by_index.get(index, []):
                     yield {"diff": True, "path": workspace.display(diff["path"]), "unified_diff": diff["diff"]}
+                for item in attachments_by_index.get(index, []):
+                    yield {"attachment": item}
                 if tc["name"] == "update_plan" and state is not None and getattr(state, "latest_plan", None) is not None:
                     yield {"plan": state.latest_plan}
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "name": tc["name"], "content": result})

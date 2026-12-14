@@ -7,9 +7,12 @@ Supports .txt, .md, .py, .json, .csv, .docx, .pdf
 import os
 import json
 import difflib
+import zipfile
 from pathlib import Path
 from dataclasses import dataclass
 from urllib.parse import urlparse
+
+from core import delivery, tor
 
 
 @dataclass
@@ -289,8 +292,15 @@ def download_url(url: str, path: str | None = None, overwrite: bool = False) -> 
             return FileResult(success=False, error=f"File exists. Pass overwrite=True to replace: {path}")
 
         p.parent.mkdir(parents=True, exist_ok=True)
-        with httpx.Client(timeout=30, follow_redirects=True) as client:
-            resp = client.get(url)
+        # Route .onion (and everything, if the user turned that on) through Tor.
+        proxy = tor.proxy_for(url)
+        if proxy and not tor.available(proxy):
+            return FileResult(success=False, error=tor.unreachable_message(proxy))
+        client_kwargs = {"timeout": 120 if proxy else 30, "follow_redirects": True}
+        if proxy:
+            client_kwargs["proxy"] = proxy
+        with httpx.Client(**client_kwargs) as client:
+            resp = client.get(url, headers={"User-Agent": "Asrar-Agent/0.1"})
             resp.raise_for_status()
             p.write_bytes(resp.content)
 
@@ -302,6 +312,77 @@ def download_url(url: str, path: str | None = None, overwrite: bool = False) -> 
         return FileResult(success=True, path=str(p), content=f"Downloaded {size} bytes to {p}")
     except Exception as e:
         return FileResult(success=False, error=f"Download failed: {str(e)}")
+
+
+def _human_size(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{int(n)} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def _zip_paths(sources: list[Path], zip_name: str) -> Path:
+    """Zip one or more files/directories into data/tool-output/<zip_name>."""
+    out_dir = Path(__file__).resolve().parents[1].parent / "data" / "tool-output"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if not zip_name.endswith(".zip"):
+        zip_name += ".zip"
+    target = out_dir / Path(zip_name).name
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+        for src in sources:
+            if src.is_dir():
+                base = src.parent
+                for item in src.rglob("*"):
+                    if item.is_file():
+                        zf.write(item, item.relative_to(base))
+            else:
+                zf.write(src, src.name)
+    return target
+
+
+def send_file(path: str | list[str] | None = None, paths: list[str] | None = None,
+              name: str | None = None, zip_name: str | None = None,
+              workspace: str | None = None) -> FileResult:
+    """Offer a file (or several, zipped) to the user as a download in the chat.
+
+    Accepts one path or a list; a directory, multiple items, or a given zip_name
+    produces a .zip. Paths may be absolute or relative to the workspace."""
+    raw = []
+    if isinstance(path, list):
+        raw += path
+    elif path:
+        raw.append(path)
+    raw += list(paths or [])
+    if not raw:
+        return FileResult(success=False, error="Nothing to send: give a file path.")
+
+    base = Path(workspace).expanduser().resolve() if workspace else Path.cwd()
+    resolved: list[Path] = []
+    for item in raw:
+        p = Path(item).expanduser()
+        if not p.is_absolute():
+            p = base / p
+        p = p.resolve()
+        if not p.exists():
+            return FileResult(success=False, error=f"Not found: {item}")
+        resolved.append(p)
+
+    try:
+        make_zip = bool(zip_name) or len(resolved) > 1 or any(p.is_dir() for p in resolved)
+        if make_zip:
+            default_name = (zip_name or (resolved[0].stem if len(resolved) == 1 else "files"))
+            delivered = _zip_paths(resolved, default_name)
+            display_name = name or delivered.name
+        else:
+            delivered = resolved[0]
+            display_name = name or delivered.name
+        info = delivery.offer(str(delivered), display_name)
+    except Exception as e:
+        return FileResult(success=False, error=f"Could not prepare the file: {e}")
+
+    return FileResult(success=True, path=str(delivered),
+                      content=f"Sent “{info['name']}” ({_human_size(info['size'])}) — the user can download it from the chat.")
 
 
 _PLACEHOLDER_MARKERS = {"todo", "tbd", "placeholder", "// your code here", "# your code here", ""}

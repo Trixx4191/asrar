@@ -1,13 +1,25 @@
+import { useEffect, useState } from "react";
 import Icon from "../Icon";
 import { Switch } from "../ui/Controls";
-import { Cell, Group } from "../ui/List";
+import { Cell, FieldCell, Group } from "../ui/List";
 import { SettingsPage, useSave } from "./Page";
 import { PERMISSION_ICONS, PERMISSION_MODES, permissionMode } from "../../permissions";
+
+const DEFAULT_TOR_PROXY = "socks5://127.0.0.1:9050";
 
 export default function Permissions({ preferences, savePreferences }) {
   const save = useSave(savePreferences);
   const offline = !preferences;
   const mode = permissionMode(preferences?.permission_mode);
+
+  // Local draft for the proxy field; committed on blur/Enter, not per keystroke.
+  const [proxy, setProxy] = useState(preferences?.tor_proxy ?? DEFAULT_TOR_PROXY);
+  useEffect(() => { setProxy(preferences?.tor_proxy ?? DEFAULT_TOR_PROXY); }, [preferences?.tor_proxy]);
+  const commitProxy = () => {
+    const next = proxy.trim() || DEFAULT_TOR_PROXY;
+    if (next !== (preferences?.tor_proxy ?? DEFAULT_TOR_PROXY)) save({ tor_proxy: next });
+    else if (next !== proxy) setProxy(next);
+  };
 
   function onKeyDown(event) {
     const index = PERMISSION_MODES.findIndex(item => item.value === mode.value);
@@ -45,6 +57,17 @@ export default function Permissions({ preferences, savePreferences }) {
           <Switch label="Network for sandboxed commands" checked={preferences?.command_network !== false} disabled={offline}
             onChange={value => save({ command_network: value })} />
         </Cell>
+      </Group>
+
+      <Group header="Dark web (Tor)"
+        footer=".onion addresses always go through Tor automatically. Turn this on to route all web traffic — and the in-app browser — through Tor for anonymity. Needs a local Tor daemon running (e.g. install with “sudo apt install tor”, then start it).">
+        <Cell icon="lock_shield" color="var(--purple)" title="Route all traffic through Tor"
+          sub="Send every web request and the browser through the Tor proxy, not only .onion sites.">
+          <Switch label="Route all traffic through Tor" checked={preferences?.tor_enabled === true} disabled={offline}
+            onChange={value => save({ tor_enabled: value })} />
+        </Cell>
+        <FieldCell label="Tor proxy" value={proxy} onChange={setProxy} onCommit={commitProxy}
+          placeholder={DEFAULT_TOR_PROXY} mono disabled={offline} />
       </Group>
     </SettingsPage>
   );
