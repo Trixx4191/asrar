@@ -103,6 +103,7 @@ class TurnPersistenceTest(unittest.TestCase):
         self.assertIsNotNone(resumable)
         self.assertFalse(resumable["soft"])  # a failure waits for the user's say-so
         self.assertEqual(resumable["status"], "incomplete_failure")
+        self.assertEqual(resumable["model_key"], "m")  # resume re-uses the model that did the work
         history = memory.get_history(self.cid)
         self.assertTrue(any(m.get("role") == "tool" for m in history))  # work preserved
 

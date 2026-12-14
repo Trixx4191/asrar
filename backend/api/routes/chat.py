@@ -285,10 +285,14 @@ async def resume_chat(conversation_id: str, x_asrar_client: str | None = Header(
     no tool is repeated. Only the API runtime tracks resumable turns."""
     if not memory.get_conversation(conversation_id):
         raise HTTPException(404, "Conversation not found")
-    if not memory.get_resumable(conversation_id):
+    resumable = memory.get_resumable(conversation_id)
+    if not resumable:
         raise HTTPException(409, "This task has nothing to resume.")
 
-    req = ChatRequest(message=RESUME_NUDGE, conversation_id=conversation_id, runtime="api", resume=True)
+    # Continue on the model the interrupted turn was using, not whatever routing
+    # would pick now. (None when every model failed up front — then routing picks.)
+    req = ChatRequest(message=RESUME_NUDGE, conversation_id=conversation_id, runtime="api",
+                      resume=True, force_model=resumable.get("model_key"))
 
     async def generator():
         async with aclosing(turn_events(req, conversation_id)) as events:

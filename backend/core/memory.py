@@ -194,9 +194,15 @@ def init_db() -> None:
                 user_message_id INTEGER NOT NULL,
                 status          TEXT NOT NULL,
                 reason          TEXT,
+                model_key       TEXT,
                 updated_at      TEXT NOT NULL
             )
         """)
+        # Added after turn_status shipped: give resume the model the turn ran on.
+        try:
+            c.execute("ALTER TABLE turn_status ADD COLUMN model_key TEXT")
+        except sqlite3.OperationalError:
+            pass  # column already present
 
         # Per-conversation settings: the model pinned for automatic routing.
         c.execute("""
@@ -765,19 +771,23 @@ RESUMABLE_STATUSES = ("running", "incomplete_soft", "incomplete_failure")
 SOFT_RESUME_STATUS = "incomplete_soft"
 
 
-def set_turn_status(conversation_id: str, user_message_id: int, status: str, reason: str = "") -> None:
+def set_turn_status(conversation_id: str, user_message_id: int, status: str,
+                    reason: str = "", model_key: str | None = None) -> None:
     """Record how the latest turn is doing, so it can be resumed after a crash,
-    a quit, or a hit limit. One row per conversation (the latest turn wins)."""
+    a quit, or a hit limit. One row per conversation (the latest turn wins).
+    ``model_key`` is the model the turn ran on; passing None keeps the stored one,
+    so resume can re-use the same model the interrupted turn was using."""
     if not conversation_id or not user_message_id:
         return
     try:
         with _conn() as c:
             c.execute(
-                "INSERT INTO turn_status (conversation_id, user_message_id, status, reason, updated_at) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET "
+                "INSERT INTO turn_status (conversation_id, user_message_id, status, reason, model_key, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET "
                 "user_message_id=excluded.user_message_id, status=excluded.status, "
-                "reason=excluded.reason, updated_at=excluded.updated_at",
-                (conversation_id, user_message_id, status, reason or "", _now()),
+                "reason=excluded.reason, model_key=COALESCE(excluded.model_key, turn_status.model_key), "
+                "updated_at=excluded.updated_at",
+                (conversation_id, user_message_id, status, reason or "", model_key, _now()),
             )
     except sqlite3.Error:
         logger.warning("could not record turn status", exc_info=True)
@@ -788,14 +798,15 @@ def get_turn_status(conversation_id: str) -> dict | None:
     try:
         with _conn() as c:
             row = c.execute(
-                "SELECT user_message_id, status, reason FROM turn_status WHERE conversation_id = ?",
+                "SELECT user_message_id, status, reason, model_key FROM turn_status WHERE conversation_id = ?",
                 (conversation_id,),
             ).fetchone()
     except sqlite3.Error:
         return None
     if not row:
         return None
-    return {"user_message_id": row["user_message_id"], "status": row["status"], "reason": row["reason"] or ""}
+    return {"user_message_id": row["user_message_id"], "status": row["status"],
+            "reason": row["reason"] or "", "model_key": row["model_key"]}
 
 
 def get_resumable(conversation_id: str) -> dict | None:

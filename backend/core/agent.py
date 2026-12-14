@@ -2946,8 +2946,11 @@ async def _agent_events(
 
             # Checkpoint the turn after every tool round. The work (tool calls and
             # their results) is now in `messages`; persisting it here means a crash
-            # or quit mid-task leaves it on disk to resume from, not lost.
+            # or quit mid-task leaves it on disk to resume from, not lost. Record the
+            # model too, so a resume re-uses the one that was doing the work.
             _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
+            if conversation_id and options.user_message_id and not options.subagent:
+                memory.set_turn_status(conversation_id, options.user_message_id, "running", model_key=model_key)
 
             if halt_reason:
                 attempt_text = f"⛔ {halt_reason}"
@@ -2979,7 +2982,7 @@ async def _agent_events(
                 _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
                 if conversation_id and options.user_message_id:
                     memory.set_turn_status(conversation_id, options.user_message_id,
-                                           "incomplete_failure", str(last_error)[:200])
+                                           "incomplete_failure", str(last_error)[:200], model_key=model_key)
                 return
             continue
 
@@ -3008,7 +3011,7 @@ async def _agent_events(
             # is complete. Anything else keeps whatever it already was (failure).
             memory.set_turn_status(conversation_id, options.user_message_id,
                                    "incomplete_soft" if soft_stop else "complete",
-                                   "reached a length limit" if soft_stop else "")
+                                   "reached a length limit" if soft_stop else "", model_key=model_key)
         if conversation_id:
             supervisor.after_response(conversation_id, model_key, model, decision.task_type,
                                       attempt_text, attempt_tool_calls)

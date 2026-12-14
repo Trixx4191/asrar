@@ -54,11 +54,15 @@ class ResumeApiTest(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 409)
 
     def test_resume_continues_the_task_with_a_tagged_marker(self):
-        memory.set_turn_status(self.cid, self.umid, "incomplete_soft", "ran out of room")
+        memory.set_turn_status(self.cid, self.umid, "incomplete_soft", "ran out of room",
+                               model_key="openrouter-openrouter-free")
+        seen = {}
 
         async def fake_stream(**kwargs):
-            # The resume turn runs; the nudge is the user input, history carries the work.
+            # The resume turn runs; the nudge is the user input, history carries the work,
+            # and it is pinned to the model the interrupted turn was using.
             assert "left off" in kwargs["user_input"].lower()
+            seen["force_model"] = kwargs.get("force_model")
             yield {"done": True, "response": "Finished it.", "tool_calls": [], "model_used": "m", "task_type": "general"}
 
         async def run():
@@ -69,6 +73,7 @@ class ResumeApiTest(unittest.TestCase):
         chunks = asyncio.run(run())
         self.assertTrue(any('"done": true' in c for c in chunks))
         self.assertTrue(any("Finished it." in c for c in chunks))
+        self.assertEqual(seen["force_model"], "openrouter-openrouter-free")  # pinned to the turn's model
         # The stand-in user row is tagged resume, so the UI shows a divider not a bubble.
         rows = memory.get_messages_full(self.cid)
         resume_rows = [r for r in rows if r.get("task_type") == memory.RESUME_TASK_TYPE]
