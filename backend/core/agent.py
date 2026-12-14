@@ -2566,6 +2566,11 @@ async def _agent_events(
     checkpoint = None
     checkpoint_taken = False
     compaction_notice_sent = False
+    # Bound up front so the all-models-failed path never trips over them when every
+    # candidate short-circuits before building a turn (e.g. all providers' circuits
+    # open after repeated 503s). messages stays None until a candidate actually runs.
+    messages = None
+    turn_start = 0
 
     for model_key in candidate_keys:
         model = registry.get("models", {}).get(model_key)
@@ -3118,7 +3123,11 @@ async def _agent_events(
     # it and mark the turn resumable so reopening the chat can continue it on a tap
     # instead of starting over.
     if conversation_id and options.user_message_id and not options.subagent:
-        _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
+        # Persist partial work only if a candidate got far enough to build the turn;
+        # if every model short-circuited first, there's nothing to save (and messages
+        # is None), but still mark the turn so reopening it offers a retry.
+        if messages is not None:
+            _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
         memory.set_turn_status(conversation_id, options.user_message_id,
                                "incomplete_failure", str(last_error)[:200])
     yield {"error": f"The model failed and no other model was available to take over. {last_error}{hint}",
