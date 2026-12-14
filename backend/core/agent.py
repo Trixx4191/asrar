@@ -1245,8 +1245,9 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             return r.content if r.success else f"Error: {r.error}"
 
         elif name == "send_file":
-            r = await asyncio.to_thread(
-                files.send_file,
+            # Called directly (not via to_thread) so delivery.offer() records the
+            # offered file in this context, where _run_one drains it into an event.
+            r = files.send_file(
                 path=args.get("path"), paths=args.get("paths"),
                 name=args.get("name"), zip_name=args.get("zip_name"),
                 workspace=str(workspace.current()),
