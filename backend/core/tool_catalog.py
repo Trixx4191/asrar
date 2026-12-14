@@ -4,7 +4,7 @@ from __future__ import annotations
 GROUPS = {
     "files": {"read_file", "list_dir", "write_file", "edit_file", "multi_edit", "apply_patch", "create_project"},
     "code": {"search_code", "find_files", "run_command", "run_tests", "execute_code", "semantic_search"},
-    "web": {"web_search", "fetch_page", "download_url"},
+    "web": {"web_search", "fetch_page", "download_url", "search_dark_web"},
     "browser": {"browser", "browser_action", "dev_server"},
     "automation": {"manage_routine"},
     "git": {"git_status", "git_diff", "git_log", "git_commit"},

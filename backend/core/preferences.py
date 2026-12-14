@@ -39,6 +39,10 @@ class Preferences(BaseModel):
     checkpoints: bool = True
     network_access: bool = True
     web_search: Literal["disabled", "cached", "live"] = "live"
+    # Tor / dark-web access. .onion addresses always route through the proxy;
+    # tor_enabled routes *all* web traffic through it (anonymity).
+    tor_enabled: bool = False
+    tor_proxy: str = Field(default="socks5://127.0.0.1:9050", max_length=120)
     instructions: str = Field(default="", max_length=12000)
     show_activity: bool = True
     enter_to_send: bool = True

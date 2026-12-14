@@ -330,6 +330,25 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "type": "function",
         "function": {
+            "name": "search_dark_web",
+            "description": (
+                "Search the dark web (Tor hidden services / .onion sites) for forums, boards, "
+                "wikis and other resources on a topic. Uses the Ahmia index, which excludes abuse "
+                "material. Returns .onion links you then open with fetch_page (routed over Tor "
+                "automatically). Requires a local Tor daemon to be running."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "What to look for on the dark web"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "browser",
             "description": (
                 "A real browser (Chromium) for this chat, to open and test web pages and apps. Actions: "
@@ -468,7 +487,11 @@ TOOL_SCHEMAS: list[dict] = [
         "type": "function",
         "function": {
             "name": "fetch_page",
-            "description": "Fetch and extract readable text from a web page URL.",
+            "description": (
+                "Fetch and extract readable text from a web page URL. Works on clearnet, deep-web "
+                "pages (anything you have the URL for), and .onion dark-web addresses (routed over "
+                "Tor automatically)."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1199,6 +1222,9 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
 
         elif name == "web_search":
             return await web.search_and_summarize(args["query"])
+
+        elif name == "search_dark_web":
+            return await web.search_dark_web(args["query"])
 
         elif name in {"browser", "browser_action"}:
             from tools import browser as browser_tool
