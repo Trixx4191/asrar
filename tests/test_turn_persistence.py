@@ -107,6 +107,41 @@ class TurnPersistenceTest(unittest.TestCase):
         history = memory.get_history(self.cid)
         self.assertTrue(any(m.get("role") == "tool" for m in history))  # work preserved
 
+    def test_all_circuits_open_fails_cleanly_without_crashing(self):
+        """Regression: when every candidate short-circuits (all provider circuits
+        open from repeated 503s) before a turn is built, the all-models-failed path
+        must not trip over the unbound `messages` (it used to raise UnboundLocalError)."""
+        umid = self._umid()
+        model = {"id": "m", "provider": "m", "display_name": "Test Model"}
+        decision = SimpleNamespace(selected_model_key="m", selected_model=model, fallback_chain=[],
+                                  reason="local test", task_type="general")
+        orchestrator.reset_circuit("m")
+
+        async def fake(*a, **k):  # should never be reached — all candidates are skipped
+            raise AssertionError("no model should have run")
+
+        with patch.dict(os.environ, {"ASRAR_MAX_TURN_RESUMES": "0"}), \
+             patch.object(agent, "_route", AsyncMock(return_value=decision)), \
+             patch.object(agent, "load_registry", return_value={"models": {"m": model}}), \
+             patch.object(agent, "get_provider", return_value=DummyProvider()), \
+             patch.object(agent.skill_catalog, "prompt_context", return_value=("", [])), \
+             patch.object(agent, "_log"), \
+             patch.object(orchestrator, "is_available", return_value=False), \
+             patch.object(agent, "_llm_call_with_tools", new=fake):
+            async def collect():
+                opts = agent.TaskOptions(user_message_id=umid)
+                return [e async for e in agent.run_task_stream(
+                    "map this folder", history=memory.get_history(self.cid),
+                    conversation_id=self.cid, options=opts)]
+            events = asyncio.run(collect())
+
+        # The turn fails cleanly with an error event (no exception bubbled up).
+        self.assertTrue(any("error" in e for e in events))
+        # Marked resumable so the user can retry once a provider recovers.
+        self.assertEqual(memory.get_turn_status(self.cid)["status"], "incomplete_failure")
+        # No phantom work saved, and the user's own message is still there.
+        self.assertFalse(any(m.get("role") == "tool" for m in memory.get_history(self.cid)))
+
 
 if __name__ == "__main__":
     unittest.main()
