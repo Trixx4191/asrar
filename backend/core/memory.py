@@ -706,6 +706,9 @@ init_db()
 MAX_STORED_TOOL_CHARS = 100_000  # matches the largest result the context manager sends,
 # so a replayed turn is byte-identical (prompt cache and thinking blocks stay valid)
 STEER_TASK_TYPE = "steer"
+# Marks the user row that stands in for "continue the unfinished task". The UI
+# renders it as a subtle divider, not a message the user typed.
+RESUME_TASK_TYPE = "resume"
 
 
 def remove_steer_messages(conversation_id: str, texts: list[str]) -> int:

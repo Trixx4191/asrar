@@ -20,6 +20,13 @@ const compact = value => {
 const full = value => Number(value || 0).toLocaleString();
 
 export function UserMessage({ msg, fresh }) {
+  if (msg.resume) {
+    return (
+      <div className={`msg msg-user${fresh ? " fresh" : ""}`}>
+        <div className="resume-chip"><Icon name="arrow_clockwise" /><span>Continued the unfinished task</span></div>
+      </div>
+    );
+  }
   if (msg.steer) {
     return (
       <div className={`msg msg-user${fresh ? " fresh" : ""}`}>

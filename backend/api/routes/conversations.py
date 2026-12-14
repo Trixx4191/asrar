@@ -54,6 +54,9 @@ async def get_conversation(conversation_id: str):
         raise HTTPException(status_code=404, detail="Conversation not found")
     conv["messages"] = memory.get_messages_full(conversation_id)
     conv["plan"] = memory.get_plan(conversation_id)
+    # Whether the last turn stopped unfinished, so the UI can auto-continue a soft
+    # stop or offer a Continue button after a crash or failure.
+    conv["resumable"] = memory.get_resumable(conversation_id)
     from core.codex_chat import session_for
     session = session_for(conversation_id)
     conv["runtime"] = session["runtime"] if session else "api"

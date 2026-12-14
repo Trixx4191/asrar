@@ -60,6 +60,7 @@ function mapMessages(messages) {
     model: m.model ? { display_name: m.model } : null,
     taskType: m.task_type || null,
     steer: m.role === "user" && m.task_type === "steer",
+    resume: m.role === "user" && m.task_type === "resume",
     toolCalls: normalizeToolCalls(m.tool_calls),
   }));
 }
@@ -102,6 +103,7 @@ const Chat = forwardRef(function Chat({
   const sentSettings = useRef({});
   const [lastPrompt, setLastPrompt] = useState("");
   const [statusError, setStatusError] = useState("");
+  const [resumable, setResumable] = useState(null); // an unfinished task that can be continued
 
   // Connect the account this chat runs on, which may not be the default one.
   const onConnect = () => (chatRuntime ? onOpenSettings?.("accounts", runtime === "api" ? null : runtime) : connectDefault?.());
@@ -136,6 +138,7 @@ const Chat = forwardRef(function Chat({
   const abortRef = useRef(null);
   const assistantRef = useRef(null); // index of the message being streamed
   const conversationIdRef = useRef(null); // mirrors conversationId for the stream loop
+  const loadingRef = useRef(false); // mirrors loading for callbacks that outlive a render
   const scrollRef = useRef(null);
   const pageRef = useRef(null);
   const composerWrapRef = useRef(null);
@@ -147,6 +150,7 @@ const Chat = forwardRef(function Chat({
     if (stickToBottom.current && element) element.scrollTop = element.scrollHeight;
   }, [messages]);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
+  useEffect(() => { loadingRef.current = loading; }, [loading]);
   useEffect(() => {
     onStateChange?.(slotKey, { conversationId, busy: loading, waiting: pendingApprovals.length > 0 });
   }, [slotKey, conversationId, loading, pendingApprovals.length, onStateChange]);
@@ -213,8 +217,16 @@ const Chat = forwardRef(function Chat({
         setMessages(mapped);
         setPlan(conversation.plan || []);
         setHasCheckpoints(false);
+        setResumable(conversation.resumable || null);
       });
-      if ((conversation.runtime || "api") === "api") loadConversationExtras(id);
+      if ((conversation.runtime || "api") === "api") {
+        loadConversationExtras(id);
+        // A soft stop (ran out of room) continues on its own; a crash or failure
+        // waits for the Continue button. Let state settle first.
+        if (conversation.resumable?.soft) {
+          setTimeout(() => { if (conversationIdRef.current === id && !loadingRef.current) resume(); }, 60);
+        }
+      }
     } catch {
       // The conversation may have been deleted meanwhile.
     }
@@ -259,6 +271,7 @@ const Chat = forwardRef(function Chat({
       setMinimized(null);
       setStatusError("");
       setNotice("");
+      setResumable(null);
       setLastRestore(null);
       setHasCheckpoints(false);
       setInput("");
@@ -297,14 +310,21 @@ const Chat = forwardRef(function Chat({
     }
   }
 
+  // Continue a task that stopped before it was done, reusing the work already saved.
+  async function resume() {
+    await send(undefined, { resume: true });
+  }
+
   async function send(overrideText, overrides = {}) {
-    if (loading) { if (typeof overrideText !== "string") await steer(); return; }
+    const isResume = overrides.resume === true; // continue an unfinished task (api runtime only)
+    if (loading) { if (!isResume && typeof overrideText !== "string") await steer(); return; }
     const typed = typeof overrideText !== "string";
-    const text = (typed ? input : overrideText).trim();
-    if (!text || !preferences) return;
+    const text = isResume ? "" : (typed ? input : overrideText).trim();
+    if (isResume ? (!preferences || !conversationIdRef.current) : (!text || !preferences)) return;
     if (runtime !== "api" && !connection?.connected) { onConnect?.(); return; }
     const usePlanMode = runtime === "api" && (overrides.planMode ?? planMode);
-    setLastPrompt(text);
+    if (!isResume) setLastPrompt(text);
+    setResumable(null); // starting a turn clears the resume affordance
     setStatusError("");
     setNotice("");
     setLastRestore(null);
@@ -317,13 +337,15 @@ const Chat = forwardRef(function Chat({
     setPendingApprovals([]);
     setMinimized(null);
 
-    const userMessage = { role: "user", content: text + (attached.length ? `\n\nContext: ${attached.join(", ")}` : ""), time: now(), fresh: true };
+    const userMessage = isResume
+      ? { role: "user", content: "", resume: true, time: now(), fresh: true }
+      : { role: "user", content: text + (attached.length ? `\n\nContext: ${attached.join(", ")}` : ""), time: now(), fresh: true };
     setMessages(previous => {
       const next = [...previous, userMessage];
       assistantRef.current = next.length; // the placeholder lands at this index
       return next;
     });
-    if (typed) setInput("");
+    if (typed && !isResume) setInput("");
     setLoading(true);
     setMessages(previous => [...previous, {
       role: "assistant", content: "", streaming: true, model: null, taskType: null, toolCalls: [], time: now(), fresh: true,
@@ -332,10 +354,11 @@ const Chat = forwardRef(function Chat({
     try {
       const controller = new AbortController();
       abortRef.current = controller;
-      const response = await fetch(`${API}/chat/stream`, {
+      const response = await fetch(
+        isResume ? `${API}/chat/${conversationIdRef.current}/resume` : `${API}/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify(isResume ? {} : {
           message: text,
           conversation_id: conversationIdRef.current,
           force_model: forceModel || null,
@@ -758,6 +781,16 @@ const Chat = forwardRef(function Chat({
               <span className="banner-text">{statusError}</span>
               {lastPrompt && !loading && <button type="button" className="link-btn" onClick={() => { setInput(lastPrompt); setStatusError(""); composerRef.current?.focus(); }}>Edit and retry</button>}
               <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => setStatusError("")}><Icon name="xmark" /></button>
+            </div>
+          )}
+          {resumable && !loading && runtime === "api" && (
+            <div className="banner info" role="status">
+              <Icon name="arrow_clockwise" />
+              <span className="banner-text">{resumable.soft
+                ? "This task stopped before it finished."
+                : "This task didn't finish last time — its work was saved."}</span>
+              <Button size="sm" onClick={() => resume()}>Continue where it left off</Button>
+              <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => setResumable(null)}><Icon name="xmark" /></button>
             </div>
           )}
           {current && (isApproval(current) || current.questions) && (

@@ -3045,6 +3045,13 @@ async def _agent_events(
         hint = " The connection to the provider kept dropping, even after a retry. Try again in a moment."
     elif "429" in low or "rate limit" in low:
         hint = " The provider is rate limiting this model. Wait a minute or pick another model."
+    # Every model failed, but any tool work already done is in `messages`. Persist
+    # it and mark the turn resumable so reopening the chat can continue it on a tap
+    # instead of starting over.
+    if conversation_id and options.user_message_id and not options.subagent:
+        _save_turn(conversation_id, options, _turn_for_save(messages, turn_start, user_input))
+        memory.set_turn_status(conversation_id, options.user_message_id,
+                               "incomplete_failure", str(last_error)[:200])
     yield {"error": f"The model failed and no other model was available to take over. {last_error}{hint}",
            "routing_reason": decision.reason, "task_type": decision.task_type}
 

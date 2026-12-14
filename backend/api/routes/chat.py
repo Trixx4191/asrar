@@ -43,6 +43,9 @@ class ChatRequest(BaseModel):
     # permission mode for this message than the saved preference.
     plan_mode: bool = False
     permission_mode: Literal["read-only", "ask", "workspace-write", "full-access"] | None = None
+    # Continue an unfinished task: the user row is tagged so the UI shows a
+    # divider instead of a typed message. Set by the /resume endpoint only.
+    resume: bool = False
 
 
 def check_conversation(conversation_id, runtime):
@@ -191,7 +194,10 @@ async def turn_events(req: ChatRequest, conversation_id: str, workspace_path: st
             return
 
         history = memory.get_history(conversation_id)
-        user_message_id = memory.add_message(conversation_id, "user", req.message)
+        user_message_id = (
+            memory.add_message(conversation_id, "user", req.message, task_type=memory.RESUME_TASK_TYPE)
+            if req.resume else memory.add_message(conversation_id, "user", req.message)
+        )
 
         final_text = ""
         final_tool_calls: list = []
@@ -256,6 +262,35 @@ async def chat_stream(req: ChatRequest, x_asrar_client: str | None = Header(defa
         conversation_id = req.conversation_id or memory.create_conversation(
             title=memory.auto_title(req.message)
         )
+        async with aclosing(turn_events(req, conversation_id)) as events:
+            async for event in events:
+                yield f"data: {json.dumps(event)}\n\n"
+
+    return StreamingResponse(generator(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+    })
+
+
+RESUME_NUDGE = (
+    "Continue the task from where you left off. Everything above — your earlier "
+    "steps and their tool results — is already done, so do not repeat any of it; "
+    "pick up from the last result and carry the task through to completion."
+)
+
+
+@router.post("/{conversation_id}/resume")
+async def resume_chat(conversation_id: str, x_asrar_client: str | None = Header(default=None)):
+    """Continue an unfinished task. The partial work was checkpointed as it ran,
+    so this re-enters the agent with that history and a continue instruction —
+    no tool is repeated. Only the API runtime tracks resumable turns."""
+    if not memory.get_conversation(conversation_id):
+        raise HTTPException(404, "Conversation not found")
+    if not memory.get_resumable(conversation_id):
+        raise HTTPException(409, "This task has nothing to resume.")
+
+    req = ChatRequest(message=RESUME_NUDGE, conversation_id=conversation_id, runtime="api", resume=True)
+
+    async def generator():
         async with aclosing(turn_events(req, conversation_id)) as events:
             async for event in events:
                 yield f"data: {json.dumps(event)}\n\n"
