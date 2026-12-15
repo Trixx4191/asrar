@@ -208,6 +208,51 @@ async def api_pending(conversation_id: str):
     return {"pending": approvals.pending_events(conversation_id)}
 
 
+_FOLDER_PICKERS = (
+    # (program, arguments before the starting folder is appended)
+    ("zenity", ["--file-selection", "--directory", "--title=Choose an Asrār workspace"]),
+    ("kdialog", ["--title", "Choose an Asrār workspace", "--getexistingdirectory"]),
+    ("yad", ["--file", "--directory", "--title=Choose an Asrār workspace"]),
+)
+
+
+@router.post("/choose-folder")
+async def choose_folder():
+    """Open the system's folder picker on this computer (for the web UI, which
+    cannot open one itself). Returns {"path": null} when the user cancels."""
+    import asyncio
+    import os
+    import shutil
+    from pathlib import Path as _Path
+
+    try:
+        start = str(_Path(load_preferences().workspace).expanduser())
+    except Exception:
+        start = str(_Path.home())
+    for program, args in _FOLDER_PICKERS:
+        exe = shutil.which(program)
+        if not exe:
+            continue
+        if program == "zenity":
+            args = [*args, f"--filename={start.rstrip('/')}/"]
+        elif program == "kdialog":
+            args = [*args, start]
+        proc = await asyncio.create_subprocess_exec(exe, *args, stdout=asyncio.subprocess.PIPE,
+                                                    stderr=asyncio.subprocess.DEVNULL, env=os.environ.copy())
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=600)
+        except asyncio.TimeoutError:
+            proc.kill()
+            return {"path": None}
+        path = out.decode(errors="replace").strip()
+        if proc.returncode != 0 or not path:
+            return {"path": None}  # cancelled
+        if not _Path(path).is_dir():
+            raise HTTPException(400, "That is not a folder")
+        return {"path": path}
+    raise HTTPException(501, "No folder picker is installed. Install zenity (sudo apt install zenity) or type the path.")
+
+
 @router.get("/preferences")
 async def preferences():
     try:

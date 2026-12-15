@@ -120,10 +120,13 @@ _PRIMARY_INTENTS = [
     (r"^(?:fix|debug|repair|refactor|review|optimi[sz]e|implement)\b.*\b(?:tests?|ci|code|bug|function|script|app|application|ui|frontend|backend|architecture|api|website|page|component)\b", "coding"),
     (r"^(?:build|develop|implement|scaffold|refactor|compile)\b", "coding"),
     # Doing things on a site for the user (accounts, sign-ins, forms) needs the browser.
-    (r"\b(?:sign(?:\s|-)?(?:me\s)?up|register|create (?:an |my |a |me an? )?(?:new )?account(?!\s+(?:system|feature|page|flow|model|table|api|module))|make (?:me )?an account|"
-     r"open an account|log ?in(?:to)?|sign ?in(?:to)?|fill (?:in|out)\b.*\b(?:form|application)|"
-     r"submit\b.*\b(?:form|application))\b.*\b(?:on|at|to|for|into)\b.*"
-     r"(?:https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}\b|\bsite\b|\bwebsite\b|\bplatform\b|\bportal\b|\bapp\b)", "web_research"),
+    # Loose on purpose: "createa acount on medium.com" must still land here.
+    (r"^(?!(?:add|implement|build|code|develop|write|wire|hook up)\b)"
+     r"(?!.*\b(?:system|feature|page|flow|model|table|api|endpoint|function|component|schema|database|"
+     r"backend|frontend|code|script|module|class|test|formula|excel|spreadsheet|sheet|csv)s?\b)"
+     r".*\b(?:a?c+ount|sign\s*(?:me\s*)?up|signup|regist\w*|log\s*(?:me\s*)?in(?:to)?|login|sign\s*in(?:to)?|"
+     r"subscribe|(?:fill|submit)\w*\b.*\b(?:form|application))\b"
+     r".*\b(?:on|at|to|for|with|into|in)\s+\S+", "web_research"),
     (r"^(?:write|create|edit|add|update)\b.*\b(?:python|javascript|typescript|rust|golang|function|class|code|script|app|application|website|webpage|component|api)\b", "coding"),
     (r"^(?:why|how)\b.*\b(?:code|function|app|application|test|script|api)\b.*\b(?:crash(?:es|ing)?|fail(?:s|ing)?|broken|error|slow|not working)\b", "coding"),
     (r"^make\b.*\b(?:app|application|website|code|ui)\b.*\b(?:fast(?:er)?|responsive|work)\b", "coding"),

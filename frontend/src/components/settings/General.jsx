@@ -7,6 +7,7 @@ import { BrandMark } from "../ui/Brand";
 import { useToast } from "../ui/Toast";
 import { SettingsPage, useSave } from "./Page";
 import { RUNTIMES } from "../../catalog";
+import { api } from "../../api";
 import { runtimeBrand } from "../../brands";
 
 // A text preference edited locally and saved when the field loses focus.
@@ -36,9 +37,23 @@ export default function General({ preferences, savePreferences, catalogs, connec
     if (await save({ [key]: next })) toast({ text: "Saved", tone: "success", duration: 1600 });
   }
 
+  const [browsing, setBrowsing] = useState(false);
   async function browse() {
-    const folder = await window.asrar?.chooseWorkspace?.();
-    if (folder) { setWorkspace(folder); save({ workspace: folder }); }
+    if (browsing) return;
+    setBrowsing(true);
+    try {
+      // The desktop window has a native dialog; in a browser tab, Asrār's local
+      // backend opens the system folder picker instead.
+      const folder = window.asrar?.chooseWorkspace
+        ? await window.asrar.chooseWorkspace()
+        : (await api("/connections/choose-folder", { method: "POST" }))?.path;
+      if (folder && await save({ workspace: folder })) {
+        setWorkspace(folder);
+        toast({ text: "Workspace changed", tone: "success", duration: 1600 });
+      }
+    } catch (e) {
+      toast({ text: e.message || "Could not open a folder picker", tone: "error" });
+    } finally { setBrowsing(false); }
   }
 
   const runtime = preferences?.runtime || "codex";
@@ -65,7 +80,8 @@ export default function General({ preferences, savePreferences, catalogs, connec
       <Group header="Workspace" footer="Asrār reads, searches and changes files in this folder. Approvals and sandboxing follow Permissions and safety.">
         <FieldCell label="Folder" value={workspace} onChange={setWorkspace} mono disabled={offline}
           onCommit={() => commit("workspace", workspace, { required: true, label: "The workspace folder" })}>
-          {window.asrar?.chooseWorkspace && <Button variant="gray" size="sm" disabled={offline} onClick={browse}>Choose…</Button>}
+          <Button variant="gray" size="sm" icon="folder" busy={browsing} disabled={offline || browsing}
+            onClick={event => { event.preventDefault(); browse(); }}>Choose…</Button>
         </FieldCell>
       </Group>
 

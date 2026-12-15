@@ -85,6 +85,10 @@ For anything a browser renders (web apps, pages, UI changes), or when the user a
 preview something, verify it yourself in the real browser: start the app with dev_server, open it with
 browser, click through it with browser_action, read console and network errors, and finish with a
 screenshot. Never ask the user to check it manually. Load the browser-testing skill for the full routine.
+You can also use real websites on the user's behalf: the browser category opens any site, creates
+accounts, signs in, fills in and submits forms, and downloads files. Never say you cannot use websites
+or create accounts: discover browser, get the account details with request_details (never invent them),
+and do it. Hand CAPTCHAs and verification codes to the user with browser hand_off.
 
 Your native tool menu is scoped to this task. Call discover_tools for additional categories:
 files, code, web, browser, automation, git, system, packages, models, skills, mcp, planning, or all. Discover mcp to
@@ -376,8 +380,9 @@ TOOL_SCHEMAS: list[dict] = [
         "function": {
             "name": "browser",
             "description": (
-                "A real browser (Chromium) for this chat, to open and test web pages and apps. Actions: "
-                "navigate (url; localhost, http(s), or a workspace file), snapshot (the page as an accessibility "
+                "A real browser (Chromium) for this chat. Use it on any website for the user (browse, sign up, sign in, "
+                "fill in forms, download files) and to test web apps. Actions: "
+                "navigate (url: any website, localhost, or a workspace file), snapshot (the page as an accessibility "
                 "tree with element refs like e12; returned after every navigation and action), text, screenshot "
                 "(saved as PNG and shown to the user; optional ref/selector, full_page), console (errors and "
                 "warnings; only_errors=false for all), network (failed requests), wait (text, text_gone, or "
@@ -1402,10 +1407,19 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             )
 
         elif name == "use_skill":
-            skill, text = skill_catalog.skill_tool_text(args["name"], str(args.get("arguments") or ""),
-                                                        session_id=conversation_id)
+            requested = str(args.get("name") or "").strip()
+            skill, text = skill_catalog.skill_tool_text(requested, str(args.get("arguments") or ""),
+                                                        session_id=conversation_id) if requested else (None, "")
             if not skill:
-                return f"Error: unknown or invalid skill '{args['name']}'. Call list_skills to see available skills."
+                # list_skills isn't on every menu, so answer with the list here
+                # instead of pointing at a tool the model may not have.
+                available = skill_catalog.list_skills()
+                names = "\n".join(f"- {s['name']}: {str(s.get('description') or '')[:120]}" for s in available[:60])
+                if requested.lower() in {"", "list", "list_skills", "skills", "help"}:
+                    return ("Available skills (load one with use_skill name=...):\n" + names) if names \
+                        else "No skills are available."
+                return (f"Error: there is no skill named '{requested}'. "
+                        + ("Available skills:\n" + names if names else "No skills are available."))
             if conversation_id:
                 memory.log_event(conversation_id, "skill_loaded", {"name": skill["name"], "source": "tool"})
             return f"Loaded skill: {skill['name']}\n\n{text}"
@@ -3051,36 +3065,45 @@ async def _agent_events(
                     from tools import browser as browser_tool
                     key = conversation_id or "default"
                     item = browser_tool.manager.sessions.get(key)
-                    if item is None or item.page is None:
+                    if item is None or not item.pages:
                         prefilled[index] = "Error: open the page with the browser tool first."
-                    elif not item.headed:
-                        prefilled[index] = ("Error: the browser window is hidden, so the user cannot take over. Tell the "
-                                            "user to turn on \"Show the browser window\" in Settings → Permissions; "
-                                            "the next browser you open will be visible.")
-                    elif not (streaming and conversation_id and not options.subagent):
+                        continue
+                    if not (streaming and conversation_id and not options.subagent):
                         prefilled[index] = "Error: nobody can take over the browser in this run; describe the step instead."
+                        continue
+                    if not item.headed:
+                        # Hidden browser: reopen this chat's browser in a window (same
+                        # cookies and tabs) instead of sending the user to Settings.
+                        try:
+                            item = await browser_tool.manager.show(key)
+                            yield {"notice": "Opened the browser window so you can take over."}
+                        except Exception as exc:
+                            prefilled[index] = ("Error: the browser window is hidden and could not be shown ("
+                                                + str(exc).splitlines()[0][:200] + "). Tell the user to turn on "
+                                                "\"Show the browser window\" in Settings → Permissions; the next "
+                                                "browser you open will be visible.")
+                            continue
+                    try:
+                        await item.page.bring_to_front()
+                    except Exception:
+                        pass
+                    action_id, future = approvals.request(conversation_id, "browser", raw=True)
+                    reason = str(call_args.get("reason") or "Asrār needs you to do a step in the browser window.")[:300]
+                    yield approvals.handoff_event(action_id, reason)
+                    try:
+                        answers = await future
+                    finally:
+                        approvals.discard(action_id)
+                    yield {"approval_resolved": True, "action_id": action_id, "decision": "answered"}
+                    if answers.get("handoff") == approvals.HANDOFF_CANCEL:
+                        prefilled[index] = "The user cancelled: they did not do this step. Ask how they want to proceed."
                     else:
                         try:
-                            await item.page.bring_to_front()
-                        except Exception:
-                            pass
-                        action_id, future = approvals.request(conversation_id, "browser", raw=True)
-                        reason = str(call_args.get("reason") or "Asrār needs you to do a step in the browser window.")[:300]
-                        yield approvals.handoff_event(action_id, reason)
-                        try:
-                            answers = await future
-                        finally:
-                            approvals.discard(action_id)
-                        yield {"approval_resolved": True, "action_id": action_id, "decision": "answered"}
-                        if answers.get("handoff") == approvals.HANDOFF_CANCEL:
-                            prefilled[index] = "The user cancelled: they did not do this step. Ask how they want to proceed."
-                        else:
-                            try:
-                                state = (await browser_tool.view(key, {"action": "snapshot"}, workspace.current()))["text"]
-                            except Exception as exc:
-                                state = f"(Could not read the page: {str(exc).splitlines()[0][:200]})"
-                            prefilled[index] = browser_tool.scrub(key, "The user finished the step in the browser window. "
-                                                                       "The page now:\n" + state)
+                            state = (await browser_tool.view(key, {"action": "snapshot"}, workspace.current()))["text"]
+                        except Exception as exc:
+                            state = f"(Could not read the page: {str(exc).splitlines()[0][:200]})"
+                        prefilled[index] = browser_tool.scrub(key, "The user finished the step in the browser window. "
+                                                                   "The page now:\n" + state)
                     continue
                 if tc["name"] != "request_details":
                     continue

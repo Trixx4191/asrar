@@ -70,6 +70,10 @@ def check_url(url: str, workspace: Path | None = None) -> str:
     url = (url or "").strip()
     if re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?(/.*)?", url):
         url = "http://" + url
+    elif workspace and url and "://" not in url and not url.startswith("/") and (Path(workspace) / url).is_file():
+        url = str((Path(workspace) / url).resolve())  # a workspace file like index.html, not a site
+    elif re.fullmatch(r"(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?(/\S*)?", url, re.I):
+        url = "https://" + url  # a bare address like medium.com
     parts = urlsplit(url)
     if parts.scheme in {"http", "https"} and parts.hostname:
         if parts.username or parts.password:
@@ -118,6 +122,7 @@ class BrowserManager:
         self.sessions: dict[str, Session] = {}
         self.headed = os.environ.get("ASRAR_BROWSER_HEADED", "") == "1"
         self._launched_headed: bool | None = None
+        self._visible_browser = None   # a window opened for one chat's hand-off while the main browser is hidden
 
     @staticmethod
     def _prefs():
@@ -145,6 +150,12 @@ class BrowserManager:
             except Exception:
                 pass
             self._browser = None
+        headed = self.wants_headed()
+        self._browser = await self._launch(headed)
+        self._launched_headed = headed
+        return self._browser
+
+    async def _launch(self, headed: bool):
         ok, message = available()
         if not ok:
             raise BrowserError(message)
@@ -163,15 +174,54 @@ class BrowserManager:
         except Exception:
             pass
         try:
-            headed = self.wants_headed()
-            self._browser = await self._playwright.chromium.launch(
+            return await self._playwright.chromium.launch(
                 executable_path=chromium_path(), headless=not headed, args=args, **launch_kwargs)
-            self._launched_headed = headed
         except Exception as exc:
             raise BrowserError(
                 "Could not start a browser. Install Chromium or Chrome, or run "
                 "`venv/bin/python -m playwright install chromium`. (" + str(exc).splitlines()[0][:200] + ")") from exc
-        return self._browser
+
+    async def show(self, key: str) -> "Session":
+        """Put this chat's browser on screen so the user can take over a step
+        (a CAPTCHA, a verification code). A hidden browser is reopened in a
+        window with the same cookies and tabs; other chats keep theirs."""
+        async with self._lock:
+            item = self.sessions.get(key)
+            if item is None:
+                raise BrowserError("No browser is open in this chat.")
+            if item.headed:
+                return item
+            if self._launched_headed and self._browser and self._browser.is_connected():
+                browser = self._browser
+            else:
+                if not (self._visible_browser and self._visible_browser.is_connected()):
+                    self._visible_browser = await self._launch(True)
+                browser = self._visible_browser
+            state = await item.context.storage_state()
+            urls = [page.url for page in item.pages]
+            context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True,
+                                                ignore_https_errors=False, storage_state=state)
+            context.set_default_timeout(ACTION_TIMEOUT_MS)
+            context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+            shown = Session(context=context, dialog_policy=item.dialog_policy, profile=item.profile,
+                            downloads=item.downloads, downloads_reported=item.downloads_reported,
+                            secrets=item.secrets, remember=item.remember, headed=True)
+            context.on("page", lambda page: self._attach(shown, page))
+            for url in urls or ["about:blank"]:
+                page = await context.new_page()
+                self._attach(shown, page)
+                if url.startswith(("http://", "https://", "file://")):
+                    try:
+                        await page.goto(url, wait_until="domcontentloaded")
+                    except Exception:
+                        pass  # the user can still reload it themselves
+            shown.current = min(item.current, len(shown.pages) - 1)
+            self.sessions[key] = shown
+        try:
+            await item.context.close()
+        except Exception:
+            pass
+        return shown
 
     async def session(self, key: str) -> Session:
         async with self._lock:
@@ -303,6 +353,13 @@ class BrowserManager:
                     await item.context.close()
                 except Exception:
                     pass
+        visible = self._visible_browser
+        if visible is not None and not any(getattr(s.context, "browser", None) is visible for s in self.sessions.values()):
+            self._visible_browser = None
+            try:
+                await visible.close()
+            except Exception:
+                pass
         if not self.sessions and key is None:
             try:
                 if self._browser:
@@ -496,8 +553,13 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
 async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
     """Browser actions that change the page: click, type, submit, run script."""
     action = args.get("action") or ""
+    if action in VIEW_ACTIONS and action != "hand_off":
+        # Models often send read actions (snapshot, navigate, text) here; they're
+        # the browser tool's, and harmless, so just do them.
+        return await view(key, args, workspace)
     if action not in ACT_ACTIONS:
-        raise BrowserError(f"Unknown browser action {action!r}. Use one of: {', '.join(ACT_ACTIONS)}.")
+        raise BrowserError(f"Unknown browser action {action!r}. Use one of: {', '.join(ACT_ACTIONS)} "
+                           f"(hand_off and page reading are actions of the browser tool).")
     item, page = await manager.page(key, create=False) if key in manager.sessions else (None, None)
     if page is None:
         raise BrowserError("Open a page with the browser tool (action navigate) first.")
