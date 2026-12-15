@@ -28,6 +28,7 @@ READ_TOOLS = {
     "test_model", "web_search", "fetch_page", "diagnose_system", "list_processes",
     "inspect_process", "update_plan", "rollback_plan", "discover_tools", "spawn_agent",
     "browser",  # looking at pages; acting on them is browser_action
+    "request_details",  # asks the user; their answer is the approval
 }
 WRITE_TOOLS = {
     "write_file", "edit_file", "multi_edit", "apply_patch", "create_project",

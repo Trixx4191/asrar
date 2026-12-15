@@ -69,14 +69,21 @@ export function ApprovalSheet({ pending, open, busy, onAnswer, onMinimize }) {
   );
 }
 
+const TITLES = { details: "Details needed", handoff: "Your turn in the browser" };
+
 function QuestionForm({ pending, busy, onAnswer }) {
   const [answers, setAnswers] = useState({});
   const set = (id, value) => setAnswers(previous => ({ ...previous, [id]: value }));
   return (
     <form onSubmit={event => { event.preventDefault(); if (!busy) onAnswer(answers); }}>
-      <div className="big-tile" style={{ background: "var(--tint-fill)" }}><Icon name="text_bubble" /></div>
-      <h2 id="question-title">Your input is needed</h2>
+      <div className="big-tile" style={{ background: "var(--tint-fill)" }}>
+        <Icon name={pending.kind === "handoff" ? "globe" : pending.kind === "details" ? "person_crop_circle_badge_plus" : "text_bubble"} />
+      </div>
+      <h2 id="question-title">{TITLES[pending.kind] || "Your input is needed"}</h2>
       {pending.summary && <p>{pending.summary}</p>}
+      {pending.kind === "details" && (pending.questions || []).some(question => question.isSecret) && (
+        <p className="secret-note"><Icon name="lock_fill" /> Passwords are encrypted on this computer. The AI never sees them; the browser types them in for you.</p>
+      )}
       {(pending.questions || []).map(question => (
         <fieldset key={question.id} className="question">
           <legend>{question.question}</legend>
@@ -84,22 +91,25 @@ function QuestionForm({ pending, busy, onAnswer }) {
             <div className="options" role="radiogroup" aria-label={question.question}>
               {question.options.map(option => (
                 <button key={option.label} type="button" role="radio" className="option" disabled={busy}
-                  aria-checked={answers[question.id] === option.label} onClick={() => set(question.id, option.label)}>
+                  aria-checked={answers[question.id] === option.label}
+                  onClick={() => question.optionsOnly ? onAnswer({ ...answers, [question.id]: option.label }) : set(question.id, option.label)}>
                   <span className="txt">{option.label}{option.description && <small>{option.description}</small>}</span>
                   <Icon name="checkmark" className="check" />
                 </button>
               ))}
             </div>
           )}
-          <input className="text-input" type={question.isSecret ? "password" : "text"} required disabled={busy} maxLength={4000}
-            autoComplete="off" aria-label={question.question}
-            placeholder={question.options?.length ? "Or type an answer…" : "Type your answer…"}
-            value={answers[question.id] || ""} onChange={event => set(question.id, event.target.value)} />
+          {!question.optionsOnly && <input className="text-input" type={question.isSecret ? "password" : "text"} required disabled={busy} maxLength={4000}
+            autoComplete={question.isSecret ? "new-password" : "off"} aria-label={question.question}
+            placeholder={question.options?.length ? "Or type an answer…" : question.isSecret ? "Stays on this computer" : "Type your answer…"}
+            value={answers[question.id] || ""} onChange={event => set(question.id, event.target.value)} />}
         </fieldset>
       ))}
-      <div className="actions">
-        <Button type="submit" size="lg" busy={busy} disabled={busy}>{busy ? "Sending…" : "Continue"}</Button>
-      </div>
+      {!(pending.questions || []).every(question => question.optionsOnly) && (
+        <div className="actions">
+          <Button type="submit" size="lg" busy={busy} disabled={busy}>{busy ? "Sending…" : "Continue"}</Button>
+        </div>
+      )}
     </form>
   );
 }
@@ -121,7 +131,7 @@ export function WaitingCard({ pending, onReview, agentName }) {
     <div className="waiting" role="status">
       <Tile icon={approval ? "hand_raised_fill" : "text_bubble"} color={approval ? "var(--orange)" : "var(--tint-fill)"} />
       <div className="txt">
-        <b>{approval ? "Waiting for your approval" : `${agentName} needs your input`}</b>
+        <b>{approval ? "Waiting for your approval" : pending.kind === "handoff" ? `${agentName} is waiting for you in the browser` : `${agentName} needs your input`}</b>
         <small>{pending.summary || pending.tool || "Answer to continue"}</small>
       </div>
       <Button onClick={onReview}>{approval ? "Review" : "Answer"}</Button>

@@ -5,7 +5,7 @@ GROUPS = {
     "files": {"read_file", "list_dir", "write_file", "edit_file", "multi_edit", "apply_patch", "create_project", "send_file"},
     "code": {"search_code", "find_files", "run_command", "run_tests", "execute_code", "semantic_search"},
     "web": {"web_search", "fetch_page", "download_url", "search_dark_web"},
-    "browser": {"browser", "browser_action", "dev_server"},
+    "browser": {"browser", "browser_action", "dev_server", "request_details"},
     "automation": {"manage_routine"},
     "git": {"git_status", "git_diff", "git_log", "git_commit"},
     "system": {"diagnose_system", "list_processes", "inspect_process", "kill_process", "run_command"},

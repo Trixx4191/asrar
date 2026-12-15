@@ -28,16 +28,32 @@ class Pending:
     tool: str
     future: asyncio.Future
     event: dict | None = None
+    raw: bool = False  # an input form: resolve with the answers themselves
 
 
 _pending: dict[str, Pending] = {}
 
 
-def request(conversation_id: str, tool: str) -> tuple[str, asyncio.Future]:
+def request(conversation_id: str, tool: str, raw: bool = False) -> tuple[str, asyncio.Future]:
     action_id = uuid.uuid4().hex[:16]
     future = asyncio.get_running_loop().create_future()
-    _pending[action_id] = Pending(conversation_id, tool, future)
+    _pending[action_id] = Pending(conversation_id, tool, future, raw=raw)
     return action_id, future
+
+
+def input_event(action_id: str, tool: str, summary: str, fields: list[dict]) -> dict:
+    """A form asking the user for details; secret fields are masked in the UI.
+    Each field: {id, label, secret}."""
+    event = {
+        "question_required": True, "runtime": "api", "kind": "details", "action_id": action_id,
+        "tool": tool, "summary": summary, "detail": "", "reason": "",
+        "questions": [{"id": field["id"], "question": field["label"], "isSecret": bool(field.get("secret")),
+                       "options": []} for field in fields],
+    }
+    pending = _pending.get(action_id)
+    if pending is not None:
+        pending.event = event
+    return event
 
 
 def question_event(action_id: str, tool: str, summary: str, detail: str, reason: str = "") -> dict:
@@ -60,11 +76,35 @@ def question_event(action_id: str, tool: str, summary: str, detail: str, reason:
     return event
 
 
+HANDOFF_DONE = "Done, continue"
+HANDOFF_CANCEL = "Cancel"
+
+
+def handoff_event(action_id: str, summary: str) -> dict:
+    """Ask the user to do a step themselves in the visible browser window."""
+    event = {
+        "question_required": True, "runtime": "api", "kind": "handoff", "action_id": action_id,
+        "tool": "browser", "summary": summary, "detail": "", "reason": "",
+        "questions": [{"id": "handoff", "question": "Finish this step in the browser window, then come back here.",
+                       "optionsOnly": True, "options": [
+                           {"label": HANDOFF_DONE, "description": "Asrār picks up from the page as you left it."},
+                           {"label": HANDOFF_CANCEL, "description": "Stop here; Asrār is told you didn't do it."},
+                       ]}],
+    }
+    pending = _pending.get(action_id)
+    if pending is not None:
+        pending.event = event
+    return event
+
+
 def answer(conversation_id: str, action_id: str, answers: dict) -> bool:
     """Resolve a pending approval; False when it is unknown or already answered."""
     pending = _pending.get(action_id)
     if pending is None or pending.conversation_id != conversation_id or pending.future.done():
         return False
+    if pending.raw:
+        pending.future.set_result({str(k): str(v) for k, v in (answers or {}).items()} if isinstance(answers, dict) else {})
+        return True
     raw = answers.get("decision") if isinstance(answers, dict) else None
     if raw is None and isinstance(answers, dict) and answers:
         raw = next(iter(answers.values()))

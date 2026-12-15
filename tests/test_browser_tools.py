@@ -163,7 +163,7 @@ class BrowserWiringTest(unittest.TestCase):
         self.assertEqual(permissions.tool_class("dev_server"), permissions.EXEC)
         # Browser tools are kept out of the default menu (they are heavy and rarely
         # the first reach) but stay one discover_tools("browser") call away.
-        self.assertEqual(tool_catalog.GROUPS["browser"], {"browser", "browser_action", "dev_server"})
+        self.assertEqual(tool_catalog.GROUPS["browser"], {"browser", "browser_action", "dev_server", "request_details"})
         self.assertNotIn("browser", tool_catalog.PROFILES["coding"])
         cat = tool_catalog.ToolCatalog(agent.TOOL_SCHEMAS)
         cat.configure("coding", reset=True)

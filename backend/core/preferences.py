@@ -43,6 +43,10 @@ class Preferences(BaseModel):
     # tor_enabled routes *all* web traffic through it (anonymity).
     tor_enabled: bool = False
     tor_proxy: str = Field(default="socks5://127.0.0.1:9050", max_length=120)
+    # The agent's browser: show its window on screen (needed to hand a step,
+    # like a CAPTCHA or 2FA code, to the user), and keep sign-ins between chats.
+    browser_visible: bool = False
+    browser_remember_logins: bool = True
     instructions: str = Field(default="", max_length=12000)
     show_activity: bool = True
     enter_to_send: bool = True

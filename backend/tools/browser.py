@@ -23,9 +23,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from core import vault
+
 SNAPSHOT_LIMIT = 24_000
 TEXT_LIMIT = 12_000
 DOWNLOAD_DIR = Path(__file__).resolve().parents[1].parent / "data" / "tool-output" / "browser-downloads"
+# Cookies and local storage shared by every chat when "remember sign-ins" is on,
+# so an account created or signed into once stays signed in.
+PROFILE_PATH = Path(os.environ.get("ASRAR_BROWSER_PROFILE")
+                    or Path(__file__).resolve().parents[1].parent / "data" / "browser-profile.json")
 ACTION_TIMEOUT_MS = 10_000
 NAVIGATION_TIMEOUT_MS = 30_000
 IDLE_CLOSE_SECONDS = 30 * 60
@@ -93,6 +99,9 @@ class Session:
     downloads: list = field(default_factory=list)      # {path, name} saved from the page
     downloads_reported: int = 0                         # how many have been handed back
     downloads_pending: int = 0                          # downloads still saving
+    secrets: list = field(default_factory=list)         # vault values typed here; scrubbed from output
+    remember: bool = False                              # save sign-ins to the shared profile
+    headed: bool = False                                # its window is on screen
 
     @property
     def page(self):
@@ -108,10 +117,34 @@ class BrowserManager:
         self._lock = asyncio.Lock()
         self.sessions: dict[str, Session] = {}
         self.headed = os.environ.get("ASRAR_BROWSER_HEADED", "") == "1"
+        self._launched_headed: bool | None = None
+
+    @staticmethod
+    def _prefs():
+        try:
+            from core.preferences import load_preferences
+            return load_preferences()
+        except Exception:
+            return None
+
+    def wants_headed(self) -> bool:
+        prefs = self._prefs()
+        return self.headed or bool(getattr(prefs, "browser_visible", False))
+
+    def remembers_logins(self) -> bool:
+        prefs = self._prefs()
+        return bool(getattr(prefs, "browser_remember_logins", True)) if prefs is not None else True
 
     async def _ensure_browser(self):
         if self._browser and self._browser.is_connected():
-            return self._browser
+            # The "show the browser" setting changed: relaunch once no chat is using it.
+            if self._launched_headed == self.wants_headed() or self.sessions:
+                return self._browser
+            try:
+                await self._browser.close()
+            except Exception:
+                pass
+            self._browser = None
         ok, message = available()
         if not ok:
             raise BrowserError(message)
@@ -130,8 +163,10 @@ class BrowserManager:
         except Exception:
             pass
         try:
+            headed = self.wants_headed()
             self._browser = await self._playwright.chromium.launch(
-                executable_path=chromium_path(), headless=not self.headed, args=args, **launch_kwargs)
+                executable_path=chromium_path(), headless=not headed, args=args, **launch_kwargs)
+            self._launched_headed = headed
         except Exception as exc:
             raise BrowserError(
                 "Could not start a browser. Install Chromium or Chrome, or run "
@@ -145,14 +180,43 @@ class BrowserManager:
                 existing.last_used = time.monotonic()
                 return existing
             browser = await self._ensure_browser()
+            remember = self.remembers_logins()
             context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True,
-                                                 ignore_https_errors=False)
+                                                 ignore_https_errors=False,
+                                                 storage_state=str(PROFILE_PATH) if remember and PROFILE_PATH.exists() else None)
             context.set_default_timeout(ACTION_TIMEOUT_MS)
             context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
             item = Session(context=context)
+            item.remember = remember
+            item.headed = bool(self._launched_headed)
             context.on("page", lambda page: self._attach(item, page))
             self.sessions[key] = item
             return item
+
+    async def save_logins(self, item: Session) -> None:
+        """Keep this chat's sign-ins for the next chat (owner-only file)."""
+        if not getattr(item, "remember", False):
+            return
+        try:
+            state = await item.context.storage_state()
+            PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = PROFILE_PATH.with_suffix(".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                import json
+                json.dump(state, handle)
+            os.replace(tmp, PROFILE_PATH)
+        except Exception:
+            pass  # a closed context or full disk shouldn't fail the action
+
+    async def forget_logins(self) -> None:
+        for item in list(self.sessions.values()):
+            item.remember = False
+            try:
+                await item.context.clear_cookies()
+            except Exception:
+                pass
+        PROFILE_PATH.unlink(missing_ok=True)
 
     async def _save_download(self, item: Session, download) -> None:
         """Save a file the page downloaded, so the agent can hand it to the user."""
@@ -234,6 +298,7 @@ class BrowserManager:
         for name in keys:
             item = self.sessions.pop(name, None)
             if item:
+                await self.save_logins(item)
                 try:
                     await item.context.close()
                 except Exception:
@@ -318,7 +383,7 @@ def _screenshot_dir(workspace: Path | None) -> Path:
 # ------------------------------------------------------------------ tools
 
 VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot", "text", "console", "network",
-                "wait", "tabs", "new_tab", "select_tab", "close_tab", "close")
+                "wait", "tabs", "new_tab", "select_tab", "close_tab", "close", "hand_off")
 ACT_ACTIONS = ("click", "double_click", "type", "fill", "press", "select", "check", "uncheck", "hover", "drag",
                "upload", "evaluate", "resize", "dialog", "scroll")
 
@@ -331,6 +396,8 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
     if action == "close":
         await manager.close(key)
         return {"text": "Closed this chat's browser."}
+    if action == "hand_off":
+        raise BrowserError("Nobody can take over the browser in this run; describe the step to the user instead.")
     item, page = await manager.page(key)
     if action == "navigate":
         url = check_url(args.get("url", ""), workspace)
@@ -352,6 +419,7 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
                     return {"text": f"Downloaded: {names}.", "downloads": new_downloads}
             raise BrowserError(f"Could not open {url}: {str(exc).splitlines()[0][:300]}") from exc
         status = f"HTTP {response.status}\n" if response is not None else ""
+        await manager.save_logins(item)
         result = {"text": status + await _state(page, item)}
         new_downloads = await _drain_downloads(item)
         if new_downloads:
@@ -434,6 +502,13 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
     if page is None:
         raise BrowserError("Open a page with the browser tool (action navigate) first.")
     item.dialogs.clear()
+    # Vault references ({{secret:id}}) are only ever typed, never handed to scripts or selectors.
+    for name, value in args.items():
+        if name not in {"text_value", "value"} and isinstance(value, str) and vault.REF_RE.search(value):
+            raise BrowserError("Secret references can only be typed (type/fill text_value).")
+    if action not in {"type", "fill"} and any(isinstance(args.get(k), str) and vault.REF_RE.search(args[k])
+                                               for k in ("text_value", "value")):
+        raise BrowserError("Secret references can only be typed (type/fill text_value).")
     if action == "resize":
         width, height = PRESETS.get(args.get("preset") or "", (args.get("width"), args.get("height")))
         if not (width and height):
@@ -467,6 +542,11 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
             await locator.dblclick()
         elif action in {"type", "fill"}:
             text = str(args.get("text_value") if args.get("text_value") is not None else args.get("value") or "")
+            try:
+                text, revealed = vault.substitute(text)
+            except KeyError:
+                raise BrowserError("That secret reference is unknown or was deleted; ask the user again with request_details.")
+            item.secrets.extend(value for value in revealed if value not in item.secrets)
             if args.get("slowly"):
                 await locator.press_sequentially(text)
             else:
@@ -502,6 +582,7 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
     await asyncio.sleep(0.2)
     page = item.page  # a click may have opened a new tab
     new_downloads = await _drain_downloads(item)
+    await manager.save_logins(item)
     note = f"Done: {action} {_label(args)}."
     if new_downloads:
         note += " Downloaded: " + ", ".join(d["name"] for d in new_downloads) + "."
@@ -509,6 +590,12 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
     if new_downloads:
         result["downloads"] = new_downloads
     return result
+
+
+def scrub(key: str, text: str) -> str:
+    """Blank out any secret this chat's browser has typed from text for the model."""
+    item = manager.sessions.get(key)
+    return vault.scrub(text, item.secrets) if item is not None and item.secrets else text
 
 
 async def _drain_downloads(item: Session, max_wait: float = 60.0) -> list:

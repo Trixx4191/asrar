@@ -41,7 +41,7 @@ TASK_SIGNALS: dict[str, list[str]] = {
         "search", "find online", "look up", "browse", "latest", "news",
         "current", "today", "recent", "what is happening", "google",
         "website", "url", "link", "surf", "research online", "check online",
-        "up to date", "as of",
+        "up to date", "as of", "sign up", "create an account", "log in to", "sign in to",
     ],
     "coding": [
         "code", "write a script", "python", "javascript", "function",
@@ -119,6 +119,11 @@ _PRIMARY_INTENTS = [
     (r"^(?:write|draft|edit|create|rewrite|format|proofread)\b.*\b(?:essay|report|letter|email|pdf|docx|document|article|blog|paragraph)\b", "document_work"),
     (r"^(?:fix|debug|repair|refactor|review|optimi[sz]e|implement)\b.*\b(?:tests?|ci|code|bug|function|script|app|application|ui|frontend|backend|architecture|api|website|page|component)\b", "coding"),
     (r"^(?:build|develop|implement|scaffold|refactor|compile)\b", "coding"),
+    # Doing things on a site for the user (accounts, sign-ins, forms) needs the browser.
+    (r"\b(?:sign(?:\s|-)?(?:me\s)?up|register|create (?:an |my |a |me an? )?(?:new )?account(?!\s+(?:system|feature|page|flow|model|table|api|module))|make (?:me )?an account|"
+     r"open an account|log ?in(?:to)?|sign ?in(?:to)?|fill (?:in|out)\b.*\b(?:form|application)|"
+     r"submit\b.*\b(?:form|application))\b.*\b(?:on|at|to|for|into)\b.*"
+     r"(?:https?://|www\.|\b[a-z0-9-]+\.[a-z]{2,}\b|\bsite\b|\bwebsite\b|\bplatform\b|\bportal\b|\bapp\b)", "web_research"),
     (r"^(?:write|create|edit|add|update)\b.*\b(?:python|javascript|typescript|rust|golang|function|class|code|script|app|application|website|webpage|component|api)\b", "coding"),
     (r"^(?:why|how)\b.*\b(?:code|function|app|application|test|script|api)\b.*\b(?:crash(?:es|ing)?|fail(?:s|ing)?|broken|error|slow|not working)\b", "coding"),
     (r"^make\b.*\b(?:app|application|website|code|ui)\b.*\b(?:fast(?:er)?|responsive|work)\b", "coding"),

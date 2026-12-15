@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Icon from "../Icon";
-import { Switch } from "../ui/Controls";
+import { IconButton, Switch } from "../ui/Controls";
+import { api } from "../../api";
 import { Cell, FieldCell, Group } from "../ui/List";
 import { SettingsPage, useSave } from "./Page";
 import { PERMISSION_ICONS, PERMISSION_MODES, permissionMode } from "../../permissions";
@@ -69,6 +70,59 @@ export default function Permissions({ preferences, savePreferences }) {
         <FieldCell label="Tor proxy" value={proxy} onChange={setProxy} onCommit={commitProxy}
           placeholder={DEFAULT_TOR_PROXY} mono disabled={offline} />
       </Group>
+
+      <BrowserSettings preferences={preferences} save={save} offline={offline} />
     </SettingsPage>
+  );
+}
+
+// The agent's browser: visible window, remembered sign-ins, and the account
+// details the user has handed it (stored encrypted; values never leave the vault).
+function BrowserSettings({ preferences, save, offline }) {
+  const [accounts, setAccounts] = useState({ entries: [], has_logins: false });
+  const [error, setError] = useState("");
+  const load = () => api("/browser/accounts").then(setAccounts).catch(e => setError(e.message));
+  useEffect(() => { if (!offline) load(); }, [offline]);
+
+  async function remove(path) {
+    setError("");
+    try { await api(path, { method: "DELETE" }); await load(); } catch (e) { setError(e.message); }
+  }
+
+  const sites = {};
+  for (const entry of accounts.entries) (sites[entry.site || "Other"] ||= []).push(entry);
+
+  return (
+    <>
+      <Group header="Browser"
+        footer="Show the window to watch Asrār work, and to take over for steps only you should do, like a CAPTCHA or a verification code. Takes effect the next time a chat opens the browser.">
+        <Cell icon="macwindow" color="var(--blue)" title="Show the browser window"
+          sub="Open the agent's browser on screen instead of in the background.">
+          <Switch label="Show the browser window" checked={preferences?.browser_visible === true} disabled={offline}
+            onChange={value => save({ browser_visible: value })} />
+        </Cell>
+        <Cell icon="person_crop_circle_badge_checkmark" color="var(--green)" title="Remember sign-ins"
+          sub="Stay signed in to sites between chats.">
+          <Switch label="Remember sign-ins" checked={preferences?.browser_remember_logins !== false} disabled={offline}
+            onChange={value => save({ browser_remember_logins: value })} />
+        </Cell>
+        {accounts.has_logins && (
+          <Cell icon="square_arrow_left" color="var(--red)" title="Sign out of every site" destructive
+            onClick={() => remove("/browser/logins")} disabled={offline} />
+        )}
+      </Group>
+
+      <Group header="Saved account details"
+        footer={error || "Details you gave Asrār for signing up or in. Passwords are encrypted on this computer and are never shown to the AI."}>
+        {Object.keys(sites).length === 0 && <Cell title="None yet" sub="Ask Asrār to create an account and it will ask you for the details." />}
+        {Object.entries(sites).map(([site, entries]) => (
+          <Cell key={site} icon="globe" color="var(--indigo)" title={site}
+            sub={entries.map(entry => entry.secret ? `${entry.label} ••••` : entry.label).join(" · ")}>
+            <IconButton icon="trash" label={`Forget details for ${site}`} disabled={offline}
+              onClick={() => remove(site === "Other" ? `/browser/accounts/${entries[0].id}` : `/browser/accounts?site=${encodeURIComponent(site)}`)} />
+          </Cell>
+        ))}
+      </Group>
+    </>
   );
 }

@@ -27,6 +27,7 @@ import contextvars
 import itertools
 import math
 import re
+from urllib.parse import urlsplit
 from contextlib import aclosing
 import time
 from dataclasses import dataclass
@@ -41,7 +42,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from core.classifier import classify_task
 from core.router import route, route_async, load_registry
 from core import supervisor, memory, hooks, orchestrator, skills as skill_catalog
-from core import delivery
+from core import delivery, vault
 from core import context as context_mgr
 from core import runtime as runtime_mgr
 from core.tool_catalog import DISCOVERY_SCHEMA
@@ -380,7 +381,10 @@ TOOL_SCHEMAS: list[dict] = [
                 "tree with element refs like e12; returned after every navigation and action), text, screenshot "
                 "(saved as PNG and shown to the user; optional ref/selector, full_page), console (errors and "
                 "warnings; only_errors=false for all), network (failed requests), wait (text, text_gone, or "
-                "seconds), back, forward, reload, tabs, new_tab, select_tab/close_tab (index), close. "
+                "seconds), back, forward, reload, tabs, new_tab, select_tab/close_tab (index), close, hand_off "
+                "(reason: give the user control for a step only a person may do, such as a CAPTCHA, a "
+                "verification code or a 'confirm it's you' check; waits until they press Done, then returns the "
+                "page). Never try to solve CAPTCHAs or get around bot checks yourself: hand_off instead. "
                 "Read pages with snapshot, not screenshots; act on them with browser_action. Files the page "
                 "downloads (a clicked download link, or navigating to a file URL) are saved and sent to the "
                 "user automatically as download cards."
@@ -389,8 +393,10 @@ TOOL_SCHEMAS: list[dict] = [
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["navigate", "back", "forward", "reload", "snapshot", "screenshot", "text",
-                                                          "console", "network", "wait", "tabs", "new_tab", "select_tab", "close_tab", "close"]},
+                                                          "console", "network", "wait", "tabs", "new_tab", "select_tab", "close_tab", "close",
+                                                          "hand_off"]},
                     "url": {"type": "string"},
+                    "reason": {"type": "string", "description": "hand_off: what the user should do, shown to them"},
                     "ref": {"type": "string", "description": "Element ref from the snapshot, for an element screenshot"},
                     "selector": {"type": "string"},
                     "full_page": {"type": "boolean"},
@@ -415,8 +421,9 @@ TOOL_SCHEMAS: list[dict] = [
                 "Enter, Control+A), select (values), check, uncheck, hover, drag (target_ref), upload (files in the "
                 "workspace), scroll (amount), evaluate (script: a JavaScript function or expression; with ref, gets "
                 "the element), resize (preset mobile/tablet/desktop, or width+height), dialog (accept true/false for "
-                "future alerts). Returns the new snapshot. Never enter real passwords, payment details or other "
-                "secrets the user did not give you for this test."
+                "future alerts). Returns the new snapshot. For account sign-ups and sign-ins, get the user's details "
+                "with request_details and type secrets by their {{secret:...}} reference. Never invent passwords "
+                "or enter payment details or secrets the user did not give you."
             ),
             "parameters": {
                 "type": "object",
@@ -446,6 +453,42 @@ TOOL_SCHEMAS: list[dict] = [
                     "accept": {"type": "boolean"},
                 },
                 "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "request_details",
+            "description": (
+                "Ask the user for details you need, such as the email, username and password for an account "
+                "they want you to create or sign in to, then wait for their answer. Never invent account "
+                "details and never ask for them in chat: use this. Mark passwords, codes and other secrets "
+                "secret=true: you get a reference like {{secret:ab12cd34}} instead of the value. Pass the "
+                "reference as text_value to browser_action type/fill and the browser types the real value; you "
+                "never see it. Details are saved encrypted per site, so pass site (e.g. example.com) and a later "
+                "sign-in reuses them without asking again (ask_again=true to replace them)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reason": {"type": "string", "description": "One line shown to the user, e.g. 'To create your account on example.com'"},
+                    "site": {"type": "string", "description": "The site the details are for"},
+                    "fields": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string", "description": "Short key, e.g. email, username, password"},
+                                "label": {"type": "string", "description": "What the user sees, e.g. 'Password for example.com'"},
+                                "secret": {"type": "boolean"},
+                            },
+                            "required": ["id", "label"],
+                        },
+                    },
+                    "ask_again": {"type": "boolean"},
+                },
+                "required": ["reason", "fields"],
             },
         },
     },
@@ -1262,6 +1305,9 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
         elif name == "search_dark_web":
             return await web.search_dark_web(args["query"])
 
+        elif name == "request_details":
+            return "Error: this run cannot show the user a form. Ask for the details in your final message."
+
         elif name in {"browser", "browser_action"}:
             from tools import browser as browser_tool
             key = conversation_id or "default"
@@ -1271,7 +1317,8 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
                 return f"Error: {exc}"
             except Exception as exc:  # Playwright timeouts and target errors
                 first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
-                return f"Error: {first[:400]}. Take a fresh snapshot and use a ref from it."
+                return browser_tool.scrub(key, f"Error: {first[:400]}. Take a fresh snapshot and use a ref from it.")
+            result["text"] = browser_tool.scrub(key, result["text"])
             # Files the page downloaded go straight to the user as download cards
             # (offered here, in this context, so _run_one turns them into events).
             sent = []
@@ -2343,6 +2390,46 @@ def _assistant_message(text: str, tool_calls: list[dict]) -> dict:
     return message
 
 
+def _details_fields(args: dict) -> list[dict]:
+    """The fields a request_details call asks for, cleaned up."""
+    fields, seen = [], set()
+    for raw in args.get("fields") or []:
+        if not isinstance(raw, dict):
+            continue
+        field_id = re.sub(r"[^a-z0-9_]+", "_", str(raw.get("id") or raw.get("label") or "").strip().lower()).strip("_")[:40]
+        if not field_id or field_id in seen:
+            continue
+        seen.add(field_id)
+        label = str(raw.get("label") or field_id.replace("_", " ").capitalize())[:200]
+        secret = bool(raw.get("secret")) or any(word in field_id for word in ("password", "passcode", "pin", "secret", "otp", "code", "cvv"))
+        fields.append({"id": field_id, "label": label, "secret": secret})
+    return fields[:12]
+
+
+def _details_result(site: str, fields: list[dict], answers: dict, saved: dict) -> str:
+    """Store new answers in the vault and describe every field for the model:
+    plain values as themselves, secrets only as {{secret:id}} references."""
+    lines = []
+    for field in fields:
+        if field["id"] in answers:
+            value = str(answers[field["id"]]).strip("\n")
+            if not value:
+                lines.append(f"- {field['id']}: (left blank by the user)")
+                continue
+            entry_id = vault.store(value, field["label"], site=site, field=field["id"], secret=field["secret"])
+            lines.append(f"- {field['id']}: {vault.ref(entry_id)}" if field["secret"] else f"- {field['id']}: {value}")
+        elif field["id"] in saved:
+            entry = saved[field["id"]]
+            if entry.get("secret", True):
+                lines.append(f"- {field['id']}: {vault.ref(entry['id'])} (saved)")
+            else:
+                lines.append(f"- {field['id']}: {vault.reveal(entry['id']) or ''} (saved)")
+    head = f"The user's details{' for ' + site if site else ''}:"
+    tail = ("Secrets are references: pass them as text_value to browser_action type/fill and the real value is "
+            "typed. Never repeat them to the user or try to read them back from the page.")
+    return "\n".join([head, *lines, tail])
+
+
 def _decision_text(decision: str) -> str:
     return {"allow": "allowed", "allow_chat": "allowed for this chat", "deny": "denied"}.get(decision, decision)
 
@@ -2954,6 +3041,79 @@ async def _agent_events(
                     yield {"checkpoint": {"id": checkpoint.id, "label": checkpoint.label,
                                           "workspace": checkpoint.workspace, "created_at": checkpoint.created_at}}
 
+            # request_details pauses the turn on a form; the answers become its result.
+            prefilled: dict[int, str] = {}
+            for index, tc in enumerate(tool_calls):
+                if (verdicts.get(index) or permissions.Decision("allow")).action != "allow":
+                    continue
+                call_args = tc["args"] if isinstance(tc["args"], dict) else {}
+                if tc["name"] == "browser" and call_args.get("action") == "hand_off":
+                    from tools import browser as browser_tool
+                    key = conversation_id or "default"
+                    item = browser_tool.manager.sessions.get(key)
+                    if item is None or item.page is None:
+                        prefilled[index] = "Error: open the page with the browser tool first."
+                    elif not item.headed:
+                        prefilled[index] = ("Error: the browser window is hidden, so the user cannot take over. Tell the "
+                                            "user to turn on \"Show the browser window\" in Settings → Permissions; "
+                                            "the next browser you open will be visible.")
+                    elif not (streaming and conversation_id and not options.subagent):
+                        prefilled[index] = "Error: nobody can take over the browser in this run; describe the step instead."
+                    else:
+                        try:
+                            await item.page.bring_to_front()
+                        except Exception:
+                            pass
+                        action_id, future = approvals.request(conversation_id, "browser", raw=True)
+                        reason = str(call_args.get("reason") or "Asrār needs you to do a step in the browser window.")[:300]
+                        yield approvals.handoff_event(action_id, reason)
+                        try:
+                            answers = await future
+                        finally:
+                            approvals.discard(action_id)
+                        yield {"approval_resolved": True, "action_id": action_id, "decision": "answered"}
+                        if answers.get("handoff") == approvals.HANDOFF_CANCEL:
+                            prefilled[index] = "The user cancelled: they did not do this step. Ask how they want to proceed."
+                        else:
+                            try:
+                                state = (await browser_tool.view(key, {"action": "snapshot"}, workspace.current()))["text"]
+                            except Exception as exc:
+                                state = f"(Could not read the page: {str(exc).splitlines()[0][:200]})"
+                            prefilled[index] = browser_tool.scrub(key, "The user finished the step in the browser window. "
+                                                                       "The page now:\n" + state)
+                    continue
+                if tc["name"] != "request_details":
+                    continue
+                fields = _details_fields(call_args)
+                if not fields:
+                    prefilled[index] = "Error: give at least one field with an id and a label."
+                    continue
+                site = str(call_args.get("site") or "").strip()
+                if not re.search(r"[.:]", site):  # a name, not an address: use the page the browser is on
+                    from tools import browser as browser_tool
+                    open_item = browser_tool.manager.sessions.get(conversation_id or "default")
+                    page_url = getattr(open_item.page, "url", "") if open_item is not None and open_item.page else ""
+                    if page_url.startswith(("http://", "https://")):
+                        site = urlsplit(page_url).netloc
+                saved = vault.for_site(site) if site and not call_args.get("ask_again") else {}
+                missing = [field for field in fields if field["id"] not in saved]
+                answers: dict = {}
+                if missing:
+                    if not (streaming and conversation_id and not options.subagent):
+                        prefilled[index] = ("Error: nobody is available to answer a form in this run. "
+                                            "Ask the user for these details in your final message instead.")
+                        continue
+                    action_id, future = approvals.request(conversation_id, "request_details", raw=True)
+                    reason = str(call_args.get("reason") or "Asrār needs some details to continue.")[:300]
+                    yield approvals.input_event(action_id, "request_details", reason, missing)
+                    try:
+                        answers = await future
+                    finally:
+                        approvals.discard(action_id)
+                    yield {"approval_resolved": True, "action_id": action_id, "decision": "answered"}
+                    memory.log_event(conversation_id, "details", {"site": site, "fields": [f["id"] for f in missing]})
+                prefilled[index] = _details_result(site, fields, answers, saved)
+
             diffs_by_index: dict[int, list[dict]] = {}
             attachments_by_index: dict[int, list[dict]] = {}
 
@@ -2961,6 +3121,8 @@ async def _agent_events(
                 verdict = verdicts.get(index) or permissions.Decision("allow")
                 if verdict.action != "allow":
                     return f"⛔ Not run: {verdict.reason}"
+                if index in prefilled:
+                    return prefilled[index]
                 token = _sandbox_var.set(
                     sandbox.SandboxSpec(verdict.sandbox, str(workspace.current()),
                                         network=getattr(preferences, "command_network", True))

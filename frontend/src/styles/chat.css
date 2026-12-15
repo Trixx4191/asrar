@@ -357,6 +357,8 @@ pre.sheet-preview.code {
 .question-sheet form { display: flex; flex-direction: column; }
 .question { border: 0; margin: 0 0 14px; padding: 0; text-align: left; min-width: 0; }
 .question legend { font-size: 14px; font-weight: 600; margin: 0 0 8px; padding: 0; line-height: 1.4; }
+.secret-note { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--text-secondary, inherit); opacity: .85; margin: 0 0 14px; text-align: left; line-height: 1.45; }
+.secret-note i { flex: none; margin-top: 2px; }
 .question .options { display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; background: var(--fill-4); border: .5px solid var(--sep); margin-bottom: 8px; }
 .option { display: flex; align-items: center; gap: 10px; padding: 9px 12px; font-size: 13.5px; text-align: left; }
 .option + .option { border-top: .5px solid var(--sep); }
