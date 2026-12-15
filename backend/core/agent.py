@@ -381,7 +381,9 @@ TOOL_SCHEMAS: list[dict] = [
                 "(saved as PNG and shown to the user; optional ref/selector, full_page), console (errors and "
                 "warnings; only_errors=false for all), network (failed requests), wait (text, text_gone, or "
                 "seconds), back, forward, reload, tabs, new_tab, select_tab/close_tab (index), close. "
-                "Read pages with snapshot, not screenshots; act on them with browser_action."
+                "Read pages with snapshot, not screenshots; act on them with browser_action. Files the page "
+                "downloads (a clicked download link, or navigating to a file URL) are saved and sent to the "
+                "user automatically as download cards."
             ),
             "parameters": {
                 "type": "object",
@@ -1270,6 +1272,17 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
             except Exception as exc:  # Playwright timeouts and target errors
                 first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
                 return f"Error: {first[:400]}. Take a fresh snapshot and use a ref from it."
+            # Files the page downloaded go straight to the user as download cards
+            # (offered here, in this context, so _run_one turns them into events).
+            sent = []
+            for item in result.get("downloads") or []:
+                try:
+                    delivery.offer(item["path"], item.get("name"))
+                    sent.append(item.get("name") or Path(item["path"]).name)
+                except Exception:
+                    pass
+            if sent:
+                return result["text"] + f"\n\nSent to the user: {', '.join(sent)} (saved under data/tool-output/browser-downloads)."
             return result["text"]
 
         elif name == "dev_server":

@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 SNAPSHOT_LIMIT = 24_000
 TEXT_LIMIT = 12_000
+DOWNLOAD_DIR = Path(__file__).resolve().parents[1].parent / "data" / "tool-output" / "browser-downloads"
 ACTION_TIMEOUT_MS = 10_000
 NAVIGATION_TIMEOUT_MS = 30_000
 IDLE_CLOSE_SECONDS = 30 * 60
@@ -89,6 +90,9 @@ class Session:
     dialog_policy: str = "accept"
     last_used: float = field(default_factory=time.monotonic)
     profile: str = ""
+    downloads: list = field(default_factory=list)      # {path, name} saved from the page
+    downloads_reported: int = 0                         # how many have been handed back
+    downloads_pending: int = 0                          # downloads still saving
 
     @property
     def page(self):
@@ -141,7 +145,7 @@ class BrowserManager:
                 existing.last_used = time.monotonic()
                 return existing
             browser = await self._ensure_browser()
-            context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=False,
+            context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True,
                                                  ignore_https_errors=False)
             context.set_default_timeout(ACTION_TIMEOUT_MS)
             context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
@@ -150,11 +154,34 @@ class BrowserManager:
             self.sessions[key] = item
             return item
 
+    async def _save_download(self, item: Session, download) -> None:
+        """Save a file the page downloaded, so the agent can hand it to the user."""
+        try:
+            DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            name = download.suggested_filename or "download"
+            target = DOWNLOAD_DIR / name
+            # Avoid clobbering a previous download of the same name.
+            if target.exists():
+                stem, suffix = target.stem, target.suffix
+                target = DOWNLOAD_DIR / f"{stem}-{int(time.time())}{suffix}"
+            await download.save_as(str(target))
+            item.downloads.append({"path": str(target), "name": name})
+        except Exception:
+            pass  # a cancelled/failed download shouldn't break the action
+        finally:
+            item.downloads_pending = max(0, item.downloads_pending - 1)
+
     def _attach(self, item: Session, page) -> None:
         if page in item.pages:
             return
         item.pages.append(page)
         item.current = len(item.pages) - 1
+
+        def on_download(download):
+            item.downloads_pending += 1
+            asyncio.create_task(self._save_download(item, download))
+
+        page.on("download", on_download)
 
         def on_console(message):
             item.console.append({"type": message.type, "text": message.text[:2000], "url": page.url,
@@ -315,9 +342,22 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
             except Exception:
                 pass
         except Exception as exc:
+            # Opening a file URL directly starts a download instead of a page;
+            # Playwright reports that as an error, but it's what we wanted.
+            if "download is starting" in str(exc).lower():
+                await asyncio.sleep(0.2)  # let the download event register
+                new_downloads = await _drain_downloads(item)
+                if new_downloads:
+                    names = ", ".join(d["name"] for d in new_downloads)
+                    return {"text": f"Downloaded: {names}.", "downloads": new_downloads}
             raise BrowserError(f"Could not open {url}: {str(exc).splitlines()[0][:300]}") from exc
         status = f"HTTP {response.status}\n" if response is not None else ""
-        return {"text": status + await _state(page, item)}
+        result = {"text": status + await _state(page, item)}
+        new_downloads = await _drain_downloads(item)
+        if new_downloads:
+            result["downloads"] = new_downloads
+            result["text"] = "Downloaded: " + ", ".join(d["name"] for d in new_downloads) + ".\n" + result["text"]
+        return result
     if action in {"back", "forward", "reload"}:
         await getattr(page, {"back": "go_back", "forward": "go_forward", "reload": "reload"}[action])()
         return {"text": await _state(page, item)}
@@ -355,7 +395,12 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
             await page.get_by_text(str(args["text_gone"])).first.wait_for(state="hidden", timeout=min(int(args.get("seconds") or 10), 60) * 1000)
         else:
             await asyncio.sleep(min(float(args.get("seconds") or 1), 30))
-        return {"text": await _state(page, item)}
+        result = {"text": await _state(page, item)}
+        new_downloads = await _drain_downloads(item)
+        if new_downloads:
+            result["downloads"] = new_downloads
+            result["text"] = "Downloaded: " + ", ".join(d["name"] for d in new_downloads) + ".\n" + result["text"]
+        return result
     if action == "tabs":
         rows = []
         for index, tab in enumerate(item.pages):
@@ -456,7 +501,26 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         pass
     await asyncio.sleep(0.2)
     page = item.page  # a click may have opened a new tab
-    return {"text": f"Done: {action} {_label(args)}.\n" + await _state(page, item)}
+    new_downloads = await _drain_downloads(item)
+    note = f"Done: {action} {_label(args)}."
+    if new_downloads:
+        note += " Downloaded: " + ", ".join(d["name"] for d in new_downloads) + "."
+    result = {"text": note + "\n" + await _state(page, item)}
+    if new_downloads:
+        result["downloads"] = new_downloads
+    return result
+
+
+async def _drain_downloads(item: Session, max_wait: float = 60.0) -> list:
+    """Files the page downloaded since the last report. Waits only while a
+    download is actually still saving, so ordinary clicks pay nothing."""
+    waited = 0.0
+    while item.downloads_pending > 0 and waited < max_wait:
+        await asyncio.sleep(0.1)
+        waited += 0.1
+    new = item.downloads[item.downloads_reported:]
+    item.downloads_reported = len(item.downloads)
+    return list(new)
 
 
 def image_data_url(path: str) -> str | None:
