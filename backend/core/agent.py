@@ -388,7 +388,8 @@ TOOL_SCHEMAS: list[dict] = [
                 "warnings; only_errors=false for all), network (failed requests), wait (text, text_gone, or "
                 "seconds), back, forward, reload, tabs, new_tab, select_tab/close_tab (index), close, "
                 "form (every field with its question, type, options, current value, limits and errors: use it "
-                "before filling any form), field_options (field: list a dropdown's choices), hand_off "
+                "before filling any form), field_options (field: list a dropdown's choices), show_window (put "
+                "the browser on the user's screen, keeping its tabs and sign-ins), hand_off "
                 "(reason: give the user control for a step only a person may do, such as a CAPTCHA, a "
                 "verification code or a 'confirm it's you' check; waits until they press Done, then returns the "
                 "page). Never try to solve CAPTCHAs or get around bot checks yourself: hand_off instead. "
@@ -401,7 +402,7 @@ TOOL_SCHEMAS: list[dict] = [
                 "properties": {
                     "action": {"type": "string", "enum": ["navigate", "back", "forward", "reload", "snapshot", "screenshot", "text",
                                                           "console", "network", "wait", "tabs", "new_tab", "select_tab", "close_tab", "close",
-                                                          "hand_off", "form", "field_options"]},
+                                                          "hand_off", "form", "field_options", "show_window"]},
                     "field": {"type": "string", "description": "field_options: a field id from form"},
                     "url": {"type": "string"},
                     "reason": {"type": "string", "description": "hand_off: what the user should do, shown to them"},
@@ -432,7 +433,7 @@ TOOL_SCHEMAS: list[dict] = [
                 "future alerts). Returns the new snapshot. To fill a form accurately: browser form, then one fill_form "
                 "with every answer you have (exact option text), check each ✓/✗ line it returns, press the page's "
                 "Continue/Save button, and run form again to confirm the answers stuck. Copy the user's wording "
-                "exactly; never guess an answer. For account sign-ups and sign-ins, get the user's details "
+                "exactly; never guess an answer. Leave certification boxes, signatures and final Submit to the user. For account sign-ups and sign-ins, get the user's details "
                 "with request_details and type secrets by their {{secret:...}} reference. Never invent passwords "
                 "or enter payment details or secrets the user did not give you."
             ),

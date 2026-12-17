@@ -49,19 +49,29 @@ _READ_JS = r"""
   };
   // Text that comes before el inside its nearest container that has some:
   // that is where portals put the question when the input has no label.
+  const CONTROL = "input:not([type=hidden]), textarea, select, [role=combobox], [contenteditable=true]";
+  // Text between the previous field and el: that is where portals put the
+  // question when the input has no label. Climb until some is found.
   const precedingText = (el, skip) => {
+    const mine = n => n === el || el.contains(n) || (skip && skip.some(s => s === n || s.contains(n)));
     let node = el;
     for (let depth = 0; depth < 7 && node.parentElement; depth++) {
       node = node.parentElement;
-      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-      const parts = [];
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+      let parts = [];
       while (walker.nextNode()) {
         const t = walker.currentNode;
-        if (!(el.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING)) break;
+        if (t === el || !(el.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING) || t.contains?.(el)) {
+          if (t === el || t.contains?.(el)) { if (t === el) break; else continue; }
+          break;
+        }
+        if (t.nodeType === 1) {
+          if (t.matches(CONTROL) && !mine(t)) parts = [];   // a previous field: its question is not ours
+          continue;
+        }
         const parent = t.parentElement;
-        if (!parent || !visible(parent) || parent.closest("script,style,[aria-hidden=true]")) continue;
-        if (skip && skip.some(s => s.contains(t))) continue;
-        if (parent.closest("[role=option], option")) continue;
+        if (!parent || !visible(parent) || parent.closest("script,style,[aria-hidden=true],select,option,[role=option],[role=listbox]")) continue;
+        if (mine(parent)) continue;
         const text = clean(t.textContent);
         if (text) parts.push(text);
       }
@@ -73,9 +83,11 @@ _READ_JS = r"""
     return "";
   };
   const container = el => el.closest("fieldset, [role=group], [role=radiogroup], mat-radio-group, .form-group, .question, [class*=question], [class*=field], li") || el.parentElement;
+  // A "12/200 words" counter that belongs to this field alone.
   const counterText = el => {
-    const box = container(el);
-    for (let n = box, d = 0; n && d < 3; n = n.parentElement, d++) {
+    for (let n = el.parentElement, d = 0; n && d < 3; n = n.parentElement, d++) {
+      const others = [...n.querySelectorAll(CONTROL)].filter(c => c !== el && c.type !== "radio");
+      if (others.length) return "";
       const m = (n.innerText || "").match(/\b\d+\s*\/\s*\d+\s*(words?|characters?|chars?)\b/i);
       if (m) return m[0];
     }
@@ -93,6 +105,7 @@ _READ_JS = r"""
     }
     return clean([...new Set(parts)].join(" ")).slice(0, 200);
   };
+  const stripCounters = t => clean((t || "").replace(/\b\d+\s*\/\s*\d+\s*(words?|characters?|chars?)\b/gi, "").replace(/^[\s—-]+/, ""));
   const required = el => el.required || el.getAttribute("aria-required") === "true";
 
   document.querySelectorAll(`[${ATTR}]`).forEach(e => e.removeAttribute(ATTR));
@@ -125,7 +138,7 @@ _READ_JS = r"""
         const checked = radios.find(r => r.checked);
         const id = tag(holder);
         radios.forEach((r, i) => r.setAttribute("data-asrar-option", String(i)));
-        fields.push({id, kind: "radio", question: clean(question), value: checked ? (ownLabel(checked) || checked.value) : "",
+        fields.push({id, kind: "radio", question: stripCounters(question), value: checked ? (ownLabel(checked) || checked.value) : "",
                      options: opts, required: radios.some(required) || required(holder), error: errorText(radios[0])});
       }
       continue;
@@ -157,10 +170,10 @@ _READ_JS = r"""
     const before = precedingText(el, el.labels ? [...el.labels] : []);
     // An option-like label ("Yes", "Fall 2027") is not a question: prefer the text before the field.
     const question = kind === "checkbox"
-      ? clean((before && label && !before.endsWith(label) ? before + " — " : "") + label)
+      ? clean((before && label && !before.endsWith(label) && before.length < 200 ? before + " — " : "") + (label || before))
       : (label && label.length > 3 && !/^(type your answer|select|choose|search)/i.test(label) ? label : (before || label));
 
-    const field = {id: tag(el), kind, question: clean(question), required: required(el), error: errorText(el)};
+    const field = {id: tag(el), kind, question: stripCounters(question), required: required(el), error: errorText(el)};
     if (kind === "checkbox") field.value = el.checked ? "checked" : "unchecked";
     else if (kind === "select" || kind === "multiselect") {
       field.options = [...el.options].map(o => clean(o.label || o.text)).filter(Boolean);
@@ -411,10 +424,15 @@ async def fill_form(page, items: list[dict], reveal=None) -> tuple[list[str], li
         if current:
             fresh = await read_form(page)
             # Map by order and question so re-tagging does not confuse the comparison.
+            by_id = {field["id"]: field for field in fresh}
             by_question = {}
             for field in fresh:
                 by_question.setdefault((field["kind"], _norm(field.get("question"))), []).append(field)
             for field_id, field in fields.items():
+                same_id = by_id.get(field_id)
+                if same_id and same_id["kind"] == field["kind"] and _norm(same_id.get("question")) == _norm(field.get("question")):
+                    after[field_id] = same_id
+                    continue
                 same = by_question.get((field["kind"], _norm(field.get("question"))), [])
                 if same:
                     after[field_id] = same.pop(0)
@@ -435,7 +453,10 @@ async def fill_form(page, items: list[dict], reveal=None) -> tuple[list[str], li
         if now and now.get("error"):
             extras.append("⚠ " + now["error"])
         if _matches(field, field["_wanted"], now):
-            report.append(f"✓ {field_id} {name!r} = {_short(field['_shown'], 60)!r}" + (f" ({'; '.join(extras)})" if extras else ""))
+            shown = field["_shown"]
+            if field["kind"] in {"radio", "select", "combobox", "checkbox", "multiselect"} and now and now.get("value"):
+                shown = now["value"]  # the option the page actually holds
+            report.append(f"✓ {field_id} {name!r} = {_short(shown, 60)!r}" + (f" ({'; '.join(extras)})" if extras else ""))
         else:
             got = now.get("value") if now else "(could not read back)"
             report.append(f"? {field_id} {name!r}: wanted {_short(field['_shown'], 60)!r}, the page now shows "

@@ -470,7 +470,8 @@ def _screenshot_dir(workspace: Path | None) -> Path:
 # ------------------------------------------------------------------ tools
 
 VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot", "text", "console", "network",
-                "wait", "tabs", "new_tab", "select_tab", "close_tab", "close", "hand_off", "form", "field_options")
+                "wait", "tabs", "new_tab", "select_tab", "close_tab", "close", "hand_off", "form", "field_options",
+                "show_window")
 ACT_ACTIONS = ("click", "double_click", "type", "fill", "press", "select", "check", "uncheck", "hover", "drag",
                "upload", "evaluate", "resize", "dialog", "scroll", "fill_form")
 
@@ -517,6 +518,15 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
             result["downloads"] = new_downloads
             result["text"] = "Downloaded: " + ", ".join(d["name"] for d in new_downloads) + ".\n" + result["text"]
         return result
+    if action == "show_window":
+        item = await manager.show(key)
+        try:
+            await item.page.bring_to_front()
+        except Exception:
+            pass
+        return {"text": "The browser window is on the user's screen now (same tabs and sign-ins). Ask them to do "
+                        "their step there (sign in, a code, a CAPTCHA) and wait for their reply.\n"
+                        + await _state(item.page, item)}
     if action == "form":
         declined = await forms.decline_cookies(page)
         fields = await forms.read_form(page)

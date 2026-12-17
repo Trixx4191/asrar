@@ -1,0 +1,58 @@
+"""Asrār's own browser, offered to the Claude Code runtime as MCP tools.
+
+Without these, Claude Code drives websites by launching Chromium itself and
+writing throwaway Playwright scripts. Through them it gets the same browser
+the API engine uses: form reading and filling with read-back, cookie-banner
+handling, save tracking, the encrypted vault, remembered sign-ins, downloads
+sent to the user, and a window the user can take over.
+"""
+
+from __future__ import annotations
+
+import copy
+
+from core import delivery
+
+SERVER = "asrar"
+TOOL_NAMES = ("browser", "browser_action")
+
+PROMPT = (
+    "\nFor anything on a website (portals, applications, sign-ups, forms, downloads) use the "
+    f"mcp__{SERVER}__browser and mcp__{SERVER}__browser_action tools. Do not launch browsers or write "
+    "Playwright/CDP scripts yourself. To fill a form: browser form, one browser_action fill_form with every "
+    "answer, check each ✓/✗ line, press the page's Continue/Save, then form again to confirm. When the user "
+    "must sign in, enter a code or solve a CAPTCHA, call browser show_window, ask them to do it in that window, "
+    "and continue after they reply. Leave certifications, signatures and final Submit to the user.\n"
+)
+
+
+def _schemas() -> dict[str, dict]:
+    from core.agent import TOOL_SCHEMAS
+    found = {}
+    for schema in TOOL_SCHEMAS:
+        function = schema.get("function", {})
+        if function.get("name") in TOOL_NAMES:
+            found[function["name"]] = copy.deepcopy(function)
+    browser = found.get("browser")
+    if browser:  # hand_off pauses Asrār's own engine; Claude Code uses show_window instead
+        enum = browser["parameters"]["properties"]["action"]["enum"]
+        browser["parameters"]["properties"]["action"]["enum"] = [a for a in enum if a != "hand_off"]
+    return found
+
+
+def server(sdk, conversation_id: str | None, emit):
+    """An in-process MCP server exposing the browser tools for one chat."""
+    from core import agent
+
+    tools = []
+    for name, function in _schemas().items():
+        def make(tool_name):
+            async def handler(args):
+                text = await agent._dispatch_tool(tool_name, dict(args or {}), conversation_id=conversation_id)
+                for item in delivery.take_offered():  # files the page downloaded
+                    await emit({"attachment": item})
+                return {"content": [{"type": "text", "text": text}],
+                        "is_error": text.startswith("Error:")}
+            return handler
+        tools.append(sdk.tool(name, function["description"], function["parameters"])(make(name)))
+    return sdk.create_sdk_mcp_server(name=SERVER, version="1.0.0", tools=tools)

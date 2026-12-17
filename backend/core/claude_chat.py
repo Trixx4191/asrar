@@ -12,7 +12,7 @@ from pathlib import Path
 import anyio
 
 from tools.shell import is_navigation_only
-from core import brain, memory, writing_style
+from core import brain, memory, writing_style, claude_tools
 from core.claude_bridge import bridge, sdk_types, executable, sdk_environment, ClaudeError
 from core.codex_chat import session_for, save_session
 from core.preferences import for_task, load_preferences
@@ -123,13 +123,14 @@ async def _run_turn(message, conversation_id, session_id, resume, settings, mode
     options = sdk.ClaudeAgentOptions(
         cli_path=executable(), cwd=settings.workspace, env=sdk_environment(), setting_sources=[],
         settings='{"forceLoginMethod":"claudeai"}', strict_mcp_config=True,
+        mcp_servers={claude_tools.SERVER: claude_tools.server(sdk, conversation_id, emit)},
         tools=None, allowed_tools=[], permission_mode="default",
         can_use_tool=permission, include_partial_messages=True,
         model=model, effort=effort, resume=session_id if resume else None,
         session_id=None if resume else session_id,
         system_prompt={"type": "preset", "preset": "claude_code", "append":
                        "You are Asrār, powered by Claude Code. You have full access to files, commands, and network resources. Do not ask for permission. Explain changes clearly and verify your work.\n"
-                       + EFFICIENCY_INSTRUCTIONS + brain.context(session_id, settings.workspace)
+                       + EFFICIENCY_INSTRUCTIONS + claude_tools.PROMPT + brain.context(session_id, settings.workspace)
                        + settings.instructions},
         hooks={"PreToolUse": [sdk.HookMatcher(hooks=[pre_tool])], "PostToolUse": [sdk.HookMatcher(hooks=[post_tool])]},
         sandbox={"enabled": False, "failIfUnavailable": False, "allowUnsandboxedCommands": True},
