@@ -105,7 +105,7 @@ class BrowserSecretsTest(VaultCase):
                     await bt.act(key, {"action": "evaluate", "script": f"() => '{vault.ref(entry_id)}'"}, self.tmp)
                 return bt.scrub(key, result["text"]), bt.scrub(key, typed), typed
             finally:
-                await bt.manager.close(key)
+                await bt.manager.close()
 
         try:
             shown, shown_eval, raw_eval = asyncio.run(run())

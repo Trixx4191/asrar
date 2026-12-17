@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Apply to Test University</title>
+<style>.cky-consent{position:fixed;bottom:0;left:0;right:0;height:140px;background:#eee;z-index:9}
+.radio-hidden{position:absolute;opacity:0;width:1px;height:1px} .opts{border:1px solid #ccc} label{margin-right:12px}</style></head>
+<body><h1>Apply to Test University</h1><h2>General</h2>
+<div class="question"><div class="q-text">Preferred start term</div>
+  <input id="text_ques_1" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false">
+  <div id="lb1" role="listbox" class="opts" hidden></div></div>
+<div class="question"><div class="q-text">Do you intend to pursue need-based financial aid?</div>
+  <mat-radio-group class="grp">
+   <label><input class="radio-hidden" type="radio" name="mat-radio-group-0" value="0">Yes</label>
+   <label><input class="radio-hidden" type="radio" name="mat-radio-group-0" value="1">No</label>
+  </mat-radio-group><div class="err" role="alert" hidden>Please complete this required question.</div></div>
+<div class="question"><div class="q-text">Country of citizenship</div>
+  <select id="sel"><option value="">- Select -</option><option>Ghana</option><option>Nigeria</option><option>United States</option></select></div>
+<div class="question"><div class="q-text">Short take: something about you (no more than 200 characters)</div>
+  <input id="text_ques_2" type="text" maxlength="200"></div>
+<div class="question"><div class="q-text">Tell us about a topic or idea that excites you.</div>
+  <textarea id="text_ques_3"></textarea><span class="counter">0/200 words</span></div>
+<div class="question"><label><input type="checkbox" id="cb"> I certify the information is accurate</label></div>
+<button id="cont" type="button">Continue</button><p id="status"></p>
+<div class="cky-consent"><p>We use cookies.</p><button class="ck">Customize</button><button class="ck">Reject All</button><button class="ck">Accept All</button></div>
+<script>
+const terms = ["Fall 2027", "Spring 2028", "Fall 2028"];
+const inp = document.getElementById("text_ques_1"), lb = document.getElementById("lb1");
+inp.addEventListener("input", () => { lb.innerHTML = ""; const v = inp.value.toLowerCase();
+  terms.filter(t => t.toLowerCase().includes(v)).forEach(t => { const o = document.createElement("div"); o.setAttribute("role","option"); o.textContent = t;
+    o.onclick = () => { inp.value = t; lb.hidden = true; }; lb.appendChild(o); }); lb.hidden = !lb.children.length; });
+inp.addEventListener("blur", () => setTimeout(() => { if (!terms.includes(inp.value)) inp.value = ""; }, 200)); // only listed choices are kept
+const ta = document.getElementById("text_ques_3"), counter = document.querySelector(".counter");
+ta.addEventListener("input", () => { counter.textContent = (ta.value.trim() ? ta.value.trim().split(/\s+/).length : 0) + "/200 words"; });
+document.querySelectorAll(".ck").forEach(b => b.onclick = () => document.querySelector(".cky-consent").remove());
+document.getElementById("cont").onclick = async () => {
+  const r = document.querySelector("input[type=radio]:checked");
+  const body = {term: inp.value, aid: r ? r.parentElement.textContent.trim() : "", country: document.getElementById("sel").value,
+    take: document.getElementById("text_ques_2").value, essay: ta.value, certify: document.getElementById("cb").checked};
+  const res = await fetch("/answer/v2", {method: "POST", body: JSON.stringify(body)});
+  document.getElementById("status").textContent = res.ok ? "Saved" : "Error";
+};
+</script></body></html>
