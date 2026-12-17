@@ -56,3 +56,22 @@ def server(sdk, conversation_id: str | None, emit):
             return handler
         tools.append(sdk.tool(name, function["description"], function["parameters"])(make(name)))
     return sdk.create_sdk_mcp_server(name=SERVER, version="1.0.0", tools=tools)
+
+
+def supported(sdk) -> bool:
+    """In-process MCP servers need a recent Claude Agent SDK."""
+    return callable(getattr(sdk, "tool", None)) and callable(getattr(sdk, "create_sdk_mcp_server", None))
+
+
+def servers(sdk, conversation_id: str | None, emit) -> dict:
+    """mcp_servers for a Claude Code turn: Asrār's browser when the SDK can host it."""
+    if not supported(sdk):
+        return {}
+    try:
+        return {SERVER: server(sdk, conversation_id, emit)}
+    except Exception:
+        return {}  # never let the browser tools stop a turn from starting
+
+
+def prompt(sdk) -> str:
+    return PROMPT if supported(sdk) else ""

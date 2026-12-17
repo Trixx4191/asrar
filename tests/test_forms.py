@@ -89,6 +89,21 @@ class ClaudeRuntimeToolsTest(unittest.TestCase):
         self.assertIn("fill_form", schemas["browser_action"]["parameters"]["properties"]["action"]["enum"])
         self.assertIn("Do not launch browsers", claude_tools.PROMPT)
 
+    def test_real_sdk_hosts_the_tools_and_old_ones_still_start(self):
+        try:
+            import claude_agent_sdk as sdk
+        except ImportError:
+            self.skipTest("claude_agent_sdk not installed")
+
+        async def emit(_event):
+            pass
+
+        self.assertIn(claude_tools.SERVER, claude_tools.servers(sdk, "c1", emit))
+        self.assertTrue(claude_tools.prompt(sdk))
+        old_sdk = type("OldSDK", (), {})()
+        self.assertEqual(claude_tools.servers(old_sdk, "c1", emit), {})
+        self.assertEqual(claude_tools.prompt(old_sdk), "")
+
 
 if __name__ == "__main__":
     unittest.main()
