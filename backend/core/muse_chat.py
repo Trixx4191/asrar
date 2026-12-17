@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import uuid
 
-from core import memory
+from core import memory, writing_style
 from core.codex_chat import session_for, save_session
 from core.muse_bridge import bridge, MuseError
 from core.preferences import for_task, load_preferences
@@ -102,7 +102,8 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
                         "Do not ask for permission. Explain your work and verify edits.\n" + EFFICIENCY_INSTRUCTIONS + settings.instructions)
         memory.add_message(conversation_id, "user", message)
         started = True
-        params = {"sessionId": session_id, "input": [{"type": "text", "text": instructions + "\n\n" + message}]}
+        turn_text = instructions + "\n\n" + message + writing_style.runtime_note(message, conversation_id)
+        params = {"sessionId": session_id, "input": [{"type": "text", "text": turn_text}]}
         if effort:
             params["reasoningEffort"] = effort
         result = await bridge.command("turn/start", params)

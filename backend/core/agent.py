@@ -41,7 +41,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from core.classifier import classify_task
 from core.router import route, route_async, load_registry
-from core import supervisor, memory, hooks, orchestrator, skills as skill_catalog
+from core import supervisor, memory, hooks, orchestrator, skills as skill_catalog, writing_style
 from core import delivery, vault
 from core import context as context_mgr
 from core import runtime as runtime_mgr
@@ -386,7 +386,9 @@ TOOL_SCHEMAS: list[dict] = [
                 "tree with element refs like e12; returned after every navigation and action), text, screenshot "
                 "(saved as PNG and shown to the user; optional ref/selector, full_page), console (errors and "
                 "warnings; only_errors=false for all), network (failed requests), wait (text, text_gone, or "
-                "seconds), back, forward, reload, tabs, new_tab, select_tab/close_tab (index), close, hand_off "
+                "seconds), back, forward, reload, tabs, new_tab, select_tab/close_tab (index), close, "
+                "form (every field with its question, type, options, current value, limits and errors: use it "
+                "before filling any form), field_options (field: list a dropdown's choices), hand_off "
                 "(reason: give the user control for a step only a person may do, such as a CAPTCHA, a "
                 "verification code or a 'confirm it's you' check; waits until they press Done, then returns the "
                 "page). Never try to solve CAPTCHAs or get around bot checks yourself: hand_off instead. "
@@ -399,7 +401,8 @@ TOOL_SCHEMAS: list[dict] = [
                 "properties": {
                     "action": {"type": "string", "enum": ["navigate", "back", "forward", "reload", "snapshot", "screenshot", "text",
                                                           "console", "network", "wait", "tabs", "new_tab", "select_tab", "close_tab", "close",
-                                                          "hand_off"]},
+                                                          "hand_off", "form", "field_options"]},
+                    "field": {"type": "string", "description": "field_options: a field id from form"},
                     "url": {"type": "string"},
                     "reason": {"type": "string", "description": "hand_off: what the user should do, shown to them"},
                     "ref": {"type": "string", "description": "Element ref from the snapshot, for an element screenshot"},
@@ -426,7 +429,10 @@ TOOL_SCHEMAS: list[dict] = [
                 "Enter, Control+A), select (values), check, uncheck, hover, drag (target_ref), upload (files in the "
                 "workspace), scroll (amount), evaluate (script: a JavaScript function or expression; with ref, gets "
                 "the element), resize (preset mobile/tablet/desktop, or width+height), dialog (accept true/false for "
-                "future alerts). Returns the new snapshot. For account sign-ups and sign-ins, get the user's details "
+                "future alerts). Returns the new snapshot. To fill a form accurately: browser form, then one fill_form "
+                "with every answer you have (exact option text), check each ✓/✗ line it returns, press the page's "
+                "Continue/Save button, and run form again to confirm the answers stuck. Copy the user's wording "
+                "exactly; never guess an answer. For account sign-ups and sign-ins, get the user's details "
                 "with request_details and type secrets by their {{secret:...}} reference. Never invent passwords "
                 "or enter payment details or secrets the user did not give you."
             ),
@@ -434,7 +440,15 @@ TOOL_SCHEMAS: list[dict] = [
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["click", "double_click", "type", "fill", "press", "select", "check", "uncheck",
-                                                          "hover", "drag", "upload", "evaluate", "resize", "dialog", "scroll"]},
+                                                          "hover", "drag", "upload", "evaluate", "resize", "dialog", "scroll",
+                                                          "fill_form"]},
+                    "fields": {
+                        "type": "array",
+                        "description": "fill_form: [{field: id from browser form (q1…), value}]. Radio, select and "
+                                       "dropdown values are the option text; checkboxes take true/false.",
+                        "items": {"type": "object", "properties": {"field": {"type": "string"}, "value": {}},
+                                  "required": ["field", "value"]},
+                    },
                     "ref": {"type": "string"},
                     "element": {"type": "string", "description": "Short description of the element, for the user"},
                     "selector": {"type": "string"},
@@ -1322,7 +1336,9 @@ async def _dispatch_tool(name: str, args: dict, conversation_id: str | None = No
                 return f"Error: {exc}"
             except Exception as exc:  # Playwright timeouts and target errors
                 first = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
-                return browser_tool.scrub(key, f"Error: {first[:400]}. Take a fresh snapshot and use a ref from it.")
+                hint = ("Something is covering that element (often a cookie banner or dialog): close it first."
+                        if "intercepts pointer events" in first else "Take a fresh snapshot and use a ref from it.")
+                return browser_tool.scrub(key, f"Error: {first[:400]}. {hint}")
             result["text"] = browser_tool.scrub(key, result["text"])
             # Files the page downloaded go straight to the user as download cards
             # (offered here, in this context, so _run_one turns them into events).
@@ -1852,10 +1868,17 @@ def _tool_choice_system(system: str, tool_choice: str | None) -> str:
 
 
 def _candidate_system_prompt(provider_name: str, user_input: str, custom_instructions: str,
-                             expanded: list[dict] | None = None, extra: str = "") -> tuple[str, list[str]]:
+                             expanded: list[dict] | None = None, extra: str = "",
+                             voice: bool = False) -> tuple[str, list[str]]:
     is_local = model_registry.compact_provider(provider_name)
+    # Spoken turns have their own style rules (VOICE_MODE_PROMPT) and must stay
+    # small to answer fast, so the writing-style skill isn't added to them.
+    auto_skill = None if voice else writing_style.prompt_item(
+        user_input, compact=is_local, already=[item["name"] for item in expanded or []],
+    )
     skill_context, requested_skills = skill_catalog.prompt_context(
-        user_input, max_chars=160 if is_local else 8000, expanded=expanded,
+        user_input, max_chars=160 if is_local else (2000 if voice else 8000), expanded=expanded,
+        auto=[auto_skill] if auto_skill else None,
     )
     prompt = (LOCAL_SYSTEM_PROMPT if is_local else SYSTEM_PROMPT) + "\n\n" + skill_context
     if extra:
@@ -2224,6 +2247,7 @@ class TaskOptions:
     agent_type: str | None = None          # plugin agent name for subagents
     agent_prompt: str | None = None        # plugin agent instructions
     allowed_tools: set | None = None       # plugin agent tool limit (None: all)
+    voice: bool = False                    # spoken turn: short, speakable replies
 
 
 VERIFY_NUDGE = (
@@ -2233,6 +2257,17 @@ VERIFY_NUDGE = (
     "answer. If there's genuinely no way to verify this, say so "
     "explicitly instead of skipping it."
 )
+
+VOICE_MODE_PROMPT = """Voice mode is on: the user is talking to you and hears your reply read aloud.
+- Answer in one to three short spoken sentences. Lead with the answer. Plain words only: no markdown,
+  headings, bullet lists, tables, emoji or URLs. Say numbers, dates and times the way people say them.
+- Before a tool step that takes a while (opening a site, searching, running commands), first say one
+  short line about what you're doing ("Opening your inbox now."), then do it.
+- Do the task with your tools as usual. When it is done, say what happened in a sentence.
+- Code, long lists and file contents go in the chat, not out loud: write them, then say
+  "I've put it in the chat."
+- The transcript may contain speech-recognition errors; read it for its intent. If a request is
+  genuinely unclear, ask one short question."""
 
 PLAN_MODE_PROMPT = """Plan mode is on. Investigate with read-only tools (read, search, list, and read-only
 commands), then reply with a concrete implementation plan: the goal, the files to change and how,
@@ -2346,6 +2381,8 @@ def _environment_prompt(mode: str, options: TaskOptions, sandbox_ok: bool) -> st
         text += "\n\n" + project
     if options.plan_mode:
         text += "\n\n" + PLAN_MODE_PROMPT
+    if options.voice and not options.subagent:
+        text += "\n\n" + VOICE_MODE_PROMPT
     if options.subagent:
         text += "\n\n" + SUBAGENT_PROMPT
     if options.agent_prompt:
@@ -2596,11 +2633,13 @@ async def _agent_events(
     _configure_task_tools(state, decision.task_type, decision.selected_model.get("provider", ""))
     system_prompt, requested_skills = _candidate_system_prompt(
         decision.selected_model.get("provider", ""), user_input, custom_instructions,
-        expanded_skills, prompt_extra,
+        expanded_skills, prompt_extra, voice=options.voice,
     )
     if conversation_id:
+        explicit = {item["name"] for item in expanded_skills or []}
         for skill_name in requested_skills:
-            memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": "explicit"})
+            source = "explicit" if skill_name in explicit or skill_name != writing_style.SKILL_NAME else "auto"
+            memory.log_event(conversation_id, "skill_loaded", {"name": skill_name, "source": source})
     registry = load_registry()
     candidate_keys = [decision.selected_model_key] + list(decision.fallback_chain or [])
     last_error = None
@@ -2706,6 +2745,7 @@ async def _agent_events(
         else:
             candidate_system_prompt, candidate_skills = _candidate_system_prompt(
                 provider_name, user_input, custom_instructions, expanded_skills, prompt_extra,
+                voice=options.voice,
             )
         candidate_system_prompt = candidate_system_prompt + "\n\n" + environment
         candidate_system_prompt = _tool_choice_system(candidate_system_prompt, _tool_choice_for_iteration(
@@ -2714,6 +2754,12 @@ async def _agent_events(
             sticky=getattr(decision, "sticky", False),
         ))
         _configure_task_tools(state, decision.task_type, provider_name, reset=True)
+        if options.voice and state is not None:
+            # Spoken requests are mostly "look this up" or "go do X on a site".
+            # A lean menu with those tools ready saves a discover_tools round trip,
+            # and a small prompt keeps first words fast and under per-minute token
+            # limits. Everything else stays one discover_tools call away.
+            state.catalog.enabled = {"discover_tools", "use_skill", *VOICE_TOOLS}
         compact_model = model_registry.compact_provider(provider_name)
         budget = context_mgr.budget_for_model(model)
         context_mgr.set_budget(budget)
@@ -2722,6 +2768,9 @@ async def _agent_events(
             state.model = model
             state.model_key = model_key
             state.provider_options = _provider_options(model)
+            if (options.voice and "gpt-oss" in str(model.get("id", ""))
+                    and "reasoning_effort" not in state.provider_options):
+                state.provider_options["reasoning_effort"] = "low"  # spoken turns: speed over depth
 
         # Earlier turns: full transcripts, summarized when they outgrow the budget.
         compacted = await context_mgr.compact_transcript(
@@ -2813,7 +2862,8 @@ async def _agent_events(
                         first_event_timeout=60 if compact_model else _first_event_timeout(messages),
                         idle_timeout=45 if compact_model else 90,
                         messages=messages, model_id=model["id"], system=candidate_system_prompt,
-                        max_tokens=_max_output_tokens(model), **choice,
+                        max_tokens=(min(_max_output_tokens(model), VOICE_MAX_OUTPUT_TOKENS) if options.voice
+                                    else _max_output_tokens(model)), **choice,
                     )
                     async with aclosing(request_stream) as provider_events:
                         async for event in provider_events:
@@ -3333,6 +3383,10 @@ async def _agent_events(
 
 
 DEFAULT_MAX_OUTPUT_TOKENS = 4096
+# Spoken replies are a few sentences. A small reply budget also keeps each request
+# under per-minute token limits (Groq's free tier counts max_tokens against them).
+VOICE_MAX_OUTPUT_TOKENS = 1536
+VOICE_TOOLS = ("web_search", "fetch_page", "browser", "browser_action", "request_details")
 # Claude's thinking shares max_tokens with the reply, and the provider streams
 # every request (no HTTP timeout risk) and clamps to each model's own limit.
 PROVIDER_OUTPUT_TOKENS = {

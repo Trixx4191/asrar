@@ -48,9 +48,21 @@ class Preferences(BaseModel):
     browser_visible: bool = False
     browser_remember_logins: bool = True
     instructions: str = Field(default="", max_length=12000)
+    # Apply the humanizer skill to writing tasks (emails, posts, docs,
+    # marketing copy) without being asked. See core.writing_style.
+    humanize_writing: bool = True
     show_activity: bool = True
     enter_to_send: bool = True
     theme: Literal["dark", "light", "system"] = "dark"
+    # Voice chat: speech-to-text, the local Piper voice, and the model for
+    # spoken turns (a fast one; replies are short).
+    voice_stt: Literal["groq"] = "groq"
+    voice_name: str = Field(default="en_US-lessac-medium", max_length=80)
+    voice_speed: float = Field(default=1.05, ge=0.5, le=2.0)
+    voice_model: str | None = Field(default="groq-code", max_length=160)  # GPT-OSS 120B on Groq
+    voice_endpoint_ms: int = Field(default=900, ge=300, le=3000)  # silence that always ends a turn
+    voice_barge_in: bool = True
+    voice_autosend: bool = True
 
     @field_validator("workspace")
     @classmethod

@@ -10,6 +10,7 @@ const Composer = forwardRef(function Composer({
   attachAvailable, onAttach, attachDisabled,
   contextFiles = [], onRemoveContext, contextLocked,
   showContextInput, contextPath, onContextPath, onAddContextPath, contextFull,
+  voiceAvailable, voiceOn, onToggleVoice,
 }, ref) {
   const textarea = useRef(null);
   useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus() }), []);
@@ -58,6 +59,13 @@ const Composer = forwardRef(function Composer({
         {noteMode && value.trim() && (
           <button type="button" className="chip-toggle note" onClick={onNote} title="The agent reads it at its next step">
             <Icon name="arrow_turn_down_right" />Send note
+          </button>
+        )}
+        {voiceAvailable && (
+          <button type="button" className={`chip-toggle mic-btn${voiceOn ? " on" : ""}`} aria-pressed={!!voiceOn}
+            onClick={onToggleVoice} title={voiceOn ? "End voice mode (Ctrl+D)" : "Talk to Asrār (Ctrl+D)"}
+            aria-label={voiceOn ? "End voice mode" : "Start voice mode"}>
+            <Icon name={voiceOn ? "waveform" : "mic"} />{voiceOn ? "Voice on" : "Voice"}
           </button>
         )}
         <button type="button" className={`send ${kind}`} aria-label={kind === "stop" ? "Stop task" : "Send message"}

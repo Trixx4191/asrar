@@ -1,17 +1,26 @@
 import { useEffect, useState } from "react";
 import Icon from "../Icon";
-import { Spinner, Tile } from "../ui/Controls";
+import { Spinner, Switch, Tile } from "../ui/Controls";
 import { Cell, Group } from "../ui/List";
-import { DetailHead, SettingsPage, SubStack, useSubPages } from "./Page";
+import { DetailHead, SettingsPage, SubStack, useSave, useSubPages } from "./Page";
 import Markdown from "../chat/Markdown";
 import { api } from "../../api";
 
 // SKILL.md files start with YAML front matter; the body is the playbook.
 const body = content => (content || "").replace(/^---\n[\s\S]*?\n---\n?/, "").trim();
 
-function SkillList({ skills, error, loading, onOpen }) {
+function SkillList({ skills, error, loading, onOpen, preferences, savePreferences }) {
+  const save = useSave(savePreferences);
+  const humanizer = skills.some(skill => skill.name === "humanizer");
   return (
     <SettingsPage title="Skills">
+      <Group header="Writing" footer={<>Emails, posts, docs and marketing copy get the <code>$humanizer</code> playbook, so the text reads like a person wrote it. Coding and ordinary chat are unaffected.</>}>
+        <Cell icon="square_pencil" color="var(--orange)" title="Humanize writing automatically"
+          sub={humanizer || loading ? "Apply $humanizer when a message asks for writing." : "The humanizer skill is missing from the skills folder."}>
+          <Switch label="Humanize writing automatically" checked={preferences?.humanize_writing !== false} disabled={!preferences}
+            onChange={value => save({ humanize_writing: value })} />
+        </Cell>
+      </Group>
       <Group header={`${skills.length} available`} footer={<>Asrār picks the relevant playbooks for each task. To ask for one, type <code>$skill-name</code> in chat, or <code>/plugin:skill</code> for a plugin skill.</>}>
         {loading && <Cell title="Loading…" tile={<Tile color="var(--gray)"><Spinner label="Loading" /></Tile>} />}
         {!loading && !skills.length && <Cell title={error || "No skills found."} />}
@@ -47,7 +56,7 @@ function SkillDetail({ name, onBack }) {
   );
 }
 
-export default function Skills() {
+export default function Skills({ preferences, savePreferences }) {
   const nav = useSubPages();
   const [skills, setSkills] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -63,7 +72,8 @@ export default function Skills() {
     <SubStack nav={nav}>
       {nav.current
         ? <SkillDetail name={nav.current.name} onBack={nav.pop} />
-        : <SkillList skills={skills} error={error} loading={loading} onOpen={name => nav.push({ key: `skill:${name}`, name }, `skill:${name}`)} />}
+        : <SkillList skills={skills} error={error} loading={loading} preferences={preferences} savePreferences={savePreferences}
+            onOpen={name => nav.push({ key: `skill:${name}`, name }, `skill:${name}`)} />}
     </SubStack>
   );
 }

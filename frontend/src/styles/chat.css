@@ -378,3 +378,36 @@ pre.sheet-preview.code {
 .browser-shot { margin: 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--separator, rgba(128,128,128,.25)); max-width: 640px; background: var(--fill-3); }
 .browser-shot img { display: block; width: 100%; height: auto; }
 .browser-shot-wait { display: grid; place-items: center; height: 120px; }
+
+/* ---------------------------------------------------------------- voice mode */
+.voice-bar {
+  display: flex; align-items: center; gap: 12px;
+  margin: 0 0 8px; padding: 10px 12px 10px 14px;
+  border-radius: 18px; background: var(--composer); border: .5px solid var(--sep-strong);
+  box-shadow: var(--shadow-1);
+}
+html[data-bg="wallpaper"] .voice-bar { background: var(--material); backdrop-filter: blur(30px) saturate(1.8); }
+.voice-orb {
+  position: relative; flex: none; width: 30px; height: 30px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--tint) 55%, white), var(--tint));
+  box-shadow: 0 0 0 0 var(--tint-soft);
+  transition: transform .09s linear;
+}
+.voice-orb-core { position: absolute; inset: 9px; border-radius: 50%; background: rgba(255,255,255,.55); }
+.voice-bar.state-listening .voice-orb, .voice-bar.state-hearing .voice-orb { animation: voice-breathe 2.4s ease-in-out infinite; }
+.voice-bar.state-thinking .voice-orb, .voice-bar.working .voice-orb { animation: voice-pulse 1s ease-in-out infinite; }
+.voice-bar.state-speaking .voice-orb { animation: voice-speak .5s ease-in-out infinite alternate; }
+.voice-bar.state-muted .voice-orb { filter: grayscale(1); opacity: .5; animation: none; }
+.voice-bar.state-connecting .voice-orb { opacity: .6; }
+@keyframes voice-breathe { 50% { box-shadow: 0 0 0 7px var(--tint-softer); } }
+@keyframes voice-pulse { 50% { box-shadow: 0 0 0 9px var(--tint-soft); opacity: .8; } }
+@keyframes voice-speak { from { transform: scale(.94); } to { transform: scale(1.12); } }
+html[data-motion="reduce"] .voice-orb { animation: none !important; }
+.voice-text { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+.voice-status { font-weight: 600; font-size: 13px; }
+.voice-latency { font-weight: 400; color: var(--label-3); }
+.voice-caption { font-size: 13px; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice-caption.hint { color: var(--label-3); }
+.voice-caption.error { color: var(--red-text); white-space: normal; }
+.voice-bar .icon-btn.on { color: var(--red); }
+.composer .mic-btn.on { color: var(--tint); background: var(--tint-softer); }

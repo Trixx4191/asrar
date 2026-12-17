@@ -46,6 +46,8 @@ class ChatRequest(BaseModel):
     # Continue an unfinished task: the user row is tagged so the UI shows a
     # divider instead of a typed message. Set by the /resume endpoint only.
     resume: bool = False
+    # Spoken turn (voice mode): short, speakable replies. API runtime only.
+    voice: bool = False
 
 
 def check_conversation(conversation_id, runtime):
@@ -212,7 +214,7 @@ async def turn_events(req: ChatRequest, conversation_id: str, workspace_path: st
                 conversation_id=conversation_id,
                 options=TaskOptions(user_message_id=user_message_id if isinstance(user_message_id, int) else None,
                                     plan_mode=req.plan_mode, permission_mode=req.permission_mode,
-                                    workspace=workspace_path),
+                                    workspace=workspace_path, voice=req.voice),
             )) as task_events:
                 async for event in task_events:
                     if event.get("unsent_steering"):

@@ -287,13 +287,15 @@ def skill_tool_text(name: str, arguments: str = "", *, session_id: str | None = 
 
 
 def prompt_context(user_input: str, max_chars: int = 8000,
-                   expanded: list[dict] | None = None) -> tuple[str, list[str]]:
+                   expanded: list[dict] | None = None,
+                   auto: list[dict] | None = None) -> tuple[str, list[str]]:
     """Expose descriptions cheaply; load full instructions only on explicit invocation.
 
     Implicit selection is performed by the main model using use_skill, avoiding
     a second classifier request and avoiding loading unrelated playbooks.
     ``expanded`` comes from ``expand_invocations``; without it, invocations
-    are rendered here without shell expansion.
+    are rendered here without shell expansion. ``auto`` holds skills Asrār
+    applies on its own for this turn (see ``core.writing_style``).
     """
     catalog = list_skills()
     lines = ["Available workflow skills (load with use_skill before applying):"]
@@ -316,4 +318,9 @@ def prompt_context(user_input: str, max_chars: int = 8000,
     for item in expanded:
         loaded.append(item["name"])
         lines.append(f"\nExplicitly requested skill: {item['name']}\n{item['content']}")
+    for item in auto or []:
+        if item["name"] in loaded:
+            continue
+        loaded.append(item["name"])
+        lines.append(f"\nSkill applied automatically for this turn: {item['name']}\n{item['content']}")
     return "\n".join(lines), loaded

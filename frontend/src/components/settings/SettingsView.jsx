@@ -10,11 +10,13 @@ import Plugins from "./Plugins";
 import Activity from "./Activity";
 import Routines from "./Routines";
 import About from "./About";
+import Voice from "./Voice";
 
 const PAGES = {
   general: General,
   appearance: AppearanceSettings,
   permissions: Permissions,
+  voice: Voice,
   models: Models,
   accounts: Accounts,
   mcp: MCPServers,

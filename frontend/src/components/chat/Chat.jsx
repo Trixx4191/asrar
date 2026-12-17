@@ -9,6 +9,9 @@ import EmptyState from "./EmptyState";
 import PlanCard from "./PlanCard";
 import { AssistantMessage, UserMessage } from "./Message";
 import { ApprovalSheet, QuestionSheet, WaitingCard } from "./Requests";
+import VoiceBar from "./VoiceBar";
+import { VoiceClient } from "../../voice/VoiceClient";
+import { Chunker } from "../../voice/chunker";
 import { apiFetch as fetch, api, API } from "../../api";
 import { viewTransition } from "../../motion";
 import { runtimeLabel } from "../../catalog";
@@ -97,6 +100,7 @@ const Chat = forwardRef(function Chat({
   const [chatRuntime, setChatRuntime] = useState(null);
   const [chatSettings, setChatSettings] = useState({}); // this chat's own model choices
   const runtime = chatRuntime || globalRuntime;
+  const runtimeForChat = runtime;
   const connection = runtime === "api" ? null : connections?.[runtime];
   const preferences = globalPreferences && { ...globalPreferences, ...chatSettings };
   const forceModel = "force_model" in chatSettings ? chatSettings.force_model : globalForceModel;
@@ -104,6 +108,18 @@ const Chat = forwardRef(function Chat({
   const [lastPrompt, setLastPrompt] = useState("");
   const [statusError, setStatusError] = useState("");
   const [resumable, setResumable] = useState(null); // an unfinished task that can be continued
+  // Voice mode: talk to Asrār; replies are spoken as they stream in.
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [voiceState, setVoiceState] = useState("off");
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceCaption, setVoiceCaption] = useState("");
+  const [voiceError, setVoiceError] = useState("");
+  const [voiceLatency, setVoiceLatency] = useState("");
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const voiceRef = useRef(null);
+  const voiceTurnRef = useRef(null);   // { chunker, spoken, filler, silenced, heardAt } for the running spoken turn
+  const voiceHandlersRef = useRef({});
+  const voiceHeardRef = useRef(null);  // when the user stopped talking, for the "replied in" label
 
   // Connect the account this chat runs on, which may not be the default one.
   const onConnect = () => (chatRuntime ? onOpenSettings?.("accounts", runtime === "api" ? null : runtime) : connectDefault?.());
@@ -292,11 +308,13 @@ const Chat = forwardRef(function Chat({
   }
 
   // While an API task runs, a message becomes a note the agent reads at its next step.
-  async function steer() {
-    const text = input.trim();
+  // (A spoken message during a run arrives here as `spoken`.)
+  async function steer(spoken) {
+    const typedNote = typeof spoken !== "string";
+    const text = (typedNote ? input : spoken).trim();
     const cid = conversationIdRef.current;
     if (!text || turnRuntime.current !== "api" || !cid) return;
-    setInput("");
+    if (typedNote) setInput("");
     updateAssistant(m => ({ ...m, steers: [...(m.steers || []), { text, status: "queued" }] }));
     try {
       await api("/chat/steer", { method: "POST", body: { conversation_id: cid, message: text } });
@@ -306,7 +324,7 @@ const Chat = forwardRef(function Chat({
         steers: (m.steers || []).filter(note => !(note.text === text && note.status === "queued")),
         notice: `Your note was not sent: ${e.message}`,
       }));
-      setInput(previous => previous || text);
+      if (typedNote) setInput(previous => previous || text);
     }
   }
 
@@ -317,7 +335,13 @@ const Chat = forwardRef(function Chat({
 
   async function send(overrideText, overrides = {}) {
     const isResume = overrides.resume === true; // continue an unfinished task (api runtime only)
+    const isVoice = overrides.voice === true;     // a spoken turn: short, speakable reply
     if (loading) { if (!isResume && typeof overrideText !== "string") await steer(); return; }
+    if (isVoice && chatRuntime && chatRuntime !== "api") {
+      setVoiceError(`This chat runs on ${runtimeLabel(chatRuntime)}. Voice mode uses Asrār's own models: start a new chat to talk.`);
+      return;
+    }
+    const runtime = isVoice ? "api" : runtimeForChat;
     const typed = typeof overrideText !== "string";
     const text = isResume ? "" : (typed ? input : overrideText).trim();
     if (isResume ? (!preferences || !conversationIdRef.current) : (!text || !preferences)) return;
@@ -346,6 +370,7 @@ const Chat = forwardRef(function Chat({
       return next;
     });
     if (typed && !isResume) setInput("");
+    voiceTurnRef.current = isVoice ? { chunker: new Chunker(), spoken: false, filler: false, silenced: false, heardAt: overrides.heardAt } : null;
     setLoading(true);
     setMessages(previous => [...previous, {
       role: "assistant", content: "", streaming: true, model: null, taskType: null, toolCalls: [], time: now(), fresh: true,
@@ -361,7 +386,8 @@ const Chat = forwardRef(function Chat({
         body: JSON.stringify(isResume ? {} : {
           message: text,
           conversation_id: conversationIdRef.current,
-          force_model: forceModel || null,
+          force_model: (isVoice ? preferences?.voice_model || forceModel : forceModel) || null,
+          voice: isVoice,
           runtime,
           codex_model: preferences?.codex_model || null,
           reasoning_effort: preferences?.reasoning_effort || null,
@@ -477,6 +503,8 @@ const Chat = forwardRef(function Chat({
             updateAssistant(m => ({ ...m, diffs: [{ path: "Workspace changes", diff: chunk.codex_diff }] }));
 
           } else if (chunk.question_required) {
+            if (voiceTurnRef.current) voiceSpeak([chunk.kind === "approval" || chunk.kind === "handoff"
+              ? "I need you to check something on screen before I go on." : "I have a question for you on screen."]);
             setPendingApprovals(previous => [...previous, {
               action_id: chunk.action_id, questions: chunk.questions, runtime: chunk.runtime || "codex",
               kind: chunk.kind || "question", tool: chunk.tool, summary: chunk.summary, detail: chunk.detail, reason: chunk.reason,
@@ -490,8 +518,10 @@ const Chat = forwardRef(function Chat({
 
           } else if (chunk.token) {
             updateAssistant(m => ({ ...m, content: m.content + chunk.token, nudging: false }));
+            voiceSpeak(voiceTurnRef.current?.chunker.feed(chunk.token));
 
           } else if (chunk.tool_start) {
+            voiceFiller(chunk.tool_start, chunk.args);
             updateAssistant(m => ({
               ...m,
               nudging: false,
@@ -525,6 +555,7 @@ const Chat = forwardRef(function Chat({
 
           } else if (chunk.done) {
             receivedDone = true;
+            voiceFinish(chunk.response);
             setContextFiles([]);
             // The engine drops its unanswered approvals when a turn ends.
             setPendingApprovals(previous => (turnRuntime.current !== "api" ? [] : previous.filter(item => item.kind !== "approval")));
@@ -542,6 +573,7 @@ const Chat = forwardRef(function Chat({
 
           } else if (chunk.error) {
             receivedDone = true;
+            if (voiceTurnRef.current) { voiceTurnRef.current.chunker.flush(); voiceSpeak(["Sorry, that didn't work. The details are in the chat."]); }
             setStatusError(chunk.error);
             setPendingApprovals(previous => previous.filter(item => item.kind !== "approval"));
             updateAssistant(m => ({ ...m, content: `${m.content}\n\n⚠️ Error: ${chunk.error}`, streaming: false, nudging: false }));
@@ -568,6 +600,7 @@ const Chat = forwardRef(function Chat({
         setStatusError(e.message);
       }
     } finally {
+      voiceTurnRef.current = null;
       setLoading(false);
       abortRef.current = null;
       updateAssistant(m => ({ ...m, streaming: false }));
@@ -659,9 +692,145 @@ const Chat = forwardRef(function Chat({
       catch (e) { setStatusError(`Could not confirm stop: ${e.message}`); }
     }
     abortRef.current?.abort();
+    voiceRef.current?.cancelSpeech();
     updateAssistant(m => ({ ...m, streaming: false }));
     setPendingApprovals([]);
   }
+
+  // ------------------------------------------------------------ voice mode
+
+  function voiceSpeak(chunks) {
+    const turn = voiceTurnRef.current;
+    const voice = voiceRef.current;
+    if (!chunks?.length || !voice || (turn && turn.silenced)) return;
+    for (const text of chunks) {
+      voice.speak(text);
+      setVoiceCaption(text);
+    }
+    if (turn) turn.spoken = true;
+  }
+
+  // Say something short when a slow step starts before the reply has said anything.
+  function voiceFiller(tool, args) {
+    const turn = voiceTurnRef.current;
+    if (!turn || turn.spoken || turn.filler || turn.silenced) return;
+    if (["discover_tools", "update_plan", "use_skill", "list_skills"].includes(tool)) return;
+    turn.filler = true;
+    const line = tool === "browser" || tool === "browser_action" ? "Opening that now."
+      : tool === "web_search" || tool === "fetch_page" ? "Let me look that up."
+      : tool === "request_details" ? "I need a few details from you."
+      : "On it.";
+    voiceRef.current?.speak(line);
+    setVoiceCaption(line);
+  }
+
+  function voiceFinish(response) {
+    const turn = voiceTurnRef.current;
+    if (!turn) return;
+    const rest = turn.chunker.flush();
+    // Nothing was streamed (some providers send the whole reply at the end).
+    if (!turn.spoken && !rest.length && response) {
+      const whole = new Chunker();
+      voiceSpeak([...whole.feed(response), ...whole.flush()]);
+    } else voiceSpeak(rest);
+  }
+
+  async function toggleVoice() {
+    if (voiceRef.current) {
+      voiceRef.current.stop();
+      voiceRef.current = null;
+      setVoiceOn(false);
+      setVoiceState("off");
+      return;
+    }
+    setVoiceError("");
+    setVoiceCaption("");
+    setVoiceLatency("");
+    setVoiceMuted(false);
+    const client = new VoiceClient({
+      onState: state => setVoiceState(state),
+      onLevel: level => setVoiceLevel(level),
+      onError: message => setVoiceError(message),
+      onSpeechStart: (...args) => voiceHandlersRef.current.speechStart?.(...args),
+      onTranscript: (...args) => voiceHandlersRef.current.transcript?.(...args),
+      onTiming: timing => voiceHandlersRef.current.timing?.(timing),
+      onReady: info => { if (!info.ready) setVoiceError(info.stt?.message || info.tts?.message || "Voice is not fully set up."); },
+    });
+    voiceRef.current = client;
+    setVoiceOn(true);
+    try {
+      await client.start();
+    } catch (error) {
+      setVoiceError(error.message);
+      client.stop();
+      voiceRef.current = null;
+      setVoiceOn(false);
+    }
+  }
+
+  // Handlers read fresh state each render (the client keeps one set of callbacks).
+  voiceHandlersRef.current = {
+    speechStart: () => {
+      const voice = voiceRef.current;
+      if (voice?.speaking && preferences?.voice_barge_in !== false) {
+        voice.cancelSpeech();                       // barge-in: stop talking, listen
+        if (voiceTurnRef.current) voiceTurnRef.current.silenced = true;
+      }
+      setVoiceError("");
+    },
+    transcript: (text, timings) => {
+      const heard = (text || "").trim();
+      if (!heard) return;
+      setVoiceCaption(`“${heard}”`);
+      setVoiceLatency("");
+      const words = heard.toLowerCase().replace(/[^\p{L}\s']/gu, "").trim();
+      if (/^(stop|wait|cancel|never ?mind|shut up|be quiet|hold on|pause)( please)?( asrar)?$/.test(words)) {
+        voiceRef.current?.cancelSpeech();
+        if (loadingRef.current) stop();
+        return;
+      }
+      // When the user stopped talking: the server's pause detection plus its work.
+      const heardAt = performance.now() - (timings.server_ms || 0) - 224;
+      if (loadingRef.current) {
+        if (turnRuntime.current === "api" && conversationIdRef.current) steer(heard);
+        return;
+      }
+      voiceHeardRef.current = heardAt;
+      sendRef.current?.(heard, { voice: true, heardAt });
+    },
+    timing: ({ first_audio }) => {
+      // The reply may finish streaming before its audio arrives, so this
+      // doesn't depend on the turn still running.
+      const heardAt = voiceHeardRef.current;
+      if (heardAt) {
+        voiceHeardRef.current = null;
+        setVoiceLatency(`${((first_audio - heardAt) / 1000).toFixed(1)} s`);
+      }
+    },
+  };
+  const sendRef = useRef(null);
+  sendRef.current = send;
+
+  // Voice belongs to the chat on screen; it ends when the chat is hidden or closed.
+  useEffect(() => {
+    if (!active && voiceRef.current) toggleVoice();
+  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { voiceRef.current?.stop(); voiceRef.current = null; }, []);
+  useEffect(() => {
+    if (!active) return undefined;
+    function onKeyDown(event) {
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "d") {
+        event.preventDefault();
+        toggleVoice();
+      } else if (event.key === "Escape" && voiceRef.current?.speaking) {
+        event.preventDefault();
+        voiceRef.current.cancelSpeech();
+        if (voiceTurnRef.current) voiceTurnRef.current.silenced = true;
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   function onKey(event) {
     if (event.key === "Enter" && !event.shiftKey && (preferences?.enter_to_send || event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
@@ -800,6 +969,13 @@ const Chat = forwardRef(function Chat({
           {current && (isApproval(current) || current.questions) && (
             <WaitingCard pending={current} agentName={agentName} onReview={() => setMinimized(null)} />
           )}
+          {voiceOn && (
+            <VoiceBar state={voiceState} level={voiceLevel} caption={voiceCaption} working={loading} latency={voiceLatency}
+              error={voiceError} muted={voiceMuted}
+              onMute={() => { const next = !voiceMuted; setVoiceMuted(next); voiceRef.current?.setMuted(next); }}
+              onStopSpeaking={() => { voiceRef.current?.cancelSpeech(); if (voiceTurnRef.current) voiceTurnRef.current.silenced = true; }}
+              onClose={toggleVoice} />
+          )}
           <Composer ref={composerRef} value={input} onChange={setInput} onKeyDown={onKey}
             onSend={() => send()} onStop={stop} onNote={() => send()} loading={loading} noteMode={noteMode}
             canSend={!!input.trim() && !!preferences && !backgroundRun}
@@ -810,6 +986,7 @@ const Chat = forwardRef(function Chat({
             onRemoveContext={file => setContextFiles(previous => previous.filter(value => value !== file))}
             showContextInput={showContextInput && runtime !== "api"} contextPath={contextPath} onContextPath={setContextPath}
             contextFull={contextFiles.length >= 8}
+            voiceAvailable={!!navigator.mediaDevices?.getUserMedia} voiceOn={voiceOn} onToggleVoice={toggleVoice}
             onAddContextPath={() => {
               setContextFiles(previous => [...new Set([...previous, contextPath.trim()])].slice(0, 8));
               setContextPath("");

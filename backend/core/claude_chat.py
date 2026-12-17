@@ -12,7 +12,7 @@ from pathlib import Path
 import anyio
 
 from tools.shell import is_navigation_only
-from core import brain, memory
+from core import brain, memory, writing_style
 from core.claude_bridge import bridge, sdk_types, executable, sdk_environment, ClaudeError
 from core.codex_chat import session_for, save_session
 from core.preferences import for_task, load_preferences
@@ -259,7 +259,8 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         save_session(conversation_id, session_id, settings.workspace, scope, runtime="claude")
         memory.add_message(conversation_id, "user", message)
         started = True
-        active["task"] = asyncio.create_task(run_turn(message, conversation_id, session_id, bool(existing), settings,
+        turn_text = message + writing_style.runtime_note(message, conversation_id)
+        active["task"] = asyncio.create_task(run_turn(turn_text, conversation_id, session_id, bool(existing), settings,
                                                      chosen_model, chosen_effort, queue, active))
         def closed(task):
             # A task cancelled before its first instruction never enters its

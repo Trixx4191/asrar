@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 
 load_dotenv(ROOT / ".env")
 
-from api.routes import chat, models, tasks, debug, conversations, skills, connections, plugins, open_models, browser, downloads, routines as routine_routes
+from api.routes import chat, models, tasks, debug, conversations, skills, connections, plugins, open_models, browser, downloads, voice, routines as routine_routes
 from core import memory
 from providers.transport import provider_client_pool
 from core.muse_bridge import bridge as muse_bridge
@@ -94,6 +94,7 @@ app.include_router(open_models.router, prefix="/open-models", tags=["open-models
 app.include_router(downloads.router, prefix="/files", tags=["files"])
 app.include_router(browser.router, prefix="/browser", tags=["browser"])
 app.include_router(routine_routes.router, prefix="/routines", tags=["routines"])
+app.include_router(voice.router, prefix="/voice", tags=["voice"])
 
 
 @app.get("/")

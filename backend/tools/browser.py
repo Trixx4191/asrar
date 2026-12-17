@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from core import vault
+from tools import forms
 
 SNAPSHOT_LIMIT = 24_000
 TEXT_LIMIT = 12_000
@@ -104,6 +105,7 @@ class Session:
     downloads_reported: int = 0                         # how many have been handed back
     downloads_pending: int = 0                          # downloads still saving
     secrets: list = field(default_factory=list)         # vault values typed here; scrubbed from output
+    writes: list = field(default_factory=list)          # POST/PUT/PATCH the page sent to its own site
     remember: bool = False                              # save sign-ins to the shared profile
     headed: bool = False                                # its window is on screen
 
@@ -306,6 +308,11 @@ class BrowserManager:
             item.console.append({"type": "pageerror", "text": str(error)[:2000], "url": page.url, "location": ""})
 
         def on_response(response):
+            request = response.request
+            if (request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.resource_type in {"xhr", "fetch"}
+                    and _same_site(response.url, page.url)):
+                item.writes.append({"status": response.status, "method": request.method, "url": response.url[:300]})
+                del item.writes[:-200]
             if response.status >= 400:
                 item.network.append({"status": response.status, "method": response.request.method,
                                      "url": response.url[:500], "type": response.request.resource_type})
@@ -397,6 +404,29 @@ def _locator(page, args: dict):
     raise BrowserError("Say which element: a ref from the snapshot (best), a CSS selector, text, or role and name.")
 
 
+def _site(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    parts = host.split(".")
+    return ".".join(parts[-2:]) if len(parts) >= 2 and not re.fullmatch(r"[\d.]+", host) else host
+
+
+def _same_site(url: str, page_url: str) -> bool:
+    return bool(_site(url)) and _site(url) == _site(page_url)
+
+
+def _writes_note(item: "Session", start: int) -> str:
+    """What the page saved to its server since `start`, so the agent knows if
+    answers really reached the site (many portals save only on Continue/Save)."""
+    new = item.writes[start:]
+    if not new:
+        return ""
+    ok = [w for w in new if isinstance(w["status"], int) and w["status"] < 400]
+    bad = [w for w in new if w not in ok]
+    note = f"The page sent {len(new)} save request(s) to its server"
+    note += f": {len(ok)} succeeded" + (f", {len(bad)} failed (HTTP {', '.join(str(w['status']) for w in bad[:3])})" if bad else "")
+    return note + "."
+
+
 def _label(args: dict) -> str:
     return args.get("element") or args.get("ref") or args.get("selector") or args.get("text") or args.get("name") or "element"
 
@@ -440,9 +470,9 @@ def _screenshot_dir(workspace: Path | None) -> Path:
 # ------------------------------------------------------------------ tools
 
 VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot", "text", "console", "network",
-                "wait", "tabs", "new_tab", "select_tab", "close_tab", "close", "hand_off")
+                "wait", "tabs", "new_tab", "select_tab", "close_tab", "close", "hand_off", "form", "field_options")
 ACT_ACTIONS = ("click", "double_click", "type", "fill", "press", "select", "check", "uncheck", "hover", "drag",
-               "upload", "evaluate", "resize", "dialog", "scroll")
+               "upload", "evaluate", "resize", "dialog", "scroll", "fill_form")
 
 
 async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
@@ -476,6 +506,10 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
                     return {"text": f"Downloaded: {names}.", "downloads": new_downloads}
             raise BrowserError(f"Could not open {url}: {str(exc).splitlines()[0][:300]}") from exc
         status = f"HTTP {response.status}\n" if response is not None else ""
+        declined = await forms.decline_cookies(page)
+        if declined:
+            status += f"Cookie banner answered with {declined!r} (the most private choice).\n"
+            await asyncio.sleep(0.3)
         await manager.save_logins(item)
         result = {"text": status + await _state(page, item)}
         new_downloads = await _drain_downloads(item)
@@ -483,6 +517,17 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
             result["downloads"] = new_downloads
             result["text"] = "Downloaded: " + ", ".join(d["name"] for d in new_downloads) + ".\n" + result["text"]
         return result
+    if action == "form":
+        declined = await forms.decline_cookies(page)
+        fields = await forms.read_form(page)
+        head = f"Page: {page.url}\n" + (f"Cookie banner answered with {declined!r}.\n" if declined else "")
+        return {"text": head + forms.describe(fields)}
+    if action == "field_options":
+        try:
+            choices = await forms.field_options(page, str(args.get("field") or ""))
+        except ValueError as exc:
+            raise BrowserError(str(exc)) from exc
+        return {"text": ("Choices: " + " | ".join(choices)) if choices else "No choices appeared for that field."}
     if action in {"back", "forward", "reload"}:
         await getattr(page, {"back": "go_back", "forward": "go_forward", "reload": "reload"}[action])()
         return {"text": await _state(page, item)}
@@ -564,6 +609,7 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
     if page is None:
         raise BrowserError("Open a page with the browser tool (action navigate) first.")
     item.dialogs.clear()
+    writes_start = len(item.writes)
     # Vault references ({{secret:id}}) are only ever typed, never handed to scripts or selectors.
     for name, value in args.items():
         if name not in {"text_value", "value"} and isinstance(value, str) and vault.REF_RE.search(value):
@@ -588,6 +634,29 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         result = await (target.evaluate(script) if target else page.evaluate(script))
         text = repr(result)
         return {"text": text[:TEXT_LIMIT]}
+    if action == "fill_form":
+        entries = args.get("fields")
+        if not isinstance(entries, list) or not entries:
+            raise BrowserError("Give fields: a list of {field, value} using ids from browser form.")
+        start = len(item.writes)
+
+        def reveal(value: str):
+            try:
+                real, revealed = vault.substitute(value)
+            except KeyError:
+                raise BrowserError("A secret reference is unknown or was deleted; ask the user again with request_details.")
+            item.secrets.extend(v for v in revealed if v not in item.secrets)
+            return real, ("••••••" if revealed else value)
+
+        await forms.decline_cookies(page)
+        report, _ = await forms.fill_form(page, entries, reveal=reveal)
+        await asyncio.sleep(0.4)
+        saved = _writes_note(item, start)
+        await manager.save_logins(item)
+        text = "Filled the form. Each field read back from the page:\n" + "\n".join(report)
+        text += "\n" + (saved or "No save request reached the site yet: this page probably saves when you press "
+                                  "its Continue/Save/Next button. Press it, then check the form again.")
+        return {"text": text}
     if action == "press":
         key_name = str(args.get("key") or "")
         if not key_name:
@@ -646,6 +715,9 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
     new_downloads = await _drain_downloads(item)
     await manager.save_logins(item)
     note = f"Done: {action} {_label(args)}."
+    saved = _writes_note(item, writes_start)
+    if saved:
+        note += " " + saved
     if new_downloads:
         note += " Downloaded: " + ", ".join(d["name"] for d in new_downloads) + "."
     result = {"text": note + "\n" + await _state(page, item)}

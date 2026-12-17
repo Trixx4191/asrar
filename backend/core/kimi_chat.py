@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import uuid
 
-from core import memory
+from core import memory, writing_style
 from core.preferences import for_task, load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.codex_chat import session_for, save_session
@@ -94,7 +94,8 @@ async def stream_chat(message, conversation_id, model=None, context_files=None):
         started = True
         active["prompting"] = True
         prompt = asyncio.create_task(client.request("session/prompt", {
-            "sessionId": active["session_id"], "prompt": [{"type": "text", "text": instructions + "\n\n" + message}]}, timeout=None))
+            "sessionId": active["session_id"], "prompt": [{"type": "text", "text": instructions + "\n\n" + message
+                                                      + writing_style.runtime_note(message, conversation_id)}]}, timeout=None))
         async def completed():
             try:
                 await prompt

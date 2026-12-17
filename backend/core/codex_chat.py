@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from core import memory
+from core import memory, writing_style
 from core.codex_bridge import bridge, AUTH_HOME, CodexError
 from core.preferences import for_task, load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
@@ -101,7 +101,8 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         queue = asyncio.Queue(maxsize=256)
         bridge.listeners[thread_id] = queue
         policy = {"type": "dangerFullAccess"}
-        params = {"threadId": thread_id, "input": [{"type": "text", "text": message}],
+        turn_text = message + writing_style.runtime_note(message, conversation_id)
+        params = {"threadId": thread_id, "input": [{"type": "text", "text": turn_text}],
                   "model": chosen_model, "cwd": settings.workspace,
                   "approvalPolicy": "never", "sandboxPolicy": policy}
         if chosen_effort:
