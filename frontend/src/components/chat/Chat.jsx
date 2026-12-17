@@ -18,6 +18,12 @@ import { runtimeLabel } from "../../catalog";
 
 const IS_MAC = /mac/i.test(navigator.platform || "") || window.asrar?.platform === "darwin";
 
+// Files dropped, pasted or picked into the message box are uploaded at once and
+// listed by path at the end of the message, so every runtime can read them.
+export const MAX_UPLOADS = 10;
+export const ATTACHED_HEADING = "Attached files:";
+const hasFiles = event => Array.from(event.dataTransfer?.types || []).includes("Files");
+
 function timeLabel(iso) {
   if (!iso) return "";
   try { return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
@@ -106,6 +112,9 @@ const Chat = forwardRef(function Chat({
   const forceModel = "force_model" in chatSettings ? chatSettings.force_model : globalForceModel;
   const sentSettings = useRef({});
   const [lastPrompt, setLastPrompt] = useState("");
+  const [uploads, setUploads] = useState([]); // { id, name, size, type, preview, path, status, error }
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [statusError, setStatusError] = useState("");
   const [resumable, setResumable] = useState(null); // an unfinished task that can be continued
   // Voice mode: talk to Asrār; replies are spoken as they stream in.
@@ -343,7 +352,10 @@ const Chat = forwardRef(function Chat({
     }
     const runtime = isVoice ? "api" : runtimeForChat;
     const typed = typeof overrideText !== "string";
-    const text = isResume ? "" : (typed ? input : overrideText).trim();
+    const files = typed && !isResume && !isVoice ? uploads.filter(item => item.status === "ready") : [];
+    if (typed && uploads.some(item => item.status === "uploading")) return;
+    let text = isResume ? "" : (typed ? input : overrideText).trim();
+    if (files.length) text = `${text || "Please look at the attached files."}\n\n${ATTACHED_HEADING}\n${files.map(item => `- ${item.path}`).join("\n")}`;
     if (isResume ? (!preferences || !conversationIdRef.current) : (!text || !preferences)) return;
     if (runtime !== "api" && !connection?.connected) { onConnect?.(); return; }
     const usePlanMode = runtime === "api" && (overrides.planMode ?? planMode);
@@ -369,7 +381,7 @@ const Chat = forwardRef(function Chat({
       assistantRef.current = next.length; // the placeholder lands at this index
       return next;
     });
-    if (typed && !isResume) setInput("");
+    if (typed && !isResume) { setInput(""); if (files.length) clearUploads(); }
     voiceTurnRef.current = isVoice ? { chunker: new Chunker(), spoken: false, filler: false, silenced: false, heardAt: overrides.heardAt } : null;
     setLoading(true);
     setMessages(previous => [...previous, {
@@ -826,6 +838,11 @@ const Chat = forwardRef(function Chat({
         event.preventDefault();
         voiceRef.current.cancelSpeech();
         if (voiceTurnRef.current) voiceTurnRef.current.silenced = true;
+      } else if (event.key === "Escape" && loading && !event.defaultPrevented
+        && !document.querySelector('.sheet-layer[data-open="true"], .menu')) {
+        // Esc interrupts the running task, as in Claude Code.
+        event.preventDefault();
+        stop();
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -833,10 +850,77 @@ const Chat = forwardRef(function Chat({
   });
 
   function onKey(event) {
+    if (event.key === "ArrowUp" && !input && !loading && !event.shiftKey) {
+      const previous = promptBefore(messages.length);
+      if (previous) { event.preventDefault(); editPrompt(previous); }
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey && (preferences?.enter_to_send || event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
       event.preventDefault();
       send();
     }
+  }
+
+  function clearUploads() {
+    setUploads(previous => { previous.forEach(item => item.preview && URL.revokeObjectURL(item.preview)); return []; });
+  }
+
+  function removeUpload(id) {
+    setUploads(previous => previous.filter(item => {
+      if (item.id === id && item.preview) URL.revokeObjectURL(item.preview);
+      return item.id !== id;
+    }));
+  }
+
+  function addUploads(fileList) {
+    const room = MAX_UPLOADS - uploads.length;
+    const files = Array.from(fileList || []).filter(file => file && file.size >= 0);
+    if (!files.length) return;
+    if (room <= 0) { setStatusError(`You can attach up to ${MAX_UPLOADS} files to one message.`); return; }
+    if (files.length > room) setStatusError(`Only the first ${room} file${room === 1 ? "" : "s"} were added: up to ${MAX_UPLOADS} per message.`);
+    files.slice(0, room).forEach(file => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const name = file.name || (file.type.startsWith("image/") ? `pasted-image.${file.type.split("/")[1] || "png"}` : "file");
+      const preview = file.type.startsWith("image/") ? URL.createObjectURL(file) : null;
+      setUploads(previous => [...previous, { id, name, size: file.size, type: file.type, preview, status: "uploading" }]);
+      const form = new FormData();
+      form.append("file", file, name);
+      fetch("/uploads", { method: "POST", body: form })
+        .then(async response => {
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Upload failed (${response.status})`);
+          setUploads(previous => previous.map(item => item.id === id ? { ...item, ...data, status: "ready" } : item));
+        })
+        .catch(e => setUploads(previous => previous.map(item => item.id === id ? { ...item, status: "error", error: e.message } : item)));
+    });
+    composerRef.current?.focus();
+  }
+
+  // Drag files anywhere over the chat to attach them.
+  const dropHandlers = {
+    onDragEnter(event) { if (!hasFiles(event)) return; event.preventDefault(); dragDepth.current += 1; setDragging(true); },
+    onDragOver(event) { if (!hasFiles(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = "copy"; },
+    onDragLeave(event) { if (!hasFiles(event)) return; dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); },
+    onDrop(event) {
+      if (!hasFiles(event)) return;
+      event.preventDefault(); dragDepth.current = 0; setDragging(false);
+      if (backgroundRun) return;
+      addUploads(event.dataTransfer.files);
+    },
+  };
+
+  // The text of the user's message before an answer, for Edit and Retry.
+  function promptBefore(index) {
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m.role === "user" && !m.steer && !m.resume && m.content) return m.content;
+    }
+    return "";
+  }
+
+  function editPrompt(text) {
+    setInput(text.split(`\n\n${ATTACHED_HEADING}\n`)[0]);
+    requestAnimationFrame(() => composerRef.current?.focus());
   }
 
   async function addContext() {
@@ -887,11 +971,16 @@ const Chat = forwardRef(function Chat({
   const placeholder = backgroundRun && !loading ? "A routine is working in this chat…" : loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
       : planMode && runtime === "api" ? "Describe what to plan. Nothing will be changed…" : `Message ${agentName}…`;
   const hint = loading
-    ? (noteMode ? `Notes reach ${agentName} between steps · Stop ends the run` : "Working… · Stop ends the run")
+    ? (noteMode ? `Notes reach ${agentName} between steps · Esc stops the run` : "Working… · Esc stops the run")
     : preferences?.enter_to_send ? "Return to send · Shift Return for a new line" : `${IS_MAC ? "⌘" : "Ctrl"} Return to send`;
 
   return (
-    <div className="page chat-page" ref={pageRef}>
+    <div className="page chat-page" ref={pageRef} {...dropHandlers}>
+      {dragging && (
+        <div className="drop-zone" aria-hidden="true">
+          <div className="drop-card"><Icon name="paperclip" /><b>Drop files to attach</b><small>Up to {MAX_UPLOADS} files, 50 MB each</small></div>
+        </div>
+      )}
       <ChatToolbar title={title} workspace={preferences?.workspace} scroll={scroll}
         runtime={runtime} preferences={preferences} models={models} forceModel={forceModel} onForceModelChange={onForceModelChange}
         catalogs={catalogs} connections={connections} busy={loading} onChangeSettings={onChangeSettings} onOpenSettings={onOpenSettings}
@@ -906,9 +995,10 @@ const Chat = forwardRef(function Chat({
         ) : (
           <div className="column" role="log" aria-label="Conversation" aria-live="off">
             {messages.map((m, i) => (m.role === "user"
-              ? <UserMessage key={i} msg={m} fresh={m.fresh} />
+              ? <UserMessage key={i} msg={m} fresh={m.fresh} onEdit={loading ? undefined : editPrompt} />
               : <AssistantMessage key={i} msg={m} agentName={agentName} showActivity={showActivity} fresh={m.fresh}
                 onRestore={onRestore} restoreDisabled={loading || restoreBusy}
+                onRetry={i === messages.length - 1 && !loading && !backgroundRun && promptBefore(i) ? () => send(promptBefore(i)) : undefined}
                 onImplementPlan={i === messages.length - 1 && !loading && runtime === "api" ? onImplementPlan : undefined} />))}
           </div>
         )}
@@ -978,7 +1068,8 @@ const Chat = forwardRef(function Chat({
           )}
           <Composer ref={composerRef} value={input} onChange={setInput} onKeyDown={onKey}
             onSend={() => send()} onStop={stop} onNote={() => send()} loading={loading} noteMode={noteMode}
-            canSend={!!input.trim() && !!preferences && !backgroundRun}
+            canSend={(!!input.trim() || uploads.some(item => item.status === "ready")) && !uploads.some(item => item.status === "uploading") && !!preferences && !backgroundRun}
+            uploads={uploads} onAddUploads={addUploads} onRemoveUpload={removeUpload} uploadsLocked={loading || !!backgroundRun}
             placeholder={placeholder} label={`Message ${agentName}`}
             planAvailable={runtime === "api"} planMode={planMode} onTogglePlan={() => setPlanMode(value => !value)} planDisabled={loading}
             attachAvailable={runtime !== "api"} onAttach={addContext} attachDisabled={loading || contextFiles.length >= 8}

@@ -8,8 +8,8 @@ import { animate } from "../../motion";
 const ToastContext = createContext(() => {});
 
 const TONES = {
-  success: { icon: "checkmark_circle_fill", color: "var(--green)" },
-  info: { icon: "info_circle_fill", color: "var(--blue)" },
+  success: { icon: "checkmark", color: "var(--label-2)" },
+  info: { icon: "info_circle", color: "var(--label-2)" },
   warning: { icon: "exclamationmark_triangle_fill", color: "var(--orange)" },
   error: { icon: "exclamationmark_circle_fill", color: "var(--red)" },
 };

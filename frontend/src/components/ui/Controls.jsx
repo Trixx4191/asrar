@@ -69,10 +69,14 @@ export function Segmented({ value, onChange, options, label, className = "", dis
   );
 }
 
-// A small rounded colour square holding a symbol or a letter.
+// A small rounded square holding a symbol or a letter. Tiles are neutral gray;
+// only a warning or error symbol in orange or red keeps a soft tint.
+const SIGNAL_COLOR = /--(red|orange)\b/;
+const SIGNAL_ICON = /^(exclamationmark|xmark)/;
 export function Tile({ icon, color = "var(--gray)", className = "", children }) {
+  const signal = SIGNAL_ICON.test(icon || "") && SIGNAL_COLOR.test(String(color || "")) ? color : null;
   return (
-    <span className={`tile ${className}`.trim()} style={{ background: color }} aria-hidden="true">
+    <span className={`tile ${signal ? "signal " : ""}${className}`.trim()} style={signal ? { "--signal": signal } : undefined} aria-hidden="true">
       {icon ? <Icon name={icon} /> : <span className="monogram">{children}</span>}
     </span>
   );

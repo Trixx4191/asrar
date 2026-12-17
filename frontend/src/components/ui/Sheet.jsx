@@ -104,7 +104,7 @@ export function ConfirmProvider({ children }) {
       <Sheet open={open} onClose={() => finish(false)} role="alertdialog" labelledBy="confirm-title"
         describedBy={request?.message ? "confirm-message" : undefined} className="confirm-sheet" initialFocus="[data-autofocus]">
         {request && <>
-          {request.icon && <div className="big-tile" style={{ background: request.destructive ? "var(--red)" : request.color || "var(--tint-fill)" }}>
+          {request.icon && <div className={`big-tile ${request.destructive ? "danger" : /--(red|orange)\b/.test(request.color || "") ? "caution" : "quiet"}`}>
             <Icon name={request.icon} />
           </div>}
           <h2 id="confirm-title">{request.title}</h2>

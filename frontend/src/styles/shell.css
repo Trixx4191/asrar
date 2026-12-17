@@ -29,6 +29,12 @@ html[data-bg="wallpaper"] .wallpaper { opacity: 1; }
 .sidebar > * { min-width: var(--sidebar-w); }
 .app.sidebar-hidden .sidebar { visibility: hidden; transition: visibility 0s linear var(--dur-smooth); }
 html[data-bg="wallpaper"] .sidebar { background: var(--material-sidebar); backdrop-filter: blur(30px) saturate(1.8); }
+html[data-surface="carbon"]:not([data-bg="wallpaper"]) .sidebar { background: var(--carbon-weave); background-color: #0e0e0f; background-size: 20px 20px; }
+html[data-surface="carbon"]:not([data-bg="wallpaper"]) .sidebar::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+  background: linear-gradient(180deg, rgba(7, 7, 8, .2), rgba(7, 7, 8, .5));
+}
+html[data-surface="carbon"] .sidebar > * { position: relative; z-index: 1; }
 
 .detail { position: relative; min-width: 0; background: var(--window); container: detail / inline-size; overflow: hidden; }
 html[data-bg="wallpaper"] .detail { background: color-mix(in srgb, var(--window) 78%, transparent); backdrop-filter: blur(44px) saturate(1.5); }
@@ -40,6 +46,7 @@ html[data-bg="wallpaper"] .detail { background: color-mix(in srgb, var(--window)
 .sb-stack { flex: 1; min-height: 0; }
 .sidebar .nav-page { background: var(--sidebar); }
 html[data-bg="wallpaper"] .sidebar .nav-page { background: transparent; }
+html[data-surface="carbon"] .sidebar .nav-page { background: transparent; }
 
 .page { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
@@ -85,7 +92,7 @@ html[data-bg="wallpaper"] .settings-layer { background: transparent; }
 .chat-list { position: relative; isolation: isolate; }
 .sel-glide {
   position: absolute; left: 0; right: 0; top: 0; height: 34px;
-  border-radius: 9px; background: var(--tint-fill);
+  border-radius: 9px; background: var(--fill-3);
   z-index: -1; opacity: 0;
   transition: transform var(--dur-snappy) var(--spring-snappy), height var(--dur-snappy) var(--spring-snappy), opacity .2s;
 }
@@ -118,22 +125,20 @@ html[data-bg="wallpaper"] .settings-layer { background: transparent; }
 .row-more:hover { background: var(--fill-3); color: var(--label); }
 .chat-row:hover .row-more, .row-more:focus-visible, .row-more[aria-expanded="true"] { opacity: 1; }
 .chat-row:hover .meta, .chat-row:focus-within .meta { visibility: hidden; }
-.chat-row.selected { color: #fff; }
-.chat-row.selected .meta, .chat-row.selected .meta .icon, .chat-row.selected .row-more { color: rgba(255, 255, 255, .85); }
-.chat-row.selected .row-more:hover { background: rgba(255, 255, 255, .18); color: #fff; }
-.chat-row.selected .spinner { color: #fff; }
+.chat-row.selected { color: var(--label); }
+.chat-row.selected .row-more:hover { background: var(--fill-3); color: var(--label); }
 .chat-open:disabled { opacity: .55; }
 
 .sb-title { font-size: 26px; font-weight: 700; letter-spacing: -.02em; padding: 0 18px 10px; }
-.sb-group { margin: 0 2px 14px; background: var(--sb-cell); border-radius: 11px; overflow: hidden; box-shadow: var(--shadow-1); }
-html[data-bg="wallpaper"] .sb-group { background: color-mix(in srgb, var(--sb-cell) 70%, transparent); }
+.sb-group { margin: 0 2px 14px; border-radius: 11px; overflow: hidden; }
 .sb-group .cell { min-height: 40px; font-size: 13.5px; padding: 0 10px; gap: 10px; --inset: 46px; }
 .sb-group .cell .tile { width: 26px; height: 26px; border-radius: 7px; }
 .sb-group .cell .tile .icon { font-size: 15px; }
 .sb-group .cell .txt { padding: 9px 0; }
 .sb-group button.cell:hover:not(.selected) { background: var(--fill-4); }
-.sb-group .cell.selected, .sb-group button.cell.selected:is(:hover, :active) { background: var(--tint-fill); color: #fff; }
-.sb-group .cell.selected::before, .sb-group .cell.selected + .cell::before { opacity: 0; }
+.sb-group .cell.selected, .sb-group button.cell.selected:is(:hover, :active) { background: var(--fill-3); color: var(--label); border-radius: 9px; }
+.sb-group .cell { border-radius: 9px; }
+.sb-group .cell::before { display: none; }
 
 .sb-foot {
   flex: none;

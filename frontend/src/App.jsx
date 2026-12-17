@@ -207,16 +207,18 @@ function Workspace() {
     return () => media.removeEventListener("change", update);
   }, []);
   const themeChoice = appearance.mode || preferences?.theme || "dark";
-  const resolvedTheme = themeChoice === "system" ? (systemLight ? "light" : "dark") : themeChoice;
+  // Carbon is a dark look with matte black surfaces and a carbon-fibre weave.
+  const resolvedTheme = themeChoice === "system" ? (systemLight ? "light" : "dark") : themeChoice === "carbon" ? "dark" : themeChoice;
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = resolvedTheme;
+    root.dataset.surface = themeChoice === "carbon" ? "carbon" : "plain";
     root.dataset.accent = appearance.accent;
     root.dataset.bg = appearance.background;
     root.dataset.motion = appearance.motion;
     root.style.setProperty("--text-size", `${appearance.textSize}px`);
     root.style.setProperty("--wall-dim", String(appearance.dim / 100));
-  }, [resolvedTheme, appearance]);
+  }, [resolvedTheme, themeChoice, appearance]);
   const changeAppearance = useCallback((changes, { transition = false } = {}) => {
     const apply = () => setAppearance(old => ({ ...old, ...changes }));
     if (transition) viewTransition(apply); else apply();
@@ -319,6 +321,14 @@ function Workspace() {
     } catch (e) { toast({ text: e.message, tone: "error" }); }
     fetchConversations();
   }, [conversations, activeId, confirm, toast, fetchConversations]);
+
+  // A file dropped outside the chat must not make the window open it in place.
+  useEffect(() => {
+    const guard = event => { if (Array.from(event.dataTransfer?.types || []).includes("Files")) event.preventDefault(); };
+    window.addEventListener("dragover", guard);
+    window.addEventListener("drop", guard);
+    return () => { window.removeEventListener("dragover", guard); window.removeEventListener("drop", guard); };
+  }, []);
 
   // Shortcuts
   const toggleSidebar = useCallback(() => setSidebarHidden(value => !value), []);

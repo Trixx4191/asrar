@@ -76,7 +76,7 @@ function QuestionForm({ pending, busy, onAnswer }) {
   const set = (id, value) => setAnswers(previous => ({ ...previous, [id]: value }));
   return (
     <form onSubmit={event => { event.preventDefault(); if (!busy) onAnswer(answers); }}>
-      <div className="big-tile" style={{ background: "var(--tint-fill)" }}>
+      <div className="big-tile quiet">
         <Icon name={pending.kind === "handoff" ? "globe" : pending.kind === "details" ? "person_crop_circle_badge_plus" : "text_bubble"} />
       </div>
       <h2 id="question-title">{TITLES[pending.kind] || "Your input is needed"}</h2>

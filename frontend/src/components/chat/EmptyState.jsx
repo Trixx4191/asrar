@@ -4,10 +4,10 @@ import { runtimeBrand } from "../../brands";
 import { BrandTile } from "../ui/Brand";
 
 const SUGGESTIONS = [
-  { icon: "search", color: "var(--blue)", title: "Explore this project", sub: "Map the code and how it fits together", prompt: "Explore this project and explain how it fits together." },
-  { icon: "ant", color: "var(--red)", title: "Find a bug", sub: "Track down a failing case", prompt: "Find the bug behind the failing tests." },
-  { icon: "hammer_fill", color: "var(--orange)", title: "Build a feature", sub: "Plan it first, then write it", prompt: "Plan and build a new feature: " },
-  { icon: "checkmark_shield_fill", color: "var(--green)", title: "Review changes", sub: "Check the latest diff for problems", prompt: "Review my uncommitted changes." },
+  { icon: "search", title: "Explore this project", sub: "Map the code and how it fits together", prompt: "Explore this project and explain how it fits together." },
+  { icon: "ant", title: "Find a bug", sub: "Track down a failing case", prompt: "Find the bug behind the failing tests." },
+  { icon: "hammer", title: "Build a feature", sub: "Plan it first, then write it", prompt: "Plan and build a new feature: " },
+  { icon: "checkmark_shield", title: "Review changes", sub: "Check the latest diff for problems", prompt: "Review my uncommitted changes." },
 ];
 
 export default function EmptyState({ onPick, onboarding }) {

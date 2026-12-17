@@ -3,8 +3,7 @@ import Icon from "../Icon";
 import Disclosure from "../ui/Disclosure";
 import { Button, Spinner, Tile } from "../ui/Controls";
 import Markdown from "./Markdown";
-import { BrandMark } from "../ui/Brand";
-import { modelBrand, providerName } from "../../brands";
+import { providerName } from "../../brands";
 import DiffView, { diffFiles } from "./DiffView";
 import { screenshotPaths, toolArgument, toolInfo, toolSummary } from "./tools";
 import { api, API } from "../../api";
@@ -19,7 +18,17 @@ const compact = value => {
 };
 const full = value => Number(value || 0).toLocaleString();
 
-export function UserMessage({ msg, fresh }) {
+// "…\n\nAttached files:\n- /path/a\n- /path/b" → the text and the file names.
+const ATTACHED = "\n\nAttached files:\n";
+function splitAttachments(content) {
+  const at = (content || "").lastIndexOf(ATTACHED);
+  if (at < 0) return { text: content, files: [] };
+  const files = content.slice(at + ATTACHED.length).split("\n").map(line => line.replace(/^- /, "").trim()).filter(Boolean);
+  return { text: content.slice(0, at), files };
+}
+
+export function UserMessage({ msg, fresh, onEdit }) {
+  const [copied, setCopied] = useState(false);
   if (msg.resume) {
     return (
       <div className={`msg msg-user${fresh ? " fresh" : ""}`}>
@@ -34,10 +43,30 @@ export function UserMessage({ msg, fresh }) {
       </div>
     );
   }
+  const { text, files } = splitAttachments(msg.content);
+  async function copy() {
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1800); }
+    catch { setCopied(false); }
+  }
   return (
     <div className={`msg msg-user${fresh ? " fresh" : ""}`}>
-      <div className="bubble">{msg.content}</div>
-      {msg.time && <div className="msg-time">{msg.time}</div>}
+      {files.length > 0 && (
+        <div className="sent-files">
+          {files.map(path => (
+            <span key={path} className="sent-file" title={path}><Icon name="doc" />{path.split(/[\\/]/).pop()}</span>
+          ))}
+        </div>
+      )}
+      {!!text && <div className="bubble">{text}</div>}
+      <div className="user-actions">
+        {msg.time && <span className="msg-time">{msg.time}</span>}
+        <button type="button" className="icon-btn sm" aria-label={copied ? "Copied" : "Copy message"} title={copied ? "Copied" : "Copy"} onClick={copy}>
+          <Icon name={copied ? "checkmark" : "doc_on_doc"} />
+        </button>
+        {onEdit && <button type="button" className="icon-btn sm" aria-label="Edit and resend" title="Edit and resend" onClick={() => onEdit(msg.content)}>
+          <Icon name="pencil" />
+        </button>}
+      </div>
     </div>
   );
 }
@@ -45,8 +74,8 @@ export function UserMessage({ msg, fresh }) {
 function Thinking({ text, active }) {
   return (
     <Disclosure className="thinking" head={<>
-      <Icon name="lightbulb_fill" className={`lead${active ? " pulse" : ""}`} />
-      <span className="label">{active ? "Thinking…" : "Thought process"}</span>
+      {active ? <span className="spark lead" aria-hidden="true" /> : <Icon name="lightbulb" className="lead" />}
+      <span className={`label${active ? " shimmer" : ""}`}>{active ? "Thinking…" : "Thought process"}</span>
     </>}>
       <div className="thought selectable">{text}</div>
     </Disclosure>
@@ -69,14 +98,14 @@ function ToolStep({ call, live }) {
   const summary = state === "running" ? "" : toolSummary(call.name, call.result, call.success);
   const hasOutput = state !== "running" && typeof call.result === "string" && call.result.trim();
   const body = <>
-    <Tile icon={info.icon} color={info.color} />
+    <Icon name={info.icon.replace(/_fill$/, "")} className="step-icon" />
     <span className="what">{state === "running" ? info.doing : info.done}</span>
     <span className="arg" title={argument}>{argument}</span>
     {summary && <span className={`res${state === "failed" ? " bad" : ""}`}>{summary}</span>}
     {state === "running" ? <Spinner className="st" label="Running" />
-      : state === "failed" ? <Icon name="xmark_circle_fill" className="st bad" label="Failed" />
-        : state === "stopped" ? <Icon name="minus_circle_fill" className="st muted" label="Stopped" />
-          : <Icon name="checkmark_circle_fill" className="st ok" label="Done" />}
+      : state === "failed" ? <Icon name="xmark" className="st bad" label="Failed" />
+        : state === "stopped" ? <Icon name="minus" className="st muted" label="Stopped" />
+          : <Icon name="checkmark" className="st done" label="Done" />}
   </>;
   if (!hasOutput) return <div className="step">{body}</div>;
   return <>
@@ -97,10 +126,10 @@ function Activity({ calls, live }) {
     : live ? "Working…" : failed ? `Finished with ${failed} failed step${failed === 1 ? "" : "s"}` : "Finished";
   return (
     <Disclosure className="activity" defaultOpen={live} head={<>
-      {live ? <Spinner label="Working" /> : failed
-        ? <Icon name="exclamationmark_circle_fill" className="st warn" />
-        : <Icon name="checkmark_circle_fill" className="st ok" />}
-      <span className="label">{label}</span>
+      {live ? <span className="spark" role="img" aria-label="Working" /> : failed
+        ? <Icon name="exclamationmark_circle" className="st muted" />
+        : <Icon name="checkmark" className="st done" />}
+      <span className={`label${live ? " shimmer" : ""}`}>{label}</span>
       <span className="count">{calls.length} step{calls.length === 1 ? "" : "s"}</span>
     </>}>
       {calls.map((call, index) => <ToolStep key={call.id || index} call={call} live={live} />)}
@@ -137,7 +166,7 @@ function FileChange({ file, defaultOpen }) {
   const [open, setOpen] = useState(defaultOpen);
   return <>
     <button type="button" className="step" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <Tile icon="pencil" color="var(--orange)" />
+      <Icon name="pencil" className="step-icon" />
       <span className="arg file" title={file.path}>{file.path}</span>
       <span className="res"><span className="plus">+{file.added}</span> <span className="minus">−{file.removed}</span></span>
       <Icon name="chevron_right" className={`row-chev${open ? " open" : ""}`} />
@@ -165,12 +194,12 @@ function Attachments({ items }) {
         return (
           <a key={file.id} className="attachment" href={`${API}${file.url}`} download={file.name}
             target="_blank" rel="noreferrer">
-            <Tile icon={zip ? "archivebox_fill" : "doc_fill"} color={zip ? "var(--purple)" : "var(--blue)"} />
+            <Tile icon={zip ? "archivebox" : "doc"} />
             <span className="attachment-info">
               <span className="attachment-name" title={file.name}>{file.name}</span>
               <span className="attachment-size">{attachmentSize(file.size)}</span>
             </span>
-            <Icon name="arrow_down_circle_fill" className="attachment-dl" />
+            <Icon name="arrow_down_circle" className="attachment-dl" />
           </a>
         );
       })}
@@ -186,7 +215,7 @@ function Changes({ diffs }) {
   const name = files.length === 1 ? files[0].path.split(/[\\/]/).pop() : null;
   return (
     <Disclosure className="changes" defaultOpen head={<>
-      <Icon name="doc_on_doc_fill" className="lead-tint" />
+      <Icon name="doc_on_doc" className="lead-quiet" />
       <span className="label">{name ? `Changed ${name}` : `Changed ${files.length} files`}</span>
       <span className="count"><span className="plus">+{added}</span> <span className="minus">−{removed}</span></span>
     </>}>
@@ -234,19 +263,7 @@ const NOTE_STATES = {
   unsent: { icon: "exclamationmark_circle", label: "Not delivered" },
 };
 
-// The model that answered, with its maker's logo; hover shows the host.
-function ModelChip({ model }) {
-  const brand = modelBrand(model);
-  const host = model.provider && model.provider !== "auto" ? providerName(model.provider) : "";
-  return (
-    <span className="model-chip" title={host ? `${model.display_name} · ${host}` : model.display_name}>
-      {brand && <BrandMark brand={brand} />}
-      <span className="t">{model.display_name}</span>
-    </span>
-  );
-}
-
-export const AssistantMessage = memo(function AssistantMessage({ msg, agentName, showActivity = true, fresh, onRestore, restoreDisabled = false, onImplementPlan }) {
+export const AssistantMessage = memo(function AssistantMessage({ msg, agentName, showActivity = true, fresh, onRestore, restoreDisabled = false, onImplementPlan, onRetry }) {
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const streaming = !!msg.streaming;
@@ -260,14 +277,8 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
   }
   return <>
     <div className={`msg msg-assistant${fresh ? " fresh" : ""}`} aria-busy={streaming || undefined}>
-      <div className="who">
-        <span className="avatar"><i className="mark" /></span>
-        <b>{agentName}</b>
-        {msg.model?.display_name && <ModelChip model={msg.model} />}
-        {msg.time && <span className="who-time">{msg.time}</span>}
-      </div>
       {msg.planMode && <div className="mode-chip"><Icon name="list_bullet_below_rectangle" />Plan mode · nothing will be changed</div>}
-      {showActivity && msg.reasoning && <Thinking text={msg.reasoning} active={streaming && !msg.content} />}
+      {showActivity && msg.reasoning && <Thinking text={msg.reasoning} active={streaming && !msg.content && !msg.toolCalls?.length} />}
       {hasTools && <Activity calls={msg.toolCalls} live={streaming} />}
       {hasTools && <Screenshots calls={msg.toolCalls} />}
       {msg.steers?.length > 0 && (
@@ -284,7 +295,7 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
           <span>Double-checking {msg.nudgeFiles?.length ? msg.nudgeFiles.join(", ") : "the changes"} before finishing…</span>
         </div>
       )}
-      {waitingForText && <div className="typing" aria-label="Working"><i /><i /><i /></div>}
+      {waitingForText && <div className="typing" role="status"><span className="spark" aria-hidden="true" /><span className="shimmer">Thinking…</span></div>}
       {!!msg.content && <Markdown text={msg.content} className={streaming ? "streaming" : ""} />}
       {msg.attachments?.length > 0 && <Attachments items={msg.attachments} />}
       {msg.notice && <div className="banner info msg-notice" role="status"><Icon name="info_circle_fill" /><span className="banner-text">{msg.notice}</span></div>}
@@ -299,9 +310,14 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
           {!!msg.content && <button type="button" className="icon-btn sm" aria-label={copied ? "Copied" : "Copy message"} title={copied ? "Copied" : "Copy"} onClick={copy}>
             <Icon name={copied ? "checkmark" : "doc_on_doc"} />
           </button>}
+          {onRetry && <button type="button" className="icon-btn sm" aria-label="Retry" title="Ask again" onClick={onRetry}>
+            <Icon name="arrow_clockwise" />
+          </button>}
           {hasDetails && <button type="button" className="icon-btn sm" aria-expanded={detailsOpen} aria-label="Details" title="Routing, timing and usage"
             onClick={() => setDetailsOpen(value => !value)}><Icon name="info_circle" /></button>}
           {usage && <span className="usage">{usage}</span>}
+          {msg.model?.display_name && <span className="usage model-name" title={msg.model.display_name}>{msg.model.display_name}</span>}
+          {msg.time && <span className="who-time">{msg.time}</span>}
         </div>
       )}
       {hasDetails && <div className={`step-out details-wrap${detailsOpen ? " open" : ""}`} inert={detailsOpen ? undefined : ""}><div><Details msg={msg} /></div></div>}

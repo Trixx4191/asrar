@@ -23,7 +23,7 @@
 html[data-theme="light"] {
   color-scheme: light;
   --window: #ffffff; --sidebar: #f2f2f5; --grouped: #f2f2f7; --cell: #ffffff; --cell-hover: #f7f7f9; --sb-cell: #ffffff;
-  --composer: #ffffff; --menu-bg: rgba(252, 252, 253, .9); --sheet-bg: #ffffff; --seg-thumb: #ffffff; --code: #f6f6f8;
+  --composer: #ffffff; --bubble: #f0f0f2; --menu-bg: rgba(252, 252, 253, .9); --sheet-bg: #ffffff; --seg-thumb: #ffffff; --code: #f6f6f8;
   --material: rgba(255, 255, 255, .74); --material-sidebar: rgba(242, 242, 246, .68);
   --label: rgba(0, 0, 0, .88); --label-2: rgba(60, 60, 67, .74); --label-3: rgba(60, 60, 67, .42); --label-4: rgba(60, 60, 67, .2);
   --sep: rgba(60, 60, 67, .17); --sep-strong: rgba(60, 60, 67, .3);
@@ -41,7 +41,7 @@ html[data-theme="light"] {
 html[data-theme="dark"] {
   color-scheme: dark;
   --window: #19191b; --sidebar: #202023; --grouped: #111113; --cell: #1f1f22; --cell-hover: #262629; --sb-cell: #2a2a2d;
-  --composer: #242427; --menu-bg: rgba(42, 42, 45, .9); --sheet-bg: #242427; --seg-thumb: #636366; --code: #121214;
+  --composer: #242427; --bubble: #2c2c30; --menu-bg: rgba(42, 42, 45, .9); --sheet-bg: #242427; --seg-thumb: #636366; --code: #121214;
   --material: rgba(28, 28, 30, .72); --material-sidebar: rgba(34, 34, 37, .6);
   --label: rgba(255, 255, 255, .92); --label-2: rgba(235, 235, 245, .64); --label-3: rgba(235, 235, 245, .36); --label-4: rgba(235, 235, 245, .18);
   --sep: rgba(84, 84, 88, .5); --sep-strong: rgba(84, 84, 88, .8);
@@ -74,4 +74,22 @@ html[data-theme="dark"][data-accent="graphite"] { --tint: #c7c7cc; --tint-fill: 
 html {
   --tint-soft: color-mix(in srgb, var(--tint) 15%, transparent);
   --tint-softer: color-mix(in srgb, var(--tint) 8%, transparent);
+}
+
+/* Carbon: a dark look with matte black surfaces. The sidebar carries a fine
+   carbon-fibre weave (see shell.css); reading surfaces stay plain matte. */
+html[data-theme="dark"][data-surface="carbon"] {
+  --window: #0b0b0c; --sidebar: #070708; --grouped: #070708; --cell: #131314; --cell-hover: #19191a; --sb-cell: #141415;
+  --composer: #141415; --bubble: #1b1b1d; --menu-bg: rgba(20, 20, 21, .94); --sheet-bg: #141415; --seg-thumb: #3a3a3c; --code: #0f0f10;
+  --material: rgba(11, 11, 12, .8); --material-sidebar: rgba(7, 7, 8, .72);
+  --sep: rgba(255, 255, 255, .07); --sep-strong: rgba(255, 255, 255, .12);
+  --fill-1: rgba(255, 255, 255, .14); --fill-2: rgba(255, 255, 255, .1); --fill-3: rgba(255, 255, 255, .07); --fill-4: rgba(255, 255, 255, .04);
+  --shadow-1: 0 1px 3px rgba(0, 0, 0, .6); --shadow-2: 0 10px 30px rgba(0, 0, 0, .7); --shadow-3: 0 30px 80px rgba(0, 0, 0, .8), 0 0 0 .5px rgba(255, 255, 255, .06);
+  --carbon-weave:
+    linear-gradient(27deg, #0c0c0d 5px, transparent 5px) 0 5px,
+    linear-gradient(207deg, #0c0c0d 5px, transparent 5px) 10px 0,
+    linear-gradient(27deg, #1e1e20 5px, transparent 5px) 0 10px,
+    linear-gradient(207deg, #1e1e20 5px, transparent 5px) 10px 5px,
+    linear-gradient(90deg, #141415 10px, transparent 10px),
+    linear-gradient(#18181a 25%, #111112 25%, #111112 50%, transparent 50%, transparent 75%, #1f1f21 75%, #1f1f21);
 }

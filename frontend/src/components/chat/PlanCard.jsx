@@ -2,8 +2,8 @@ import { useState } from "react";
 import Icon from "../Icon";
 
 const STATUS_ICONS = {
-  completed: { name: "checkmark_circle_fill", label: "Done" },
-  in_progress: { name: "smallcircle_fill_circle", label: "In progress" },
+  completed: { name: "checkmark", label: "Done" },
+  in_progress: { name: "arrow_right", label: "In progress" },
   pending: { name: "circle", label: "To do" },
 };
 

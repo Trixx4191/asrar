@@ -9,6 +9,7 @@ import { ACCENTS, TEXT_SIZES } from "../../appearance";
 const LOOKS = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
+  { value: "carbon", label: "Carbon" },
   { value: "system", label: "Automatic" },
 ];
 
@@ -107,7 +108,7 @@ export default function AppearanceSettings({
       </Group>
 
       <Group header="Accent colour" action={<span className="group-h-value">{accent.name}</span>}
-        footer="Used for buttons, your messages, selection and highlights.">
+        footer="Used for buttons, switches, links and selection.">
         <div className="swatches" role="radiogroup" aria-label="Accent colour" onKeyDown={onSwatchKey}>
           {ACCENTS.map(item => (
             <button key={item.id} type="button" role="radio" className="swatch" aria-checked={accent.id === item.id}
