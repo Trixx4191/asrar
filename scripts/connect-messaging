@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Connect Asrār to Telegram, Discord, Slack, Signal and WhatsApp through MCP servers
+# (see backend/messaging_setup.py). Talking to Asrār from Telegram is Settings → Telegram.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON="$ROOT/venv/bin/python"
+[ -x "$PYTHON" ] || PYTHON=python3
+exec "$PYTHON" "$ROOT/backend/messaging_setup.py" "$@"
