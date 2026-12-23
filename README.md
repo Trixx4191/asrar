@@ -125,6 +125,13 @@ perform actions as the authenticated user. MCP resources and prompts are made
 available to the agent as task-scoped tools when the server advertises them.
 Connections are opened on demand and closed when the task ends.
 
+**Telegram and messaging apps**: talk to Asrār from your phone through your own
+Telegram bot (**Settings → Telegram**: paste the @BotFather token, then pair your phone with a
+one-time code). Only paired accounts get through, approvals appear as buttons in the chat, and
+voice notes, photos and files work. `scripts/connect-messaging` connects MCP servers for Telegram,
+Discord, Slack, Signal and WhatsApp so the agent can read and send messages there. See
+[MESSAGING.md](MESSAGING.md).
+
 **Platform checks** — GitHub Actions runs the MCP/prompt regression tests and
 builds the web UI on Linux, macOS, and Windows for pushes and pull requests.
 

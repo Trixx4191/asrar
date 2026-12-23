@@ -85,6 +85,7 @@ asrar/
 │   └── tasks/*.json                Eval tasks (files, prompt, checks)
 ├── backend/
 │   ├── cli.py                      Headless CLI: one task per run, approvals in the terminal
+│   ├── messaging_setup.py          scripts/connect-messaging: install and log in messaging MCP servers
 │   ├── api/
 │   │   ├── server.py               FastAPI app and SQLite initialization
 │   │   └── routes/
@@ -121,6 +122,7 @@ asrar/
 │   │   ├── workspace.py             Task-scoped workspace and path resolution
 │   │   ├── runtime.py               Task-scoped tool menus and usage accounting
 │   │   ├── routines.py              Routine scheduler, run engine, triggers and web tokens
+│   │   ├── telegram_bridge.py       Talk to Asrār from Telegram: bot polling, pairing, turns, approval buttons
 │   │   ├── brain/                   Asrār-Brain: per-session vault slice, BM25 search, fixes, notes
 │   │   └── skills.py                Skill discovery and Markdown loading
 │   ├── providers/                   Provider adapters and shared API helpers
