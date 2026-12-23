@@ -8,9 +8,8 @@ html[data-bg="wallpaper"] .chat-page { background: transparent; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 
-/* Live work, Claude-style: a gray label with a light sweeping across it and
-   a small star that cycles through its shapes. Both keep moving with reduced
-   motion, like the spinner, because they show that work is happening. */
+/* Live work: a shimmering label led by the working model's logo. Both keep
+   moving with reduced motion, like the spinner, because they signal progress. */
 .shimmer {
   color: transparent;
   background: linear-gradient(90deg, var(--label-3) 0 38%, var(--label) 50%, var(--label-3) 62% 100%) 0 0 / 250% 100%;
@@ -18,13 +17,12 @@ html[data-bg="wallpaper"] .chat-page { background: transparent; }
   animation: shimmer 2.2s linear infinite;
 }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
-.spark { display: inline-grid; place-items: center; width: 15px; flex: none; font-size: 13px; line-height: 1; color: var(--label-3); }
-.spark::before { content: "✻"; animation: spark 1.3s steps(1) infinite; }
-@keyframes spark {
-  0% { content: "·"; } 16% { content: "✢"; } 33% { content: "✳"; } 50% { content: "✶"; } 66% { content: "✻"; } 83% { content: "✽"; }
-}
+.live-mark { display: inline-grid; place-items: center; width: 15px; height: 15px; flex: none; }
+.live-mark .brand-mark { width: 15px; height: 15px; color: var(--brand-mark, var(--label)); animation: breathe-mark 1.8s ease-in-out infinite; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--label-2); animation: breathe-mark 1.8s ease-in-out infinite; }
+@keyframes breathe-mark { 0%, 100% { transform: scale(.82); opacity: .5; } 50% { transform: scale(1); opacity: 1; } }
 html[data-motion] .shimmer { animation-duration: 2.2s !important; animation-iteration-count: infinite !important; }
-html[data-motion] .spark::before { animation-duration: 1.3s !important; animation-iteration-count: infinite !important; }
+html[data-motion] .live-mark .brand-mark, html[data-motion] .live-dot { animation-duration: 1.8s !important; animation-iteration-count: infinite !important; }
 @keyframes step-in { from { opacity: 0; transform: translateY(-3px); } }
 .msg-assistant[aria-busy] .step { animation: step-in .3s var(--spring-smooth) backwards; }
 .msg { margin: 0 0 22px; }
@@ -86,9 +84,6 @@ html[data-motion] .spark::before { animation-duration: 1.3s !important; animatio
   -webkit-mask: url("../assets/nalayn.png") center / 40px auto no-repeat;
   mask: url("../assets/nalayn.png") center / 40px auto no-repeat;
 }
-.model-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2px 7px; border-radius: 6px; background: var(--fill-3); color: var(--label-2); white-space: nowrap; overflow: hidden; min-width: 0; }
-.model-chip .brand-mark { width: 12px; height: 12px; }
-.model-chip .t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mode-chip {
   display: inline-flex; align-items: center; gap: 6px;
   margin: 0 0 10px; padding: 4px 10px 4px 8px; border-radius: 12px;
@@ -190,7 +185,7 @@ button.step:hover { background: var(--fill-4); }
 .msg-actions .icon-btn { color: var(--label-2); }
 .msg-actions .icon-btn:hover { color: var(--label); }
 .msg-actions .usage { margin-left: 8px; font-variant-numeric: tabular-nums; color: var(--label-3); }
-.msg-actions .model-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-actions .model-name { display: inline-flex; align-items: center; gap: 5px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-actions .who-time { margin-left: 8px; }
 .details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 6px 0 2px; padding: 10px 12px; border-radius: 12px; background: var(--fill-4); font-size: 12px; }
 .details > div { display: contents; }

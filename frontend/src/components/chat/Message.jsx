@@ -5,7 +5,8 @@ import { Button, Spinner, Tile } from "../ui/Controls";
 import Markdown from "./Markdown";
 import ArtifactCard from "./ArtifactCard";
 import { blockArtifacts, fileArtifacts } from "./artifacts";
-import { providerName } from "../../brands";
+import { modelBrand, providerName } from "../../brands";
+import { BrandMark } from "../ui/Brand";
 import DiffView, { diffFiles } from "./DiffView";
 import { screenshotPaths, toolArgument, toolInfo, toolSummary } from "./tools";
 import { api, apiFetch, API } from "../../api";
@@ -93,10 +94,20 @@ export function UserMessage({ msg, fresh, onEdit }) {
   );
 }
 
-function Thinking({ text, active }) {
+// The working model's logo, breathing; a dot until the model is known.
+function LiveMark({ model, label }) {
+  const brand = model ? modelBrand(model) : null;
+  return (
+    <span className="live-mark" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : "true"}>
+      {brand ? <BrandMark brand={brand} /> : <i className="live-dot" />}
+    </span>
+  );
+}
+
+function Thinking({ text, active, model }) {
   return (
     <Disclosure className="thinking" head={<>
-      {active ? <span className="spark lead" aria-hidden="true" /> : <Icon name="lightbulb" className="lead" />}
+      {active ? <LiveMark model={model} /> : <Icon name="lightbulb" className="lead" />}
       <span className={`label${active ? " shimmer" : ""}`}>{active ? "Thinking…" : "Thought process"}</span>
     </>}>
       <div className="thought selectable">{text}</div>
@@ -138,17 +149,16 @@ function ToolStep({ call, live }) {
   </>;
 }
 
-function Activity({ calls, live }) {
+function Activity({ calls, live, model }) {
   const failed = calls.filter(call => call.success === false).length;
   const current = live ? [...calls].reverse().find(call => callState(call, live) === "running") : null;
   const currentInfo = current ? toolInfo(current.name) : null;
-  const currentArgument = current ? toolArgument(current.args, current.name) : "";
   const label = current
-    ? `${currentInfo.doing}${currentArgument ? ` ${currentArgument}` : ""}…`
+    ? `${currentInfo.doing}…`
     : live ? "Working…" : failed ? `Finished with ${failed} failed step${failed === 1 ? "" : "s"}` : "Finished";
   return (
     <Disclosure className="activity" defaultOpen={live} head={<>
-      {live ? <span className="spark" role="img" aria-label="Working" /> : failed
+      {live ? <LiveMark model={model} label="Working" /> : failed
         ? <Icon name="exclamationmark_circle" className="st muted" />
         : <Icon name="checkmark" className="st done" />}
       <span className={`label${live ? " shimmer" : ""}`}>{label}</span>
@@ -310,8 +320,8 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
   return <>
     <div className={`msg msg-assistant${fresh ? " fresh" : ""}`} aria-busy={streaming || undefined}>
       {msg.planMode && <div className="mode-chip"><Icon name="list_bullet_below_rectangle" />Plan mode · nothing will be changed</div>}
-      {showActivity && msg.reasoning && <Thinking text={msg.reasoning} active={streaming && !msg.content && !msg.toolCalls?.length} />}
-      {hasTools && <Activity calls={msg.toolCalls} live={streaming} />}
+      {showActivity && msg.reasoning && <Thinking text={msg.reasoning} model={msg.model} active={streaming && !msg.content && !msg.toolCalls?.length} />}
+      {hasTools && <Activity calls={msg.toolCalls} live={streaming} model={msg.model} />}
       {hasTools && <Screenshots calls={msg.toolCalls} />}
       {fileDocs.length > 0 && (
         <div className="artifact-list">
@@ -333,7 +343,7 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
           <span>Double-checking {msg.nudgeFiles?.length ? msg.nudgeFiles.join(", ") : "the changes"} before finishing…</span>
         </div>
       )}
-      {waitingForText && <div className="typing" role="status"><span className="spark" aria-hidden="true" /><span className="shimmer">Thinking…</span></div>}
+      {waitingForText && <div className="typing" role="status"><LiveMark model={msg.model} /><span className="shimmer">Thinking…</span></div>}
       {!!msg.content && <Markdown text={msg.content} className={streaming ? "streaming" : ""} streaming={streaming}
         onOpenArtifact={onOpenArtifact} activeArtifact={activeArtifact} />}
       {msg.attachments?.length > 0 && <Attachments items={msg.attachments} />}
@@ -359,7 +369,8 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
           {hasDetails && <button type="button" className="icon-btn sm" aria-expanded={detailsOpen} aria-label="Details" title="Routing, timing and usage"
             onClick={() => setDetailsOpen(value => !value)}><Icon name="info_circle" /></button>}
           {usage && <span className="usage">{usage}</span>}
-          {msg.model?.display_name && <span className="usage model-name" title={msg.model.display_name}>{msg.model.display_name}</span>}
+          {msg.model?.display_name && <span className="usage model-name" title={msg.model.display_name}>
+            {modelBrand(msg.model) && <BrandMark brand={modelBrand(msg.model)} />}{msg.model.display_name}</span>}
           {msg.time && <span className="who-time">{msg.time}</span>}
         </div>
       )}
