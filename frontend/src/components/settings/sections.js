@@ -7,6 +7,7 @@ export const SETTINGS_SECTIONS = [
   [
     { id: "permissions", label: "Permissions and safety", icon: "lock_shield_fill", color: "var(--green)", keywords: "approval ask read only workspace full access sandbox network checkpoint snapshot" },
     { id: "voice", label: "Voice", icon: "waveform", color: "var(--pink)", keywords: "voice talk speak speech microphone mic listen whisper piper interrupt barge" },
+    { id: "telegram", label: "Telegram", icon: "paperplane_fill", color: "var(--blue)", keywords: "telegram bot phone mobile remote message chat pair botfather" },
     { id: "models", label: "Models", icon: "cube_fill", color: "var(--indigo)", keywords: "api provider key thinking effort test add" },
     { id: "accounts", label: "Accounts", icon: "person_crop_circle_fill", color: "var(--orange)", keywords: "chatgpt codex claude kimi muse meta sign in login usage subscription" },
     { id: "mcp", label: "MCP servers", icon: "rectangle_3_offgrid_fill", color: "var(--teal)", keywords: "tools model context protocol oauth stdio remote" },

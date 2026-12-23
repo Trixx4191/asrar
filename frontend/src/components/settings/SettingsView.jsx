@@ -11,12 +11,14 @@ import Activity from "./Activity";
 import Routines from "./Routines";
 import About from "./About";
 import Voice from "./Voice";
+import Telegram from "./Telegram";
 
 const PAGES = {
   general: General,
   appearance: AppearanceSettings,
   permissions: Permissions,
   voice: Voice,
+  telegram: Telegram,
   models: Models,
   accounts: Accounts,
   mcp: MCPServers,
