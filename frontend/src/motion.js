@@ -67,13 +67,6 @@ export function animate(element, frames, kind = "smooth", options = {}) {
   });
 }
 
-// A quick ease-in exit, for things that are going away.
-export function animateOut(element, frames, duration = 180) {
-  if (!element?.animate) return Promise.resolve();
-  const animation = element.animate(frames, { duration: reduceMotion() ? 1 : duration, easing: "ease-in", fill: "forwards" });
-  return animation.finished.catch(() => {});
-}
-
 // Swap UI state inside a same-document view transition when available.
 export function viewTransition(update) {
   if (!document.startViewTransition || reduceMotion()) {

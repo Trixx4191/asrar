@@ -55,10 +55,3 @@ export function loadAppearance() {
   try { return normalizeAppearance(JSON.parse(localStorage.getItem("asrar_appearance") || "{}")); }
   catch { return { ...DEFAULT_APPEARANCE }; }
 }
-
-export function resolveTheme(mode) {
-  if (mode === "light" || mode === "dark") return mode;
-  if (mode === "carbon") return "dark";
-  if (mode === "system") return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-  return "dark";
-}

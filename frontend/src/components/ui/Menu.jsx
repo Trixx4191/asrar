@@ -215,10 +215,3 @@ export function MenuSelect({ value, onChange, options, label, placeholder = "Cho
   );
 }
 
-// Context menus open at the pointer.
-export function useContextMenu() {
-  const [point, setPoint] = useState(null);
-  const open = useCallback(event => { event.preventDefault(); setPoint({ x: event.clientX, y: event.clientY }); }, []);
-  const close = useCallback(() => setPoint(null), []);
-  return { point, open, close, isOpen: !!point };
-}

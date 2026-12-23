@@ -20,4 +20,3 @@ export const SETTINGS_SECTIONS = [
   ],
 ];
 
-export const SECTION_BY_ID = Object.fromEntries(SETTINGS_SECTIONS.flat().map(item => [item.id, item]));
