@@ -69,3 +69,6 @@ backend/__pycache__/
 
 # Eval run reports and kept workspaces (scripts/asrar eval)
 evals/results/
+
+# Local agent screenshots
+.asrar/

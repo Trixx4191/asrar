@@ -2,13 +2,15 @@
 
 Each upload is saved under ``data/uploads/<id>/<name>`` and its absolute path
 goes back to the client, which lists it in the message so any runtime (Asrār's
-own tools or a coding agent) can read it by path. Nothing here is served back.
+own tools or a coding agent) can read it by path. Only images from this folder
+are served back, as thumbnails for the sent message.
 """
 import re
 import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 router = APIRouter()
 
@@ -45,3 +47,17 @@ async def upload(file: UploadFile):
     finally:
         await file.close()
     return {"path": str(destination), "name": name, "size": size, "type": file.content_type or ""}
+
+
+PREVIEW_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+
+
+@router.get("/preview")
+async def preview(path: str):
+    try:
+        target = Path(path).resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise HTTPException(404, "That file is no longer available.")
+    if Path(UPLOADS_DIR).resolve() not in target.parents or target.suffix.lower() not in PREVIEW_TYPES or not target.is_file():
+        raise HTTPException(404, "That file is no longer available.")
+    return FileResponse(target, media_type=PREVIEW_TYPES[target.suffix.lower()])

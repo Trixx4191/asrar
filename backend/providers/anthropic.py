@@ -36,6 +36,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from core import attachments
+
 from .base import BaseProvider, Message, ProviderCapabilities, ProviderResponse
 from .transport import provider_client, provider_error, token_count
 
@@ -245,7 +247,7 @@ def _tool_result(message: Message) -> dict:
 
 def _user_blocks(content) -> list[dict]:
     if isinstance(content, list):
-        return [dict(block) for block in content if isinstance(block, dict)]
+        return [attachments.to_anthropic(dict(block)) for block in content if isinstance(block, dict)]
     text = content if isinstance(content, str) else str(content or "")
     return [{"type": "text", "text": text}] if text else []
 

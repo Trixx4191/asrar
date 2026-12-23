@@ -11,6 +11,7 @@ from .transport import provider_error, provider_client, token_count
 from .configuration import redact_secrets
 
 from .base import Message, ProviderResponse
+from core import attachments
 
 
 # Reasoning effort, in each service's own request field. Only providers with a
@@ -19,6 +20,13 @@ OFF_EFFORTS = {"off", "none", "disabled", "disable"}
 EFFORT_PROVIDERS = {"openai", "groq"}
 SKIP_EFFORT_PROVIDERS = {"deepseek", "mistral", "kimi", "qwen"}
 
+
+
+def _content(content):
+    """Image blocks (core.attachments) become image_url parts; all else as is."""
+    if isinstance(content, list) and any(attachments.is_image(block) for block in content):
+        return attachments.to_openai(content)
+    return content
 
 def reasoning_fields(provider_name: str, effort: str | None) -> dict:
     value = str(effort or "").strip().lower()
@@ -59,7 +67,7 @@ async def openai_complete(
     if system:
         all_messages.append({"role": "system", "content": system})
     for m in messages:
-        entry: dict = {"role": m.role, "content": m.content}
+        entry: dict = {"role": m.role, "content": _content(m.content)}
         if m.tool_calls:
             entry["tool_calls"] = [{key: call[key] for key in ("id", "type", "function") if key in call} for call in m.tool_calls]
         if m.tool_call_id:
@@ -134,7 +142,7 @@ async def openai_stream(
     if system:
         all_messages.append({"role": "system", "content": system})
     for m in messages:
-        entry: dict = {"role": m.role, "content": m.content}
+        entry: dict = {"role": m.role, "content": _content(m.content)}
         if m.tool_calls:
             entry["tool_calls"] = [{key: call[key] for key in ("id", "type", "function") if key in call} for call in m.tool_calls]
         if m.tool_call_id:

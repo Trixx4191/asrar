@@ -10,6 +10,7 @@ import httpx
 from .transport import provider_error, provider_client, token_count
 
 from .base import BaseProvider, Message, ProviderResponse, ProviderCapabilities
+from core import attachments
 
 
 OFF_EFFORTS = {"off", "none", "disabled", "disable"}
@@ -84,7 +85,7 @@ class GoogleProvider(BaseProvider):
                     parts.append(part)
                 contents.append({"role": "model", "parts": parts or [{"text": ""}]})
             else:
-                contents.append({"role": "user", "parts": [{"text": m.content or ""}]})
+                contents.append({"role": "user", "parts": attachments.to_google_parts(m.content)})
         return contents
 
     def _to_tools(self, tools: list[dict] | None) -> list[dict] | None:
