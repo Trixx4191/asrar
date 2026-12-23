@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 
 load_dotenv(ROOT / ".env")
 
-from api.routes import chat, models, tasks, debug, conversations, skills, connections, plugins, open_models, browser, downloads, uploads, voice, routines as routine_routes
+from api.routes import chat, models, tasks, debug, conversations, skills, connections, plugins, open_models, browser, downloads, uploads, voice, telegram as telegram_routes, routines as routine_routes
 from core import memory
 from providers.transport import provider_client_pool
 from core.muse_bridge import bridge as muse_bridge
@@ -43,9 +43,17 @@ async def lifespan(app):
         routines.init_tables()
         if os.environ.get("ASRAR_ROUTINES", "1") != "0":
             routines.start_scheduler()
+        from core.telegram_bridge import bridge as telegram_bridge
+        # Only the real server polls the bot (main.py sets ASRAR_MAIN), so tests
+        # never take its messages. Popped so commands the agent runs (say, this
+        # project's own tests) don't inherit it.
+        is_main = os.environ.pop("ASRAR_MAIN", None) == "1"
+        if is_main and os.environ.get("ASRAR_TELEGRAM", "1") != "0":
+            telegram_bridge.start()
         try:
             yield
         finally:
+            await telegram_bridge.stop()
             await routines.stop_scheduler()
             from tools import bash_session
             await bash_session.close_sessions()  # chat terminals must not outlive the server
@@ -96,6 +104,7 @@ app.include_router(uploads.router, prefix="/uploads", tags=["uploads"])
 app.include_router(browser.router, prefix="/browser", tags=["browser"])
 app.include_router(routine_routes.router, prefix="/routines", tags=["routines"])
 app.include_router(voice.router, prefix="/voice", tags=["voice"])
+app.include_router(telegram_routes.router, prefix="/telegram", tags=["telegram"])
 
 
 @app.get("/")

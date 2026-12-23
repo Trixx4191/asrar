@@ -20,7 +20,11 @@ sys.path.insert(0, str(ROOT / "core"))
 from dotenv import load_dotenv
 load_dotenv(ROOT / ".env")
 
+import os
 import uvicorn
+
+# Marks the real server process: only it polls Telegram (see core/telegram_bridge.py).
+os.environ.setdefault("ASRAR_MAIN", "1")
 
 
 def main():
