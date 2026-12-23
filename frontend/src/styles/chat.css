@@ -26,6 +26,7 @@ html[data-motion] .live-mark .brand-mark, html[data-motion] .live-dot { animatio
 @keyframes step-in { from { opacity: 0; transform: translateY(-3px); } }
 .msg-assistant[aria-busy] .step { animation: step-in .3s var(--spring-smooth) backwards; }
 .msg { margin: 0 0 22px; }
+.msg-user { margin-bottom: 8px; }
 .msg.fresh { animation: rise var(--dur-smooth) var(--spring-smooth) backwards; }
 
 /* Your messages */
@@ -74,11 +75,8 @@ html[data-motion] .live-mark .brand-mark, html[data-motion] .live-dot { animatio
 .notes { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0 0 12px; }
 
 /* The assistant */
-.who { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--label-2); margin-bottom: 9px; min-width: 0; }
-.who b { color: var(--label); font-weight: 600; }
 .who-time { margin-left: auto; font-size: 11px; color: var(--label-2); opacity: 0; transition: opacity .2s; font-variant-numeric: tabular-nums; }
 .msg:hover .who-time { opacity: 1; }
-.avatar { width: 24px; height: 24px; border-radius: 7px; background: transparent; display: grid; place-items: center; flex: none; }
 .mark {
   display: block; width: 14px; height: 22px; background: var(--tint);
   -webkit-mask: url("../assets/nalayn.png") center / 40px auto no-repeat;
@@ -100,7 +98,8 @@ html[data-motion] .live-mark .brand-mark, html[data-motion] .live-dot { animatio
 .prose h2, .prose h3, .prose h4, .prose h5 { margin: 6px 0 4px; line-height: 1.3; letter-spacing: -.01em; display: block; }
 .prose h2 { font-size: 1.3em; } .prose h3 { font-size: 1.15em; } .prose h4, .prose h5 { font-size: 1em; }
 .prose ul, .prose ol { margin: 0 0 10px; padding-left: 22px; }
-.prose li { margin: 3px 0; }
+.prose li { margin: 2px 0; }
+.prose li + li { margin-top: 4px; }
 .prose li::marker { color: var(--label-2); }
 .prose blockquote { margin: 2px 0; padding: 0 0 0 12px; border-left: 3px solid var(--sep-strong); color: var(--label-2); display: block; }
 .prose strong { font-weight: 650; }
@@ -124,18 +123,20 @@ html[data-motion] .live-mark .brand-mark, html[data-motion] .live-dot { animatio
 .msg-assistant .disclosure { margin: 0 0 12px; background: none; border: 0; border-radius: 0; overflow: visible; }
 .msg-assistant .disclosure > .disc-head { min-height: 28px; padding: 4px 0; gap: 7px; width: auto; max-width: 100%; color: var(--label-3); }
 .msg-assistant .disclosure > .disc-head:hover { color: var(--label-2); }
-.msg-assistant .disclosure > .disc-head .count { margin-left: 4px; color: var(--label-3); }
+.msg-assistant .disclosure > .disc-head .count { margin-left: 4px; font-size: 13px; color: var(--label-3); }
 .msg-assistant .disclosure > .disc-head .count::before { content: "· "; }
 .msg-assistant .disclosure > .disc-head .count + .chev, .msg-assistant .disclosure > .disc-head .label + .chev { margin-left: 2px; }
 .msg-assistant .disclosure > .disc-head > .icon:first-child, .msg-assistant .disclosure > .disc-head > .st:first-child { font-size: 14px; width: 15px; text-align: center; }
 .msg-assistant .disclosure > .disc-head .spinner:first-child { width: 13px; height: 13px; margin: 0 1px; color: var(--label-3); }
-.msg-assistant .disclosure > .disc-body > div { margin-left: 7px; padding: 2px 0 4px 10px; border-left: 1px solid var(--sep); }
+.msg-assistant .disclosure > .disc-body > div { margin-left: 7px; padding: 0 0 0 10px; border-left: 1px solid transparent; transition: border-color var(--dur-snappy); }
+.msg-assistant .disclosure.open > .disc-body > div { border-left-color: var(--sep); }
+.msg-assistant .disclosure > .disc-body > div > :first-child { margin-top: 2px; }
+.msg-assistant .disclosure > .disc-body > div > :last-child { margin-bottom: 4px; }
 .msg-assistant .disclosure > .disc-body > div > * { margin-left: 0; }
 .thinking .lead { color: var(--label-3); }
 
 .thought { padding: 2px 0 6px; font-size: 13px; line-height: 1.55; color: var(--label-2); white-space: pre-wrap; max-height: 320px; overflow-y: auto; }
 .activity .disc-head .spinner, .activity .disc-head .st { flex: none; }
-.lead-tint { color: var(--tint); }
 .lead-quiet { color: var(--label-3); }
 .st { font-size: 13px; flex: none; }
 .st.done { color: var(--label-3); }
@@ -149,7 +150,9 @@ html[data-motion] .live-mark .brand-mark, html[data-motion] .live-dot { animatio
 button.step:hover { background: var(--fill-4); }
 .step-icon { font-size: 14px; width: 16px; text-align: center; color: var(--label-3); flex: none; }
 .step .what { color: var(--label-2); white-space: nowrap; }
-.step .arg { font-family: var(--mono); font-size: 12px; color: var(--label-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.step .arg { font-family: var(--mono); font-size: 12px; color: var(--label-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+.step .st { margin-left: 2px; }
+.msg-assistant[aria-busy] .step .st.done, .msg-assistant[aria-busy] .step .st.bad { animation: pop var(--dur-bouncy) var(--spring-bouncy) backwards; }
 .step .arg.file { color: var(--label-2); }
 .step .res { font-size: 12px; color: var(--label-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .step .res.bad { color: var(--red-text); }
@@ -181,7 +184,7 @@ button.step:hover { background: var(--fill-4); }
 
 .plan-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; font-size: 12.5px; color: var(--label-2); }
 
-.msg-actions { display: flex; align-items: center; gap: 2px; margin-top: 4px; color: var(--label-2); font-size: 11.5px; }
+.msg-actions { display: flex; align-items: center; gap: 2px; margin-top: 4px; color: var(--label-2); font-size: 11.5px; animation: fade-in .4s ease backwards; }
 .msg-actions .icon-btn { color: var(--label-2); }
 .msg-actions .icon-btn:hover { color: var(--label); }
 .msg-actions .usage { margin-left: 8px; font-variant-numeric: tabular-nums; color: var(--label-3); }
@@ -213,7 +216,7 @@ button.step:hover { background: var(--fill-4); }
   mask: url("../assets/nalayn.png") center / 128px auto no-repeat;
 }
 .empty .bismillah { font-family: var(--font-arabic); font-size: 24px; color: var(--label-2); margin: 14px 0 4px; line-height: 1.6; }
-.empty h1 { font-size: 30px; font-weight: 700; letter-spacing: -.025em; margin: 0 0 24px; }
+.empty h1 { font-size: 28px; font-weight: 650; letter-spacing: -.022em; margin: 0 0 24px; }
 .suggest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: min(560px, 100%); }
 .card {
   display: flex; align-items: flex-start; gap: 12px;
@@ -327,7 +330,7 @@ html[data-bg="wallpaper"] .composer { background: var(--material); backdrop-filt
 .context-input input:focus { box-shadow: 0 0 0 3px var(--tint-soft); }
 
 /* The agent's plan */
-.plan-card { border-radius: 16px; background: var(--composer); box-shadow: var(--shadow-1), 0 0 0 .5px var(--sep); overflow: hidden; }
+.plan-card { animation: rise var(--dur-smooth) var(--spring-smooth) backwards; border-radius: 16px; background: var(--composer); box-shadow: var(--shadow-1), 0 0 0 .5px var(--sep); overflow: hidden; }
 html[data-bg="wallpaper"] .plan-card { background: var(--material); backdrop-filter: blur(30px) saturate(1.8); }
 .plan-head { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 12px; font-size: 13px; text-align: left; }
 .plan-head:hover { background: var(--fill-4); }
@@ -463,8 +466,8 @@ html[data-motion="reduce"] .voice-orb { animation: none !important; }
 }
 .sent-file .icon { font-size: 13px; color: var(--label-3); flex: none; }
 
-.user-actions { display: flex; align-items: center; gap: 2px; margin-top: 3px; opacity: 0; transition: opacity .15s; }
-.msg-user:hover .user-actions, .user-actions:focus-within { opacity: 1; }
+.user-actions { display: flex; align-items: center; gap: 2px; margin: 2px 0 -8px; opacity: 0; transform: translateY(-2px); transition: opacity .2s, transform .25s var(--spring-snappy); }
+.msg-user:hover .user-actions, .user-actions:focus-within { opacity: 1; transform: none; }
 .user-actions .msg-time { opacity: 1; margin: 0 4px 0 0; }
 
 /* Dragging files over the chat */
@@ -559,5 +562,6 @@ body.resizing iframe { pointer-events: none; }
   .artifact-panel { width: 100%; border-left: 0; }
   .panel-resizer { display: none; }
 }
-.sent-image { display: grid; place-items: center; width: 120px; height: 90px; border-radius: 12px; overflow: hidden; background: var(--fill-4); }
-.sent-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sent-image { display: grid; place-items: center; min-width: 64px; min-height: 64px; border-radius: 14px; overflow: hidden; background: var(--fill-4); box-shadow: 0 0 0 .5px var(--sep); }
+.sent-image img { display: block; max-width: 240px; max-height: 180px; width: auto; height: auto; animation: fade-in .3s ease backwards; }
+.msg-actions .model-name .brand-mark { width: 12px; height: 12px; color: var(--brand-mark, var(--label-2)); opacity: .9; }

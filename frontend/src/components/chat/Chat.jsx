@@ -994,7 +994,7 @@ const Chat = forwardRef(function Chat({
   const placeholder = backgroundRun && !loading ? "A routine is working in this chat…" : loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
       : planMode && runtime === "api" ? "Describe what to plan. Nothing will be changed…" : `Message ${agentName}…`;
   const hint = loading
-    ? (noteMode ? `Notes reach ${agentName} between steps · Esc stops the run` : "Working… · Esc stops the run")
+    ? (noteMode ? `Notes reach ${agentName} between steps · Esc stops the run` : "Esc stops the run")
     : preferences?.enter_to_send ? "Return to send · Shift Return for a new line" : `${IS_MAC ? "⌘" : "Ctrl"} Return to send`;
 
   return (
