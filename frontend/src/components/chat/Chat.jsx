@@ -117,7 +117,13 @@ const Chat = forwardRef(function Chat({
   const [uploads, setUploads] = useState([]); // { id, name, size, type, preview, path, status, error }
   const [dragging, setDragging] = useState(false);
   const [artifact, setArtifact] = useState(null); // the document or page open in the side panel
-  const openArtifact = useCallback(item => setArtifact(item), []);
+  const [panelClosing, setPanelClosing] = useState(false);
+  const openArtifact = useCallback(item => { setPanelClosing(false); setArtifact(item); }, []);
+  // The panel slides out before it unmounts, while the chat slides back.
+  const closeArtifact = useCallback(() => {
+    setPanelClosing(true);
+    setTimeout(() => { setArtifact(null); setPanelClosing(false); }, 240);
+  }, []);
   const wasLoading = useRef(false);
   const dragDepth = useRef(0);
   const [statusError, setStatusError] = useState("");
@@ -992,7 +998,7 @@ const Chat = forwardRef(function Chat({
     : preferences?.enter_to_send ? "Return to send · Shift Return for a new line" : `${IS_MAC ? "⌘" : "Ctrl"} Return to send`;
 
   return (
-    <div className={`page chat-page${artifact ? " with-panel" : ""}`} ref={pageRef} {...dropHandlers}
+    <div className={`page chat-page${artifact && !panelClosing ? " with-panel" : ""}`} ref={pageRef} {...dropHandlers}
       style={artifact ? { "--panel-w": localStorage.getItem("asrar_panel_width") || undefined } : undefined}>
       {dragging && (
         <div className="drop-zone" aria-hidden="true">
@@ -1106,7 +1112,7 @@ const Chat = forwardRef(function Chat({
         <div className="hint">{hint}</div>
       </div>
 
-      {artifact && <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />}
+      {artifact && <ArtifactPanel artifact={artifact} closing={panelClosing} onClose={closeArtifact} />}
 
       <ApprovalSheet pending={isApproval(shown) ? shown : null} open={active && approvalOpen} busy={decisionBusy}
         onAnswer={answerQuestions} onMinimize={() => setMinimized(current?.action_id ?? null)} />

@@ -512,7 +512,10 @@ html[data-motion="reduce"] .voice-orb { animation: none !important; }
 .artifact-open .icon { font-size: 14px; }
 
 /* The panel sits beside the conversation; the chat column narrows. */
-.chat-page { --panel-w: min(46%, 680px); }
+.chat-page { --panel-w: min(46%, 680px); transition: padding-right var(--dur-smooth) var(--spring-smooth); }
+.chat-page .toolbar { transition: background .25s, border-color .25s, right var(--dur-smooth) var(--spring-smooth); }
+.chat-page .composer-wrap { transition: right var(--dur-smooth) var(--spring-smooth); }
+body.resizing .chat-page, body.resizing .chat-page .toolbar, body.resizing .chat-page .composer-wrap { transition: none; }
 .chat-page.with-panel { padding-right: var(--panel-w); }
 .chat-page.with-panel .toolbar, .chat-page.with-panel .composer-wrap { right: var(--panel-w); }
 .chat-page.with-panel .jump { left: calc((100% - var(--panel-w)) / 2); }
@@ -523,6 +526,8 @@ html[data-motion="reduce"] .voice-orb { animation: none !important; }
   animation: panel-in var(--dur-smooth) var(--spring-smooth) backwards;
 }
 @keyframes panel-in { from { opacity: 0; transform: translateX(24px); } }
+.artifact-panel.closing { animation: panel-out .24s ease-in forwards; pointer-events: none; }
+@keyframes panel-out { to { opacity: 0; transform: translateX(32px); } }
 html[data-bg="wallpaper"] .artifact-panel { background: var(--material); backdrop-filter: blur(30px) saturate(1.8); }
 .panel-resizer { position: absolute; z-index: 2; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; }
 .panel-resizer:hover, body.resizing .panel-resizer { background: linear-gradient(to right, transparent 3px, var(--sep-strong) 3px 5px, transparent 5px); }

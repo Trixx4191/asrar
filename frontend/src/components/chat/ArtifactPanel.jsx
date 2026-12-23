@@ -51,7 +51,7 @@ function printDocument(html) {
   frame.srcdoc = html;
 }
 
-export default function ArtifactPanel({ artifact, onClose }) {
+export default function ArtifactPanel({ artifact, closing = false, onClose }) {
   const toast = useToast();
   const [source, setSource] = useState(artifact.content);
   const [view, setView] = useState("preview");
@@ -108,7 +108,7 @@ export default function ArtifactPanel({ artifact, onClose }) {
   }
 
   return (
-    <aside className="artifact-panel" aria-label={`${KIND_LABEL[kind] || "Document"}: ${artifact.title}`}>
+    <aside className={`artifact-panel${closing ? " closing" : ""}`} aria-label={`${KIND_LABEL[kind] || "Document"}: ${artifact.title}`}>
       <div className="panel-resizer" ref={resizer} onPointerDown={startResize} role="separator" aria-orientation="vertical" aria-label="Resize panel" />
       <header className="panel-head">
         <span className="panel-kind"><Icon name={KIND_ICON[kind] || "doc_text"} /></span>
