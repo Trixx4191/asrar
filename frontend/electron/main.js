@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, Notification } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, Notification, clipboard } = require("electron");
 const os = require("os");
 const path = require("path");
 const fs = require("fs");
@@ -113,6 +113,58 @@ function trustedFrame(event) {
   return url && new URL(url).origin === new URL(desktopURL).origin;
 }
 
+// The right-click menu Electron leaves out: spelling fixes, edit actions,
+// links and images. Places with their own menu (chats in the sidebar) cancel
+// the event in the page, so this never shows over them.
+function showContextMenu(params) {
+  const contents = mainWindow.webContents;
+  const flags = params.editFlags;
+  const hasText = !!params.selectionText.trim();
+  const items = [];
+  if (params.misspelledWord) {
+    for (const word of params.dictionarySuggestions.slice(0, 5)) {
+      items.push({ label: word, click: () => contents.replaceMisspelling(word) });
+    }
+    if (!params.dictionarySuggestions.length) items.push({ label: "No suggestions", enabled: false });
+    items.push({ label: "Add to dictionary", click: () => contents.session.addWordToSpellCheckerDictionary(params.misspelledWord) });
+    items.push({ type: "separator" });
+  }
+  if (params.linkURL && !/^(javascript|data|blob):/i.test(params.linkURL)) {
+    if (/^https:/i.test(params.linkURL)) items.push({ label: "Open link", click: () => openSecureLink(params.linkURL).catch(() => {}) });
+    items.push({ label: "Copy link", click: () => clipboard.writeText(params.linkURL) });
+    items.push({ type: "separator" });
+  }
+  if (params.mediaType === "image" && params.srcURL) {
+    items.push({ label: "Copy image", click: () => contents.copyImageAt(params.x, params.y) });
+    items.push({ label: "Save image as…", click: () => contents.downloadURL(params.srcURL) });
+    items.push({ type: "separator" });
+  }
+  if (params.isEditable) {
+    items.push(
+      { label: "Undo", role: "undo", enabled: flags.canUndo },
+      { label: "Redo", role: "redo", enabled: flags.canRedo },
+      { type: "separator" },
+      { label: "Cut", role: "cut", enabled: flags.canCut && hasText },
+      { label: "Copy", role: "copy", enabled: flags.canCopy && hasText },
+      { label: "Paste", role: "paste", enabled: flags.canPaste },
+      { label: "Paste as plain text", role: "pasteAndMatchStyle", enabled: flags.canPaste },
+      { type: "separator" },
+      { label: "Select all", role: "selectAll" },
+    );
+  } else if (hasText) {
+    items.push({ label: "Copy", role: "copy" });
+    const query = params.selectionText.trim().slice(0, 200);
+    items.push({ label: `Search the web for “${query.length > 28 ? `${query.slice(0, 27)}…` : query}”`,
+      click: () => openSecureLink(`https://duckduckgo.com/?q=${encodeURIComponent(query)}`).catch(() => {}) });
+  }
+  if (!app.isPackaged) {
+    if (items.length && items[items.length - 1].type !== "separator") items.push({ type: "separator" });
+    items.push({ label: "Inspect element", click: () => contents.inspectElement(params.x, params.y) });
+  }
+  while (items.length && items[items.length - 1].type === "separator") items.pop();
+  if (items.length) Menu.buildFromTemplate(items).popup({ window: mainWindow });
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440, height: 920, minWidth: 760, minHeight: 600,
@@ -128,6 +180,7 @@ function createWindow() {
   mainWindow.webContents.on("will-navigate", (event, url) => {
     if (new URL(url).origin !== new URL(desktopURL).origin) event.preventDefault();
   });
+  mainWindow.webContents.on("context-menu", (event, params) => showContextMenu(params));
   mainWindow.on("close", event => {
     // Hide instead of quitting, so routines keep running; the tray brings it back.
     if (quitting || !tray || !readSettings().keepRunning) return;
