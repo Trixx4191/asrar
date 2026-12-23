@@ -1,0 +1,61 @@
+{
+  "_help": [
+    "This file lists what START-HERE.cmd downloads. You can edit it with Notepad.",
+    "Turn a model on or off with \"enabled\": true or \"enabled\": false (no quotes around true/false).",
+    "\"include\" lists the files the model needs (* matches anything). \"extras\" are optional small files.",
+    "The models turned on below need about 905 GB. With DeepSeek instead of Kimi it's about 380 GB.",
+    "Each model goes into its own folder inside the download folder. Run START-HERE.cmd again after editing."
+  ],
+  "models": [
+    {
+      "enabled": true,
+      "name": "Kimi K3.1 Pro abliterated, 2-bit GGUF (830 GB): the strongest open model, uncensored",
+      "repo": "bboy3334/Kimi-K3.1-Pro-abliterated-IQ2_XXS-Q2_K-z820",
+      "folder": "Kimi-K3.1-Pro-abliterated-IQ2_XXS-Q2_K",
+      "include": ["Kimi-K3.1-Pro-abliterated-IQ2_XXS-Q2_K-*-of-00020.gguf"],
+      "extras": ["README.md", "LICENSE", "EDIT.json", "config.json", "generation_config.json", "tokenizer_config.json", "tiktoken.model"],
+      "run": "llama-server -m Kimi-K3.1-Pro-abliterated-IQ2_XXS-Q2_K-00001-of-00020.gguf --jinja -c 8192",
+      "notes": "Top open-weight model on the Artificial Analysis index (43). The uncensoring was tested on the full model (refusals 99% -> 5.5%, MMLU-Pro unchanged) but nobody has published tests of this 2-bit file. To run at a usable speed it needs about as much RAM plus GPU memory as its size. Use a recent llama.cpp; the page doesn't say which build. Kimi K3.1 Pro license."
+    },
+    {
+      "enabled": true,
+      "name": "Meta Muse Glimmer 1.5 30B Uncensored, Q8_0 with vision (36 GB): the best model that fits one big GPU",
+      "repo": "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF",
+      "folder": "Muse-Glimmer-1.5-30B-Uncensored",
+      "include": ["Muse-Glimmer-1.5-30B-Uncensored-Q8_0.gguf"],
+      "extras": ["mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf", "dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf", "README.md", "LICENSE", "SHA256SUMS"],
+      "run": "llama-server -m Muse-Glimmer-1.5-30B-Uncensored-Q8_0.gguf --mmproj mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf --jinja -ngl 99 -c 8192 -np 1 -fa on",
+      "notes": "Needs llama.cpp b13502 or newer. In AtomicChat's tests it refused 0 of 81 harmful prompts (the original refused 72) with MMLU slightly up. For faster text replies add: -md dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf --spec-type draft-dflash2 --spec-draft-n-max 15. Apache-2.0."
+    },
+    {
+      "enabled": true,
+      "name": "Qwen4 35B-A3B Uncensored, Q4_K_M (39 GB): fast all-rounder, fine on CPU with enough RAM",
+      "repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
+      "folder": "Qwen4-35B-A3B-Uncensored",
+      "include": ["Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-*-of-00002.gguf"],
+      "extras": ["Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf", "README.md"],
+      "run": "llama-server -m Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf --lora Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf --jinja -c 8192",
+      "notes": "Needs llama.cpp b12969 or newer. Refused 1 of 20 test prompts (the original refuses 19). The tiny Repair LoRA makes answers shorter and a little better; leave out --lora ... to run without it."
+    },
+    {
+      "enabled": false,
+      "name": "DeepSeek V4.1 Flash 1214 Uncensored, Q2_K-Fast (304 GB): turn this on INSTEAD of Kimi to save 525 GB",
+      "repo": "AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF",
+      "folder": "DeepSeek-V4.1-Flash-1214-Uncensored-Q2_K-Fast",
+      "include": ["DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-*-of-00007.gguf"],
+      "extras": ["README.md", "LICENSE", "SHA256SUMS"],
+      "run": "llama-server -m DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-00001-of-00007.gguf -ngl 99 --jinja -c 8192",
+      "notes": "Second-best open model (index 38). MIT license. AtomicChat publishes no refusal tests for this build and checked it with their own Atomic Engine, so mainline llama.cpp support isn't confirmed. Kimi and this together need about 1.2 TB: set Kimi to false first."
+    },
+    {
+      "enabled": false,
+      "name": "Muse Glimmer 1.5 30B Uncensored, Q4_K_M (17 GB): smaller copy for GPUs with 24 GB or less",
+      "repo": "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF",
+      "folder": "Muse-Glimmer-1.5-30B-Uncensored",
+      "include": ["Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf"],
+      "extras": ["mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf", "dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf", "README.md", "LICENSE", "SHA256SUMS"],
+      "run": "llama-server -m Muse-Glimmer-1.5-30B-Uncensored-Q4_K_M.gguf --mmproj mmproj-Muse-Glimmer-1.5-30B-Uncensored-BF16.gguf --jinja -ngl 99 -c 8192 -np 1 -fa on",
+      "notes": "Same model as the Q8_0 above at about half the size, with a little less quality. Needs llama.cpp b13502 or newer."
+    }
+  ]
+}
