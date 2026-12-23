@@ -105,7 +105,7 @@ function CodeBlock({ language, children }) {
     catch { setCopied(false); }
   }
   return (
-    <div className="codeblock">
+    <div className={`codeblock${/^(markdown|md|text|txt|plaintext)$/i.test(language) ? " wrap" : ""}`}>
       <header>
         <span>{language || "code"}</span>
         <button type="button" className="icon-btn sm" aria-label={copied ? "Copied" : "Copy code"} title={copied ? "Copied" : "Copy code"} onClick={copy}>

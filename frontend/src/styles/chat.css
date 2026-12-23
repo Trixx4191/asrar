@@ -118,6 +118,7 @@ html[data-motion] .spark::before { animation-duration: 1.3s !important; animatio
 
 .codeblock { margin: 10px 0 12px; border-radius: 12px; background: var(--code); overflow: hidden; }
 .codeblock header { display: flex; align-items: center; justify-content: space-between; padding: 3px 5px 0 14px; font-size: 12px; color: var(--label-3); }
+.codeblock.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .codeblock pre { margin: 0; padding: 6px 14px 12px; font: 12.5px/1.6 var(--mono); overflow-x: auto; tab-size: 4; }
 .codeblock code, .tool-out code { background: none; padding: 0; font-size: inherit; border-radius: 0; }
 .tk { color: var(--tk); } .tf { color: var(--tf); } .ts { color: var(--ts); } .tn { color: var(--tn); }
