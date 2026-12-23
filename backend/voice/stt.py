@@ -85,6 +85,22 @@ async def transcribe(pcm16: bytes, *, language: str | None = None, prompt: str |
     ok, message = available()
     if not ok:
         raise SttError(message)
+    return await _transcribe_upload(("speech.wav", wav_bytes(pcm16), "audio/wav"), language=language, prompt=prompt)
+
+
+async def transcribe_file(name: str, content: bytes, mime: str = "application/octet-stream", *,
+                          language: str | None = None, prompt: str | None = None) -> tuple[str, float]:
+    """Text for a recorded audio file Whisper reads as is (ogg/opus voice
+    notes, mp3, m4a, wav, webm…), and the time taken in ms."""
+    if not content:
+        return "", 0.0
+    ok, message = available()
+    if not ok:
+        raise SttError(message)
+    return await _transcribe_upload((name, content, mime), language=language, prompt=prompt)
+
+
+async def _transcribe_upload(upload: tuple, *, language: str | None, prompt: str | None) -> tuple[str, float]:
     import httpx
     started = time.perf_counter()
     data = {"model": GROQ_MODEL, "response_format": "json", "temperature": "0"}
@@ -97,7 +113,7 @@ async def transcribe(pcm16: bytes, *, language: str | None = None, prompt: str |
             f"{_base()}/audio/transcriptions",
             headers={"Authorization": f"Bearer {os.environ['GROQ_API_KEY']}"},
             data=data,
-            files={"file": ("speech.wav", wav_bytes(pcm16), "audio/wav")},
+            files={"file": upload},
         )
     except httpx.HTTPError as exc:
         raise SttError(f"Speech recognition is unreachable ({type(exc).__name__}).") from exc
