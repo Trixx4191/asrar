@@ -122,6 +122,7 @@ html[data-motion] .spinner { animation-duration: .8s !important; animation-itera
 }
 .mi:hover:not(:disabled), .mi:focus-visible { background: var(--fill-3); outline: none; }
 .mi:disabled { opacity: .4; }
+.menu:has(.mi-icon) .mi:not(:has(> .mi-icon)):not(.mi-back) { padding-left: 38px; }
 .mi .mi-icon { font-size: 16px; width: 18px; text-align: center; color: var(--label-2); }
 .mi .brand-mark.mi-icon { width: 18px; height: 16px; color: var(--brand-mark, var(--label)); }
 .mi .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
