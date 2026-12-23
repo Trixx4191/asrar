@@ -10,6 +10,8 @@ import PlanCard from "./PlanCard";
 import { AssistantMessage, UserMessage } from "./Message";
 import { ApprovalSheet, QuestionSheet, WaitingCard } from "./Requests";
 import VoiceBar from "./VoiceBar";
+import ArtifactPanel from "./ArtifactPanel";
+import { messageArtifacts } from "./artifacts";
 import { VoiceClient } from "../../voice/VoiceClient";
 import { Chunker } from "../../voice/chunker";
 import { apiFetch as fetch, api, API } from "../../api";
@@ -114,6 +116,9 @@ const Chat = forwardRef(function Chat({
   const [lastPrompt, setLastPrompt] = useState("");
   const [uploads, setUploads] = useState([]); // { id, name, size, type, preview, path, status, error }
   const [dragging, setDragging] = useState(false);
+  const [artifact, setArtifact] = useState(null); // the document or page open in the side panel
+  const openArtifact = useCallback(item => setArtifact(item), []);
+  const wasLoading = useRef(false);
   const dragDepth = useRef(0);
   const [statusError, setStatusError] = useState("");
   const [resumable, setResumable] = useState(null); // an unfinished task that can be continued
@@ -896,6 +901,18 @@ const Chat = forwardRef(function Chat({
     composerRef.current?.focus();
   }
 
+  // A new chat starts with the panel closed.
+  useEffect(() => { setArtifact(null); }, [conversationId]);
+  // When a turn ends with a new document or page, open the last one, as Claude does.
+  useEffect(() => {
+    if (wasLoading.current && !loading) {
+      const last = messages[messages.length - 1];
+      const found = last?.role === "assistant" ? messageArtifacts(last) : [];
+      if (found.length) setArtifact(found[found.length - 1]);
+    }
+    wasLoading.current = loading;
+  }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Drag files anywhere over the chat to attach them.
   const dropHandlers = {
     onDragEnter(event) { if (!hasFiles(event)) return; event.preventDefault(); dragDepth.current += 1; setDragging(true); },
@@ -975,7 +992,8 @@ const Chat = forwardRef(function Chat({
     : preferences?.enter_to_send ? "Return to send · Shift Return for a new line" : `${IS_MAC ? "⌘" : "Ctrl"} Return to send`;
 
   return (
-    <div className="page chat-page" ref={pageRef} {...dropHandlers}>
+    <div className={`page chat-page${artifact ? " with-panel" : ""}`} ref={pageRef} {...dropHandlers}
+      style={artifact ? { "--panel-w": localStorage.getItem("asrar_panel_width") || undefined } : undefined}>
       {dragging && (
         <div className="drop-zone" aria-hidden="true">
           <div className="drop-card"><Icon name="paperclip" /><b>Drop files to attach</b><small>Up to {MAX_UPLOADS} files, 50 MB each</small></div>
@@ -998,6 +1016,7 @@ const Chat = forwardRef(function Chat({
               ? <UserMessage key={i} msg={m} fresh={m.fresh} onEdit={loading ? undefined : editPrompt} />
               : <AssistantMessage key={i} msg={m} agentName={agentName} showActivity={showActivity} fresh={m.fresh}
                 onRestore={onRestore} restoreDisabled={loading || restoreBusy}
+                onOpenArtifact={openArtifact} activeArtifact={artifact}
                 onRetry={i === messages.length - 1 && !loading && !backgroundRun && promptBefore(i) ? () => send(promptBefore(i)) : undefined}
                 onImplementPlan={i === messages.length - 1 && !loading && runtime === "api" ? onImplementPlan : undefined} />))}
           </div>
@@ -1086,6 +1105,8 @@ const Chat = forwardRef(function Chat({
         </div>
         <div className="hint">{hint}</div>
       </div>
+
+      {artifact && <ArtifactPanel artifact={artifact} onClose={() => setArtifact(null)} />}
 
       <ApprovalSheet pending={isApproval(shown) ? shown : null} open={active && approvalOpen} busy={decisionBusy}
         onAnswer={answerQuestions} onMinimize={() => setMinimized(current?.action_id ?? null)} />

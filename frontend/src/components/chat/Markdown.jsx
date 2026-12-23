@@ -1,3 +1,5 @@
+import ArtifactCard from "./ArtifactCard";
+import { artifactKind, artifactTitle, isArtifactBlock } from "./artifacts";
 import { memo, useState } from "react";
 import Icon from "../Icon";
 import { openExternal } from "../../api";
@@ -115,7 +117,52 @@ function CodeBlock({ language, children }) {
   );
 }
 
-function Markdown({ text, className = "" }) {
+const LIST = /^\s*[-*] /;
+const NUMBERED = /^\s*\d+[.)] /;
+const HEADING = /^(#{1,4})\s+(.+)$/;
+const isTable = lines => lines.length > 1 && /^\|?\s*:?-{3,}/.test(lines[1]);
+
+// One blank-line-separated block. A heading, or text that runs straight into a
+// list or table, is split so each part renders as its own element.
+function renderBlock(lines, key) {
+  if (lines.length > 1 && HEADING.test(lines[0])) {
+    return [...renderBlock([lines[0]], `${key}h`), ...renderBlock(lines.slice(1), `${key}r`)];
+  }
+  for (let i = 1; i < lines.length; i += 1) {
+    const rest = lines.slice(i);
+    if (rest.every(line => LIST.test(line)) || rest.every(line => NUMBERED.test(line)) || isTable(rest) || HEADING.test(lines[i])) {
+      return [...renderBlock(lines.slice(0, i), `${key}a`), ...renderBlock(rest, `${key}b`)];
+    }
+  }
+  if (lines.every(line => LIST.test(line))) return [<ul key={key}>{lines.map((line, l) => <li key={l}>{inline(line.replace(LIST, ""))}</li>)}</ul>];
+  if (lines.every(line => NUMBERED.test(line))) {
+    const start = parseInt(lines[0], 10);
+    return [<ol key={key} start={start > 1 ? start : undefined}>{lines.map((line, l) => <li key={l}>{inline(line.replace(NUMBERED, ""))}</li>)}</ol>];
+  }
+  if (isTable(lines)) {
+    const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
+    return [
+      <div className="table-wrap" key={key}>
+        <table>
+          <thead><tr>{cells(lines[0]).map((cell, c) => <th key={c}>{inline(cell)}</th>)}</tr></thead>
+          <tbody>{lines.slice(2).map((line, l) => <tr key={l}>{cells(line).map((cell, c) => <td key={c}>{inline(cell)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>,
+    ];
+  }
+  return [
+    <div className="para" key={key}>
+      {lines.map((line, l) => {
+        const heading = line.match(HEADING);
+        if (heading) { const Tag = `h${heading[1].length + 1}`; return <Tag key={l}>{inline(heading[2])}</Tag>; }
+        if (line.startsWith("> ")) return <blockquote key={l}>{inline(line.slice(2))}</blockquote>;
+        return <span key={l}>{inline(line)}{l < lines.length - 1 && <br />}</span>;
+      })}
+    </div>,
+  ];
+}
+
+function Markdown({ text, className = "", onOpenArtifact, activeArtifact, streaming = false }) {
   const chunks = (text || "").split("```");
   return (
     <div className={`prose ${className}`.trim()}>
@@ -124,38 +171,18 @@ function Markdown({ text, className = "" }) {
           const newline = chunk.indexOf("\n");
           const language = newline >= 0 ? chunk.slice(0, newline).trim() : "";
           const body = newline >= 0 ? chunk.slice(newline + 1).replace(/\n$/, "") : chunk;
+          if (isArtifactBlock(language, body)) {
+            const kind = artifactKind(language);
+            const artifact = { id: `block-${index}`, kind, content: body, title: artifactTitle(kind, body) };
+            // A block still streaming has no closing fence yet: it is the last chunk.
+            const open = streaming && index === chunks.length - 1;
+            return <ArtifactCard key={index} artifact={artifact} onOpen={open ? undefined : onOpenArtifact} streaming={open}
+              active={!!activeArtifact && activeArtifact.content === body} />;
+          }
           return <CodeBlock key={index} language={language}>{body}</CodeBlock>;
         }
-        return chunk.split(/\n\s*\n/).filter(block => block.trim()).map((block, b) => {
-          const key = `${index}-${b}`;
-          const lines = block.replace(/^\n+|\n+$/g, "").split("\n");
-          if (lines.every(line => /^\s*[-*] /.test(line))) return <ul key={key}>{lines.map((line, l) => <li key={l}>{inline(line.replace(/^\s*[-*] /, ""))}</li>)}</ul>;
-          if (lines.every(line => /^\s*\d+[.)] /.test(line))) {
-            const start = parseInt(lines[0], 10);
-            return <ol key={key} start={start > 1 ? start : undefined}>{lines.map((line, l) => <li key={l}>{inline(line.replace(/^\s*\d+[.)] /, ""))}</li>)}</ol>;
-          }
-          if (lines.length > 1 && /^\|?\s*:?-{3,}/.test(lines[1])) {
-            const cells = line => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
-            return (
-              <div className="table-wrap" key={key}>
-                <table>
-                  <thead><tr>{cells(lines[0]).map((cell, c) => <th key={c}>{inline(cell)}</th>)}</tr></thead>
-                  <tbody>{lines.slice(2).map((line, l) => <tr key={l}>{cells(line).map((cell, c) => <td key={c}>{inline(cell)}</td>)}</tr>)}</tbody>
-                </table>
-              </div>
-            );
-          }
-          return (
-            <div className="para" key={key}>
-              {lines.map((line, l) => {
-                const heading = line.match(/^(#{1,4})\s+(.+)$/);
-                if (heading) { const Tag = `h${heading[1].length + 1}`; return <Tag key={l}>{inline(heading[2])}</Tag>; }
-                if (line.startsWith("> ")) return <blockquote key={l}>{inline(line.slice(2))}</blockquote>;
-                return <span key={l}>{inline(line)}{l < lines.length - 1 && <br />}</span>;
-              })}
-            </div>
-          );
-        });
+        return chunk.split(/\n\s*\n/).filter(block => block.trim())
+          .flatMap((block, b) => renderBlock(block.replace(/^\n+|\n+$/g, "").split("\n"), `${index}-${b}`));
       })}
     </div>
   );

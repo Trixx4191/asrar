@@ -3,10 +3,12 @@ import Icon from "../Icon";
 import Disclosure from "../ui/Disclosure";
 import { Button, Spinner, Tile } from "../ui/Controls";
 import Markdown from "./Markdown";
+import ArtifactCard from "./ArtifactCard";
+import { blockArtifacts, fileArtifacts } from "./artifacts";
 import { providerName } from "../../brands";
 import DiffView, { diffFiles } from "./DiffView";
 import { screenshotPaths, toolArgument, toolInfo, toolSummary } from "./tools";
-import { api, API } from "../../api";
+import { api, apiFetch, API } from "../../api";
 import { permissionMode } from "../../permissions";
 
 const compact = value => {
@@ -25,6 +27,24 @@ function splitAttachments(content) {
   if (at < 0) return { text: content, files: [] };
   const files = content.slice(at + ATTACHED.length).split("\n").map(line => line.replace(/^- /, "").trim()).filter(Boolean);
   return { text: content.slice(0, at), files };
+}
+
+// A thumbnail of an image the user sent; a plain chip if it can't be loaded.
+function SentImage({ path }) {
+  const [src, setSrc] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let url = null;
+    let live = true;
+    apiFetch(`/uploads/preview?path=${encodeURIComponent(path)}`)
+      .then(response => { if (!response.ok) throw new Error(); return response.blob(); })
+      .then(blob => { url = URL.createObjectURL(blob); if (live) setSrc(url); else URL.revokeObjectURL(url); })
+      .catch(() => live && setFailed(true));
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [path]);
+  const name = path.split(/[\\/]/).pop();
+  if (failed) return <span className="sent-file" title={path}><Icon name="photo" />{name}</span>;
+  return <span className="sent-image" title={name}>{src ? <img src={src} alt={name} /> : <Spinner label="Loading image" />}</span>;
 }
 
 export function UserMessage({ msg, fresh, onEdit }) {
@@ -53,7 +73,9 @@ export function UserMessage({ msg, fresh, onEdit }) {
       {files.length > 0 && (
         <div className="sent-files">
           {files.map(path => (
-            <span key={path} className="sent-file" title={path}><Icon name="doc" />{path.split(/[\\/]/).pop()}</span>
+            /\.(png|jpe?g|gif|webp)$/i.test(path)
+              ? <SentImage key={path} path={path} />
+              : <span key={path} className="sent-file" title={path}><Icon name="doc" />{path.split(/[\\/]/).pop()}</span>
           ))}
         </div>
       )}
@@ -263,13 +285,23 @@ const NOTE_STATES = {
   unsent: { icon: "exclamationmark_circle", label: "Not delivered" },
 };
 
-export const AssistantMessage = memo(function AssistantMessage({ msg, agentName, showActivity = true, fresh, onRestore, restoreDisabled = false, onImplementPlan, onRetry }) {
+// A title for a reply opened as a document: its first heading or first line.
+function replyTitle(text) {
+  const heading = text.match(/^\s*#{1,3}\s+(.{1,90})$/m)?.[1];
+  const first = (heading || text.trim().split("\n")[0] || "Reply").replace(/[*_`#>]/g, "").trim();
+  return first.length > 70 ? `${first.slice(0, 67)}…` : first || "Reply";
+}
+
+export const AssistantMessage = memo(function AssistantMessage({ msg, agentName, showActivity = true, fresh, onRestore, restoreDisabled = false, onImplementPlan, onRetry, onOpenArtifact, activeArtifact }) {
   const [copied, setCopied] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const streaming = !!msg.streaming;
   const hasTools = showActivity && msg.toolCalls?.length > 0;
   const waitingForText = streaming && !msg.content && !msg.nudging && !(showActivity && (msg.reasoning || msg.toolCalls?.length));
   const usage = showActivity ? usageLine(msg.usage) : "";
+  const shownBlocks = new Set(blockArtifacts(msg.content).map(item => item.content.trim()));
+  const fileDocs = showActivity ? fileArtifacts(msg.toolCalls).filter(item => !shownBlocks.has(item.content.trim())) : [];
+  const canOpenAsDoc = !!onOpenArtifact && !streaming && (msg.content || "").length > 600 && !blockArtifacts(msg.content).length;
   const hasDetails = showActivity && (msg.model || msg.taskType || msg.routingReason || msg.timings || msg.usage || msg.skillsLoaded?.length);
   async function copy() {
     try { await navigator.clipboard.writeText(msg.content); setCopied(true); setTimeout(() => setCopied(false), 1800); }
@@ -281,6 +313,12 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
       {showActivity && msg.reasoning && <Thinking text={msg.reasoning} active={streaming && !msg.content && !msg.toolCalls?.length} />}
       {hasTools && <Activity calls={msg.toolCalls} live={streaming} />}
       {hasTools && <Screenshots calls={msg.toolCalls} />}
+      {fileDocs.length > 0 && (
+        <div className="artifact-list">
+          {fileDocs.map(item => <ArtifactCard key={item.id} artifact={item} onOpen={onOpenArtifact}
+            active={!!activeArtifact && activeArtifact.id === item.id && activeArtifact.content === item.content} />)}
+        </div>
+      )}
       {msg.steers?.length > 0 && (
         <div className="notes">
           {msg.steers.map((note, index) => {
@@ -296,7 +334,8 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
         </div>
       )}
       {waitingForText && <div className="typing" role="status"><span className="spark" aria-hidden="true" /><span className="shimmer">Thinking…</span></div>}
-      {!!msg.content && <Markdown text={msg.content} className={streaming ? "streaming" : ""} />}
+      {!!msg.content && <Markdown text={msg.content} className={streaming ? "streaming" : ""} streaming={streaming}
+        onOpenArtifact={onOpenArtifact} activeArtifact={activeArtifact} />}
       {msg.attachments?.length > 0 && <Attachments items={msg.attachments} />}
       {msg.notice && <div className="banner info msg-notice" role="status"><Icon name="info_circle_fill" /><span className="banner-text">{msg.notice}</span></div>}
       {onImplementPlan && msg.planMode && !streaming && msg.content && (
@@ -309,6 +348,10 @@ export const AssistantMessage = memo(function AssistantMessage({ msg, agentName,
         <div className="msg-actions">
           {!!msg.content && <button type="button" className="icon-btn sm" aria-label={copied ? "Copied" : "Copy message"} title={copied ? "Copied" : "Copy"} onClick={copy}>
             <Icon name={copied ? "checkmark" : "doc_on_doc"} />
+          </button>}
+          {canOpenAsDoc && <button type="button" className="icon-btn sm" aria-label="Open as document" title="Open in the side panel to edit and export"
+            onClick={() => onOpenArtifact({ id: `reply-${msg.id ?? msg.time}`, kind: "markdown", content: msg.content, title: replyTitle(msg.content) })}>
+            <Icon name="sidebar_right" />
           </button>}
           {onRetry && <button type="button" className="icon-btn sm" aria-label="Retry" title="Ask again" onClick={onRetry}>
             <Icon name="arrow_clockwise" />
