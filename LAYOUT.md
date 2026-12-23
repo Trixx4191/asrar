@@ -93,8 +93,15 @@ asrar/
 │   │       ├── connections.py      Account runtimes, preferences, API-engine approval answers
 │   │       ├── models.py           Model registry CRUD and lookup
 │   │       ├── routines.py         Routine CRUD, activity, run/stop, and the web-trigger hook
-│   │       ├── tasks.py             Action-log history
-│   │       └── debug.py             Local diagnostic endpoints
+│   │       ├── open_models.py      OpenRouter sign-in and local Ollama models
+│   │       ├── plugins.py          Claude Code-compatible plugins and marketplaces
+│   │       ├── skills.py           Skill catalog listing and inspection
+│   │       ├── uploads.py          Files dropped into the message box, image previews
+│   │       ├── downloads.py        Files a tool offered to the user as downloads
+│   │       ├── browser.py          Agent browser screenshots shown in chat
+│   │       ├── voice.py            Voice mode status and WebSocket: mic in, transcripts and speech out
+│   │       ├── tasks.py            Action-log history
+│   │       └── debug.py            Local diagnostic endpoints
 │   ├── core/
 │   │   ├── agent.py                LLM/tool loops and tool schemas
 │   │   ├── classifier.py           Keyword + model-backed task classification
