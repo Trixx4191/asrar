@@ -118,6 +118,24 @@ class MCPConfigurationTests(unittest.TestCase):
                 with self.assertRaisesRegex(mcp_tools.MCPConfigurationError, "ASRAR_MCP_MISSING_TOKEN"):
                     mcp_tools._read_servers(config)
 
+    def test_server_without_credentials_is_skipped_not_fatal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "mcp.json"
+            config.write_text(json.dumps({"mcpServers": {
+                "ready": {"command": "node", "env": {"MODE": "local"}},
+                "discord": {"command": "java", "env": {"DISCORD_TOKEN": "${ASRAR_MCP_MISSING_TOKEN}"}},
+                "slack": {"transport": "sse", "url": "https://mcp.example/sse", "auth": "bearer_env",
+                          "token_env": "ASRAR_MCP_MISSING_TOKEN"},
+            }}))
+            with patch.dict("os.environ", {}, clear=True):
+                skipped = []
+                servers = mcp_tools._read_servers(config, skipped=skipped)
+                with self.assertRaises(mcp_tools.MCPMissingCredential):
+                    mcp_tools._read_servers(config)  # strict callers still see the problem
+        self.assertEqual(list(servers), ["ready"])
+        self.assertEqual([name for name, _ in skipped], ["discord", "slack"])
+        self.assertIn("ASRAR_MCP_MISSING_TOKEN", skipped[0][1])
+
 
 class MCPTaskTests(unittest.IsolatedAsyncioTestCase):
     async def test_ui_api_is_desktop_only_and_does_not_return_server_secrets(self):

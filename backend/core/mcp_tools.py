@@ -42,6 +42,10 @@ class MCPConfigurationError(ValueError):
     """The local MCP server configuration is invalid."""
 
 
+class MCPMissingCredential(MCPConfigurationError):
+    """A server's environment variable is not set yet (it is skipped, not fatal, when tasks connect)."""
+
+
 class MCPAuthorizationError(RuntimeError):
     """An MCP server requires an explicit OAuth authorization."""
 
@@ -312,78 +316,90 @@ def remove_server(name: str) -> None:
     _token_storage(name).delete()
 
 
-def _read_servers(path: Path | None = None) -> dict[str, dict]:
+def _read_servers(path: Path | None = None, *, skipped: list | None = None) -> dict[str, dict]:
+    """Validated servers. With ``skipped``, a server whose credentials are not
+    set yet is left out and listed there as (name, reason) instead of failing
+    the whole configuration."""
     servers = _read_config_document(path)["mcpServers"]
     validated = {}
     for name, item in servers.items():
-        if not isinstance(name, str) or not _SERVER_NAME.fullmatch(name) or not isinstance(item, dict):
-            raise MCPConfigurationError("MCP configuration contains an invalid server entry")
-        transport = item.get("transport", "stdio")
-        auth = item.get("auth", "none")
-        if transport not in {"stdio", "streamable_http", "sse"}:
-            raise MCPConfigurationError(f"MCP server {name!r} has an unsupported transport")
-        if auth not in {"none", "oauth", "bearer_env"}:
-            raise MCPConfigurationError(f"MCP server {name!r} has an unsupported authentication method")
-        allowed = (
-            {"command", "args", "env", "cwd", "transport", "auth"}
-            if transport == "stdio"
-            else {"url", "transport", "auth", "token_env"}
-        )
-        if set(item) - allowed:
-            raise MCPConfigurationError(f"MCP server {name!r} has unsupported fields")
-        if transport == "stdio":
-            if auth != "none":
-                raise MCPConfigurationError(f"MCP server {name!r}: stdio does not use HTTP authentication")
-            command = item.get("command")
-            args = item.get("args", [])
-            env = item.get("env", {})
-            cwd = item.get("cwd")
-            if not isinstance(command, str) or not command.strip():
-                raise MCPConfigurationError(f"MCP server {name!r} needs a non-empty command")
-            if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
-                raise MCPConfigurationError(f"MCP server {name!r} args must be a list of strings")
-            if not isinstance(env, dict) or not all(
-                isinstance(key, str) and isinstance(value, str) for key, value in env.items()
-            ):
-                raise MCPConfigurationError(f"MCP server {name!r} env must contain string values")
-            resolved_env = {}
-            for key, value in env.items():
-                match = _ENV_REFERENCE.fullmatch(value)
-                if match:
-                    variable = match.group(1)
-                    if variable not in os.environ:
-                        raise MCPConfigurationError(
-                            f"MCP server {name!r} references unset environment variable {variable}"
-                        )
-                    value = os.environ[variable]
-                resolved_env[key] = value
-            if cwd is not None and not isinstance(cwd, str):
-                raise MCPConfigurationError(f"MCP server {name!r} cwd must be a path string")
-            resolved_cwd = None
-            if cwd:
-                resolved_cwd = str(Path(cwd).expanduser().resolve())
-                if not Path(resolved_cwd).is_dir():
-                    raise MCPConfigurationError(f"MCP server {name!r} cwd is not a directory")
-            validated[name] = {
-                "transport": transport, "auth": auth, "command": command,
-                "args": args, "env": resolved_env or None, "cwd": resolved_cwd,
-            }
-            continue
-
-        url = _validate_remote_url(item.get("url", ""))
-        headers = {}
-        if auth == "bearer_env":
-            token_env = item.get("token_env")
-            if not isinstance(token_env, str) or not _ENV_NAME.fullmatch(token_env):
-                raise MCPConfigurationError(f"MCP server {name!r} needs a valid token_env")
-            token = os.environ.get(token_env)
-            if not token:
-                raise MCPConfigurationError(f"MCP server {name!r} references unset environment variable {token_env}")
-            headers["Authorization"] = f"Bearer {token}"
-        elif "token_env" in item:
-            raise MCPConfigurationError(f"MCP server {name!r} token_env requires bearer_env authentication")
-        validated[name] = {"transport": transport, "auth": auth, "url": url, "headers": headers}
+        try:
+            validated[name] = _validate_server(name, item)
+        except MCPMissingCredential as exc:
+            if skipped is None:
+                raise
+            skipped.append((name, str(exc)))
     return validated
+
+
+def _validate_server(name, item) -> dict:
+    """One server entry, validated and resolved."""
+    if not isinstance(name, str) or not _SERVER_NAME.fullmatch(name) or not isinstance(item, dict):
+        raise MCPConfigurationError("MCP configuration contains an invalid server entry")
+    transport = item.get("transport", "stdio")
+    auth = item.get("auth", "none")
+    if transport not in {"stdio", "streamable_http", "sse"}:
+        raise MCPConfigurationError(f"MCP server {name!r} has an unsupported transport")
+    if auth not in {"none", "oauth", "bearer_env"}:
+        raise MCPConfigurationError(f"MCP server {name!r} has an unsupported authentication method")
+    allowed = (
+        {"command", "args", "env", "cwd", "transport", "auth"}
+        if transport == "stdio"
+        else {"url", "transport", "auth", "token_env"}
+    )
+    if set(item) - allowed:
+        raise MCPConfigurationError(f"MCP server {name!r} has unsupported fields")
+    if transport == "stdio":
+        if auth != "none":
+            raise MCPConfigurationError(f"MCP server {name!r}: stdio does not use HTTP authentication")
+        command = item.get("command")
+        args = item.get("args", [])
+        env = item.get("env", {})
+        cwd = item.get("cwd")
+        if not isinstance(command, str) or not command.strip():
+            raise MCPConfigurationError(f"MCP server {name!r} needs a non-empty command")
+        if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+            raise MCPConfigurationError(f"MCP server {name!r} args must be a list of strings")
+        if not isinstance(env, dict) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in env.items()
+        ):
+            raise MCPConfigurationError(f"MCP server {name!r} env must contain string values")
+        resolved_env = {}
+        for key, value in env.items():
+            match = _ENV_REFERENCE.fullmatch(value)
+            if match:
+                variable = match.group(1)
+                if variable not in os.environ:
+                    raise MCPMissingCredential(
+                        f"MCP server {name!r} references unset environment variable {variable}"
+                    )
+                value = os.environ[variable]
+            resolved_env[key] = value
+        if cwd is not None and not isinstance(cwd, str):
+            raise MCPConfigurationError(f"MCP server {name!r} cwd must be a path string")
+        resolved_cwd = None
+        if cwd:
+            resolved_cwd = str(Path(cwd).expanduser().resolve())
+            if not Path(resolved_cwd).is_dir():
+                raise MCPConfigurationError(f"MCP server {name!r} cwd is not a directory")
+        return {
+            "transport": transport, "auth": auth, "command": command,
+            "args": args, "env": resolved_env or None, "cwd": resolved_cwd,
+        }
+
+    url = _validate_remote_url(item.get("url", ""))
+    headers = {}
+    if auth == "bearer_env":
+        token_env = item.get("token_env")
+        if not isinstance(token_env, str) or not _ENV_NAME.fullmatch(token_env):
+            raise MCPConfigurationError(f"MCP server {name!r} needs a valid token_env")
+        token = os.environ.get(token_env)
+        if not token:
+            raise MCPMissingCredential(f"MCP server {name!r} references unset environment variable {token_env}")
+        headers["Authorization"] = f"Bearer {token}"
+    elif "token_env" in item:
+        raise MCPConfigurationError(f"MCP server {name!r} token_env requires bearer_env authentication")
+    return {"transport": transport, "auth": auth, "url": url, "headers": headers}
 
 
 def _plugin_server_key(plugin_name: str, server_name: str) -> str:
@@ -586,9 +602,9 @@ def canonical_server(name: str) -> str:
     return (item or {}).get("duplicate_of") or name
 
 
-def _all_servers() -> dict[str, dict]:
+def _all_servers(skipped: list | None = None) -> dict[str, dict]:
     """User-configured servers plus usable servers from enabled plugins."""
-    servers = _read_servers()
+    servers = _read_servers(skipped=skipped)
     for key, item in plugin_servers().items():
         if item["config"] is not None and key not in servers and not item.get("duplicate_of"):
             servers[key] = item["config"]
@@ -794,12 +810,23 @@ async def _oauth_provider(server_name: str, config: dict, *, interactive=False):
 
 async def connect_tools(state, stack: AsyncExitStack, *, server_name: str | None = None) -> None:
     """Connect configured servers, register tools/resources/prompts, retain sessions per task."""
-    servers = _all_servers()
+    try:  # keys saved to .env since Asrār started (setup scripts add tokens there)
+        from dotenv import load_dotenv
+        load_dotenv(ROOT / ".env", override=False)
+    except Exception:
+        pass
+    skipped: list = []
+    servers = _all_servers(skipped)
     if server_name is not None:
+        for name, reason in skipped:
+            if name == server_name:
+                raise MCPMissingCredential(reason)
         if server_name not in servers:
             raise MCPConfigurationError(f"MCP server {server_name!r} was not found.")
         servers = {server_name: servers[server_name]}
     else:
+        for name, reason in skipped:
+            state.mcp_status.append({"server": name, "status": "not_configured", "reason": reason})
         for key, item in plugin_servers().items():
             if item["error"]:
                 state.mcp_status.append({"server": key, "status": "not_configured", "reason": item["error"]})
@@ -965,7 +992,12 @@ async def call_tool(active: ActiveTool, arguments: dict) -> str:
 
 async def test_server(name: str) -> dict:
     name = canonical_server(name)
-    servers = _all_servers()
+    skipped: list = []
+    servers = _all_servers(skipped)
+    for skipped_name, reason in skipped:
+        if skipped_name == name:
+            return {"status": "not_configured", "reason": reason, "tools": [],
+                    "resources_available": False, "prompts_available": False}
     if name not in servers:
         raise FileNotFoundError(f"MCP server {name!r} was not found.")
     state = SimpleNamespace(catalog=ToolCatalog([]), external_tools={}, mcp_status=[])
