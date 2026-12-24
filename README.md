@@ -158,6 +158,18 @@ provider each one needs.
 
 ## Running
 
+**Open it like any other app** (Linux). Run this once from the project root:
+```bash
+scripts/install-launcher        # --no-desktop: app menu only · --remove: undo
+```
+Asrār is then in your app menu (search "Asrār", pin it to the panel) and on the
+desktop. Opening it starts the backend too. If you've changed the interface
+since it was last built, it rebuilds first, which takes a few seconds. Startup
+output goes to `~/.local/state/asrar/launcher.log`. Run the installer again if
+you move the project folder.
+
+**For development**, run the two halves yourself.
+
 **Backend** (from the project root):
 ```bash
 python main.py                  # http://127.0.0.1:8000

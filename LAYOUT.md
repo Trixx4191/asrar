@@ -80,6 +80,8 @@ asrar/
 │   └── ...                         Git, PR, sync, feedback, and run-command workflows
 ├── AGENT_ENGINE.md                 Permissions, sandbox, checkpoints, plan mode, CLI, evals
 ├── scripts/asrar                   Headless CLI wrapper (exec, models, eval)
+├── scripts/open-asrar              Opens the desktop app (rebuilds a changed interface first)
+├── scripts/install-launcher        Adds Asrār to the Linux app menu and desktop
 ├── evals/
 │   ├── runner.py                   Eval harness: temp workspaces, checks, reports
 │   └── tasks/*.json                Eval tasks (files, prompt, checks)

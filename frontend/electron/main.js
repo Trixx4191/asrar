@@ -30,7 +30,10 @@ function quoteExec(value) { return `"${String(value).replace(/(["\\`$])/g, "\\$1
 function setStartAtLogin(enabled) {
   if (process.platform === "linux") {
     if (!enabled) { fs.rmSync(autostartFile(), { force: true }); return; }
-    const command = [process.execPath, ...(app.isPackaged ? [] : [app.getAppPath()]), "--hidden"].map(quoteExec).join(" ");
+    // From a source checkout, go through scripts/open-asrar so a changed interface is rebuilt first.
+    const launcher = path.join(app.getAppPath(), "..", "scripts", "open-asrar");
+    const start = app.isPackaged ? [process.execPath] : fs.existsSync(launcher) ? [launcher] : [process.execPath, app.getAppPath()];
+    const command = [...start, "--hidden"].map(quoteExec).join(" ");
     fs.mkdirSync(path.dirname(autostartFile()), { recursive: true });
     fs.writeFileSync(autostartFile(), [
       "[Desktop Entry]", "Type=Application", "Name=Asrār", "Comment=Runs your Asrār routines in the background",

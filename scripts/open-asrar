@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Opens Asrār without a terminal: what the app menu, the desktop icon and the
+# login autostart run. Rebuilds the interface first if its source changed
+# since the last build, then starts the desktop app (which starts the
+# backend). Arguments go to the app, e.g. --hidden to start in the tray.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+FRONTEND="$ROOT/frontend"
+ELECTRON="$FRONTEND/node_modules/electron/dist/electron"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/asrar"
+LOG="$STATE/launcher.log"
+mkdir -p "$STATE"
+# Keep one previous log; an app that runs for weeks shouldn't fill the disk.
+if [ -f "$LOG" ] && [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt 5000000 ]; then mv -f "$LOG" "$LOG.1"; fi
+exec >>"$LOG" 2>&1
+echo "=== $(date '+%F %T') open-asrar $*"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+
+notify() {  # notify TITLE BODY [critical]
+  command -v notify-send >/dev/null || return 0
+  notify-send --app-name="Asrār" --icon=asrar ${3:+--urgency=critical} "$1" "$2" 2>/dev/null || true
+}
+
+if [ ! -x "$ELECTRON" ]; then
+  echo "Electron is missing: $ELECTRON"
+  notify "Asrār can't start" "The desktop app isn't installed. In a terminal run: cd \"$FRONTEND\" && npm install" critical
+  exit 1
+fi
+
+# The interface is served from frontend/dist. Rebuild it when any of its
+# source is newer than the last build, so the app never opens an old version.
+needs_build() {
+  [ -f "$FRONTEND/dist/index.html" ] || return 0
+  [ -n "$(find "$FRONTEND/src" "$FRONTEND/public" "$FRONTEND/index.html" "$FRONTEND/vite.config.js" \
+    "$FRONTEND/package.json" -newer "$FRONTEND/dist/index.html" -print -quit 2>/dev/null)" ]
+}
+
+if needs_build; then
+  exec 9>"$STATE/build.lock"
+  flock 9  # opened twice in a row: the second waits for the first build
+  if needs_build; then
+    echo "Interface source changed; rebuilding"
+    notify "Updating Asrār…" "Your changes are being built. This takes a few seconds."
+    if (cd "$FRONTEND" && "$FRONTEND/node_modules/.bin/vite" build --logLevel warn); then
+      echo "Rebuilt the interface"
+    elif [ -f "$FRONTEND/dist/index.html" ]; then
+      notify "Asrār couldn't update its interface" "Opening the last working version. Details: $LOG" critical
+    else
+      notify "Asrār can't start" "Building the interface failed. Details: $LOG" critical
+      exit 1
+    fi
+  fi
+  exec 9>&-  # don't hold the lock for as long as the app runs
+fi
+
+# If Asrār is already running this shows its window and exits.
+cd "$ROOT"
+exec "$ELECTRON" "$FRONTEND" "$@"
