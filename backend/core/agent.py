@@ -1094,6 +1094,12 @@ def _session_key(conversation_id: str | None, spec: sandbox.SandboxSpec | None) 
     return (owner, str(workspace.current()), spec.key() if spec else None)
 
 
+def _shell_cwd(conversation_id: str | None) -> str:
+    """Where this chat's next command starts: its shell's directory, else the workspace."""
+    owner, root, _ = _session_key(conversation_id, None)
+    return bash_session.cwd_for(owner, root) or root
+
+
 async def _run_shell_command(args: dict, conversation_id: str | None) -> str:
     command = str(args["command"])
     try:
@@ -3069,7 +3075,8 @@ async def _agent_events(
                     if pre_hook.stop:
                         halt_reason = pre_hook.stop_reason or "A hook stopped the agent."
                 verdict = permissions.decide(mode, tc["name"], call_args,
-                                             conversation_id=conversation_id, sandbox_available=sandbox_ok)
+                                             conversation_id=conversation_id, sandbox_available=sandbox_ok,
+                                             cwd=_shell_cwd(conversation_id))
                 if verdict.sandbox and call_args.get("escalate"):
                     verdict = permissions.Decision("ask", permissions.describe(tc["name"], call_args) + " (outside the sandbox)")
                 if pre_hook is not None:
