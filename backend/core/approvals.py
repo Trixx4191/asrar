@@ -56,18 +56,21 @@ def input_event(action_id: str, tool: str, summary: str, fields: list[dict]) -> 
     return event
 
 
-def question_event(action_id: str, tool: str, summary: str, detail: str, reason: str = "") -> dict:
+def question_event(action_id: str, tool: str, summary: str, detail: str, reason: str = "",
+                   once: bool = False) -> dict:
+    """An approval question; ``once`` leaves out "Allow for this chat"."""
+    options = [
+        {"label": ALLOW_ONCE, "description": "Run this action now."},
+        {"label": ALLOW_CHAT, "description": f"Allow {tool} without asking for the rest of this chat."},
+        {"label": DENY, "description": "Skip it; the agent is told it was denied."},
+    ]
     event = {
         "question_required": True, "runtime": "api", "kind": "approval", "action_id": action_id,
         "tool": tool, "summary": summary, "detail": detail[:4000], "reason": reason,
         "questions": [{
             "id": "decision",
             "question": summary,
-            "options": [
-                {"label": ALLOW_ONCE, "description": "Run this action now."},
-                {"label": ALLOW_CHAT, "description": f"Allow {tool} without asking for the rest of this chat."},
-                {"label": DENY, "description": "Skip it; the agent is told it was denied."},
-            ],
+            "options": [option for option in options if not (once and option["label"] == ALLOW_CHAT)],
         }],
     }
     pending = _pending.get(action_id)
