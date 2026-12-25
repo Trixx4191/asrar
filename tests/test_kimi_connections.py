@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
 from core import kimi_bridge, kimi_chat, memory, preferences
 from core.kimi_bridge import KimiBridge, KimiError, trusted_login_url
-from core.codex_chat import session_for
+from core.codex_chat import session_for, save_session
 
 
 class KimiConnectionsTest(unittest.IsolatedAsyncioTestCase):
@@ -74,15 +74,35 @@ class KimiConnectionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.bridge._login_process)
         self.assertIn('Sign in', (await self.collect())[0]['error'])
 
-    async def test_workspace_and_account_session_scoping(self):
+    async def test_workspace_change_and_new_sign_in_keep_the_chat(self):
         await self.collect()
         directory = self.root / 'other'; directory.mkdir()
         preferences.save_preferences({'workspace': str(directory)})
-        self.assertIn('another workspace', (await self.collect())[0]['error'])
+        events = await self.collect('second turn')
+        self.assertEqual(events[-1]['response'], 'Hello from Kimi.')
+        self.assertTrue(any('folder it started in' in e.get('notice', '') for e in events))
+        self.assertEqual(session_for(self.conv)['workspace'], str(self.root))
         preferences.save_preferences({'workspace': str(self.root)})
         await self.bridge.logout()
         await self.login()
-        self.assertIn('another workspace or account', (await self.collect())[0]['error'])
+        events = await self.collect('third turn')
+        self.assertEqual(events[-1]['response'], 'Hello from Kimi.')
+        self.assertEqual(len(memory.get_messages_full(self.conv)), 6)
+
+    async def test_lost_session_continues_with_earlier_messages(self):
+        await self.collect('first turn')
+        save_session(self.conv, 'gone-session', str(self.root), 'old-scope', runtime='kimi')
+        prompts, original = [], kimi_bridge.ACPClient.request
+        async def spy(client, method, params, timeout=30):
+            if method == 'session/prompt':
+                prompts.append(params['prompt'][0]['text'])
+            return await original(client, method, params, timeout)
+        with patch.object(kimi_bridge.ACPClient, 'request', spy):
+            events = await self.collect('second turn')
+        self.assertEqual(events[-1]['response'], 'Hello from Kimi.')
+        self.assertIn('Earlier messages in this chat', prompts[0])
+        self.assertIn('user: first turn', prompts[0])
+        self.assertEqual(session_for(self.conv)['thread_id'], 'kimi-test')
 
     async def test_context_and_api_history_not_migrated(self):
         events = await self.collect(context_files=[str(ROOT / 'README.md')])

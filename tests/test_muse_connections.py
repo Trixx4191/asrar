@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
 from core import muse_bridge, muse_chat, memory, preferences
 from core.muse_bridge import MuseBridge, MuseError, login_url
-from core.codex_chat import session_for
+from core.codex_chat import session_for, save_session
 
 
 class MuseConnectionsTest(unittest.IsolatedAsyncioTestCase):
@@ -58,6 +58,24 @@ class MuseConnectionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(memory.get_messages_full(self.conv)), 4)
         self.assertFalse(self.bridge.active)
 
+    async def test_workspace_change_and_lost_session_keep_the_chat(self):
+        await self.collect('first task')
+        other = self.root / 'other'; other.mkdir()
+        preferences.save_preferences({'workspace': str(other)})
+        events = await self.collect('second task')
+        self.assertEqual(events[-1]['response'], 'Hello from Muse.')
+        self.assertTrue(any('folder it started in' in e.get('notice', '') for e in events))
+        self.assertEqual(session_for(self.conv)['workspace'], str(self.root))
+        save_session(self.conv, 'missing-session', str(self.root), 'old-scope', runtime='muse')
+        with patch.object(self.bridge, 'command', wraps=self.bridge.command) as command:
+            events = await self.collect('third task')
+        self.assertEqual(events[-1]['response'], 'Hello from Muse.')
+        text = next(c.args[1]['input'][0]['text'] for c in command.call_args_list if c.args[0] == 'turn/start')
+        self.assertIn('Earlier messages in this chat', text)
+        self.assertIn('user: second task', text)
+        self.assertNotEqual(session_for(self.conv)['thread_id'], 'missing-session')
+        self.assertFalse(self.bridge.active)
+
     async def test_catalog_exposes_only_meta_models_and_supported_efforts(self):
         models = await self.bridge.models()
         self.assertEqual(len(models), 2)
@@ -80,7 +98,8 @@ class MuseConnectionsTest(unittest.IsolatedAsyncioTestCase):
         await self.bridge.cancel_login()
         self.assertIsNone(self.bridge.login)
         await self.login()
-        self.assertIn('another workspace or account', (await self.collect())[0]['error'])
+        events = await self.collect()
+        self.assertEqual(events[-1]['response'], 'Hello from Muse.')
 
     async def test_workspace_context_and_api_history_scoped(self):
         self.assertIn('inside the selected workspace', (await self.collect(context_files=[str(ROOT / 'README.md')]))[0]['error'])
@@ -90,7 +109,8 @@ class MuseConnectionsTest(unittest.IsolatedAsyncioTestCase):
         await self.collect()
         other = self.root / 'other'; other.mkdir()
         preferences.save_preferences({'workspace': str(other)})
-        self.assertIn('another workspace', (await self.collect())[0]['error'])
+        events = await self.collect()
+        self.assertTrue(any('folder it started in' in e.get('notice', '') for e in events))
 
     async def test_one_time_approval_receipt_scoped_and_requirement_guarded(self):
         preferences.save_preferences({'access_mode': 'workspace-write'})

@@ -160,20 +160,48 @@ class SubscriptionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(self.conv, self.bridge.active)
         await stream.aclose()
 
-    async def test_switch_workspace_requires_new_chat(self):
+    async def turn_texts(self, text="hello"):
+        with patch.object(self.bridge, "request", wraps=self.bridge.request) as request:
+            events = await self.collect(text)
+        turns = [call.args[1] for call in request.call_args_list if call.args[0] == "turn/start"]
+        return events, turns
+
+    async def test_switch_workspace_keeps_the_chat_in_its_folder(self):
         await self.collect()
         directory = self.root / "other"
         directory.mkdir()
         preferences.save_preferences({"workspace": str(directory)})
-        events = await self.collect()
-        self.assertIn("another workspace", events[0]["error"])
-        self.assertEqual(len(memory.get_messages_full(self.conv)), 2)
+        events, turns = await self.turn_texts("second task")
+        self.assertTrue(events[-1]["done"])
+        self.assertTrue(any("folder it started in" in e.get("notice", "") for e in events))
+        self.assertEqual(turns[0]["cwd"], str(self.root))
+        self.assertEqual(codex_chat.session_for(self.conv)["workspace"], str(self.root))
+        self.assertEqual(len(memory.get_messages_full(self.conv)), 4)
 
-    async def test_account_session_change_requires_new_chat(self):
+    async def test_new_sign_in_resumes_the_same_thread(self):
         await self.collect()
         (self.root / "auth/asrar-session-id").write_text("new-account-session")
-        events = await self.collect()
-        self.assertIn("another workspace or account", events[0]["error"])
+        await self.bridge.close()
+        events, turns = await self.turn_texts("second task")
+        self.assertTrue(events[-1]["done"])
+        self.assertNotIn("Earlier messages", turns[0]["input"][0]["text"])
+        self.assertEqual(codex_chat.session_for(self.conv)["thread_id"], "thread-test")
+
+    async def test_lost_thread_or_folder_continues_with_earlier_messages(self):
+        await self.collect("first task")
+        codex_chat.save_session(self.conv, "gone-thread", str(self.root), "old-scope")
+        await self.bridge.close()
+        events, turns = await self.turn_texts("second task")
+        self.assertTrue(events[-1]["done"])
+        self.assertIn("Earlier messages in this chat", turns[0]["input"][0]["text"])
+        self.assertIn("user: first task", turns[0]["input"][0]["text"])
+        self.assertEqual(codex_chat.session_for(self.conv)["thread_id"], "thread-test")
+        codex_chat.save_session(self.conv, "thread-test", str(self.root / "deleted"), "old-scope")
+        events, turns = await self.turn_texts("third task")
+        self.assertTrue(events[-1]["done"])
+        self.assertEqual(turns[0]["cwd"], str(self.root))
+        self.assertIn("user: second task", turns[0]["input"][0]["text"])
+        self.assertEqual(codex_chat.session_for(self.conv)["workspace"], str(self.root))
 
     async def test_api_conversation_not_silently_migrated(self):
         memory.add_message(self.conv, "user", "API history")
