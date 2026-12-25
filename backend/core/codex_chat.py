@@ -23,6 +23,47 @@ def save_session(conversation_id, thread_id, workspace, scope, runtime="codex"):
                      (conversation_id, runtime, thread_id, workspace, scope))
 
 
+RECAP_CHARS = 12000
+
+
+def chat_folder(existing, settings):
+    """Settings for carrying on an existing chat, and whether its folder is still there.
+
+    A chat keeps the folder it started in, so changing the workspace in
+    Settings, or signing in to an account again, doesn't strand it. If that
+    folder is gone, the chat moves to the current workspace with a new session."""
+    folder = existing["workspace"]
+    if folder == settings.workspace:
+        return settings, True
+    if Path(folder).is_dir():
+        return settings.model_copy(update={"workspace": folder}), True
+    return settings, False
+
+
+def folder_notice(settings, preferred):
+    if settings.workspace != preferred:
+        return {"notice": f"This chat keeps working in {settings.workspace}, the folder it started in."}
+    return None
+
+
+def recap(conversation_id, limit=RECAP_CHARS):
+    """The latest messages of a chat, for a new runtime session continuing it."""
+    lines, used = [], 0
+    for row in reversed(memory.get_messages_full(conversation_id)):
+        text = (row.get("content") or "").strip()
+        if not text:
+            continue
+        entry = f"{row['role']}: {text[:2000]}"
+        if used + len(entry) > limit:
+            break
+        lines.append(entry)
+        used += len(entry)
+    if not lines:
+        return ""
+    return ("Earlier messages in this chat, from a previous session (continue from them):\n\n"
+            + "\n\n".join(reversed(lines)) + "\n\nNew message:\n")
+
+
 async def stream_chat(message, conversation_id, model=None, effort=None, context_files=None):
     """One in-flight turn per conversation; cleanup interrupts real execution."""
     if conversation_id in bridge.active:
