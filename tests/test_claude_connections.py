@@ -26,7 +26,6 @@ class ClaudeSubscriptionTest(unittest.IsolatedAsyncioTestCase):
         self.bridge=ClaudeBridge()
         self.patches=[
             patch.object(claude_bridge,'AUTH_HOME',self.root/'auth'),
-            patch.object(claude_chat,'AUTH_HOME',self.root/'auth'),
             patch.object(claude_chat,'bridge',self.bridge),
             patch.object(claude_bridge,'executable',return_value=str(ROOT/'tests/fixtures/claude_auth_cli.py')),
             patch.object(claude_bridge,'sdk_types',return_value=SDK),
