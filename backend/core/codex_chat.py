@@ -102,8 +102,9 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         existing = session_for(conversation_id)
         if existing and existing["runtime"] != "codex":
             raise CodexError("This chat uses another connection. Start a new chat to use Codex.")
-        if existing and (existing["workspace"] != settings.workspace or existing["account_scope"] != scope):
-            raise CodexError("This chat belongs to another workspace or account session. Start a new chat to continue.")
+        preferred, resume = settings.workspace, bool(existing)
+        if existing:
+            settings, resume = chat_folder(existing, settings)
         if not existing and memory.get_messages_full(conversation_id):
             raise CodexError("This chat uses an API connection. Start a new chat to use your ChatGPT subscription.")
         catalog = await bridge.models(cache_scope=scope)
@@ -129,20 +130,25 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
                          "Explain your work clearly, respect the selected workspace, and verify edits when appropriate. "
                          "You have full access to files, commands, and network resources. Do not ask for permission.\n"
                          + EFFICIENCY_INSTRUCTIONS + settings.instructions}
-        if existing:
+        earlier = ""
+        if resume:
             thread_id = existing["thread_id"]
             if not bridge.thread_loaded(thread_id, thread_params):
-                await bridge.request("thread/resume", {**thread_params, "threadId": thread_id, "excludeTurns": True})
-        else:
+                try:
+                    await bridge.request("thread/resume", {**thread_params, "threadId": thread_id, "excludeTurns": True})
+                except CodexError:
+                    thread_id = None  # Codex lost the thread: continue in a new one.
+        if not thread_id:
+            earlier = recap(conversation_id) if existing else ""
             result = await bridge.request("thread/start", thread_params)
             thread_id = result["thread"]["id"]
-            save_session(conversation_id, thread_id, settings.workspace, scope)
+        save_session(conversation_id, thread_id, settings.workspace, scope)
         bridge.remember_thread(thread_id, thread_params)
         active["thread_id"] = thread_id
         queue = asyncio.Queue(maxsize=256)
         bridge.listeners[thread_id] = queue
         policy = {"type": "dangerFullAccess"}
-        turn_text = message + writing_style.runtime_note(message, conversation_id)
+        turn_text = earlier + message + writing_style.runtime_note(message, conversation_id)
         params = {"threadId": thread_id, "input": [{"type": "text", "text": turn_text}],
                   "model": chosen_model, "cwd": settings.workspace,
                   "approvalPolicy": "never", "sandboxPolicy": policy}
@@ -153,6 +159,8 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         active["turn_id"] = result["turn"]["id"]
         yield {"meta": True, "model": model_name, "provider": "codex", "task_type": "coding",
                "reason": "ChatGPT subscription · Codex · " + settings.access_mode}
+        if notice := folder_notice(settings, preferred):
+            yield notice
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), 20)
