@@ -18,7 +18,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from core import workspace
+from core import self_guard, workspace
 
 READ, WRITE, EXEC = "read", "write", "exec"
 
@@ -65,6 +65,7 @@ class Decision:
     action: str                 # "allow", "ask" or "deny"
     reason: str = ""
     sandbox: str | None = None  # None, "read-only" or "workspace-write"
+    once: bool = False          # protects Asrār itself: ask every time, never "for this chat"
 
 
 @dataclass
@@ -137,10 +138,18 @@ def describe(name: str, args: dict) -> str:
 
 
 def decide(mode: str, name: str, args: dict, *, conversation_id: str | None = None,
-           sandbox_available: bool = False) -> Decision:
-    """Decide what happens to one tool call under ``mode``."""
+           sandbox_available: bool = False, cwd: str | None = None) -> Decision:
+    """Decide what happens to one tool call under ``mode``.
+
+    ``cwd`` is the directory the chat's shell is in, for commands."""
     kind = tool_class(name)
-    if kind == READ or mode == "full-access":
+    if kind == READ:
+        return Decision("allow")
+    if mode != "read-only":  # read-only already blocks or sandboxes every change
+        danger = self_guard.check(name, args, cwd)
+        if danger:
+            return Decision("ask", danger, once=True)
+    if mode == "full-access":
         return Decision("allow")
     if name in chat_grants(conversation_id):
         return Decision("allow", "allowed for this chat")
