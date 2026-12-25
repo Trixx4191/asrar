@@ -85,14 +85,30 @@ class ClaudeSubscriptionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.options.settings,'{"forceLoginMethod":"claudeai"}')
         self.assertFalse(self.bridge.active)
 
+    def save_transcript(self):
+        folder=self.root/'auth/projects/workspace'; folder.mkdir(parents=True,exist_ok=True)
+        transcript=folder/(session_for(self.conv)['thread_id']+'.jsonl'); transcript.write_text('{}')
+        return transcript
+
     async def test_resume_and_workspace_or_account_changes(self):
         await self.collect()
         session=session_for(self.conv)
+        transcript=self.save_transcript()
         await self.collect('second')
         self.assertEqual(SDK.clients[-1].options.resume,session['thread_id'])
+        # Signing in again changes the account scope; the chat still resumes.
         (self.root/'auth/asrar-session-id').write_text('another-login')
-        events=await self.collect()
-        self.assertIn('another workspace or Claude account',events[0]['error'])
+        events=await self.collect('third')
+        self.assertFalse([event for event in events if event.get('error')])
+        self.assertEqual(SDK.clients[-1].options.resume,session['thread_id'])
+        # Without its transcript the chat starts a new session that is handed the earlier messages.
+        transcript.unlink()
+        events=await self.collect('fourth')
+        self.assertTrue(any(event.get('done') for event in events))
+        self.assertIsNone(SDK.clients[-1].options.resume)
+        self.assertNotEqual(session_for(self.conv)['thread_id'],session['thread_id'])
+        self.assertIn('Earlier messages in this chat',SDK.clients[-1].message)
+        self.assertIn('user: third',SDK.clients[-1].message)
 
     async def test_codex_chat_cannot_be_used_with_claude(self):
         save_session(self.conv,'codex-thread',str(self.root),'scope')
@@ -225,7 +241,11 @@ class ClaudeSubscriptionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('context.txt',memory.get_messages_full(self.conv)[0]['content'])
         other=self.root/'other'; other.mkdir()
         preferences.save_preferences({'workspace':str(other)})
-        self.assertIn('another workspace',(await self.collect())[0]['error'])
+        self.save_transcript()
+        events=await self.collect()  # the chat keeps the folder it started in
+        self.assertTrue(any('folder it started in' in (event.get('notice') or '') for event in events))
+        self.assertEqual(SDK.clients[-1].options.cwd,str(self.root))
+        self.assertEqual(SDK.clients[-1].options.resume,session_for(self.conv)['thread_id'])
         conv=memory.create_conversation('outside attachment')
         events=[event async for event in claude_chat.stream_chat('hello',conv,context_files=[str(target)])]
         self.assertIn('existing workspace file',events[0]['error'])
