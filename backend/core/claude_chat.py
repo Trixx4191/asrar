@@ -13,8 +13,9 @@ import anyio
 
 from tools.shell import is_navigation_only
 from core import approvals, brain, memory, self_guard, writing_style, claude_tools
+from core import claude_bridge
 from core.claude_bridge import bridge, sdk_types, executable, sdk_environment, ClaudeError
-from core.codex_chat import session_for, save_session
+from core.codex_chat import session_for, save_session, chat_folder, folder_notice, recap
 from core.preferences import for_task, load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
@@ -234,6 +235,17 @@ async def _run_turn(message, conversation_id, session_id, resume, settings, mode
         await emit({"error": safe_preview(str(exc), 2000) or "Claude Code could not complete this task"})
 
 
+def continue_session(existing, settings):
+    """How an existing Claude chat carries on: ``(settings, resume)``.
+
+    The chat keeps its folder (see ``chat_folder``) and resumes its Claude Code
+    session while that session's transcript is still on disk; otherwise it
+    starts a new one, given the earlier messages (see ``recap``)."""
+    settings, kept = chat_folder(existing, settings)
+    transcript = any((claude_bridge.AUTH_HOME / "projects").glob(f"*/{existing['thread_id']}.jsonl"))
+    return settings, kept and transcript
+
+
 async def stream_chat(message, conversation_id, model=None, effort=None, context_files=None):
     if conversation_id in bridge.active:
         yield {"error": "This conversation already has a running Claude task"}
@@ -251,8 +263,9 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         existing = session_for(conversation_id)
         if existing and existing["runtime"] != "claude":
             raise ClaudeError("This chat uses another connection. Start a new chat to use Claude Code.")
-        if existing and (existing["workspace"] != settings.workspace or existing["account_scope"] != scope):
-            raise ClaudeError("This chat belongs to another workspace or Claude account session. Start a new chat.")
+        resume, preferred = bool(existing), settings.workspace
+        if existing:
+            settings, resume = continue_session(existing, settings)
         if not existing and memory.get_messages_full(conversation_id):
             raise ClaudeError("This chat uses another connection. Start a new chat to use Claude Code.")
         if context_files:
@@ -277,12 +290,13 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         if chosen_effort and (not selected or chosen_effort not in [level["reasoningEffort"] for level in selected.get("supportedReasoningEfforts", [])]):
             raise ClaudeError("Choose a supported Claude effort or use the account default")
         model_name = selected["displayName"] if selected else "Claude Code (account default)"
-        session_id = existing["thread_id"] if existing else str(uuid.uuid4())
+        session_id = existing["thread_id"] if resume else str(uuid.uuid4())
+        earlier = recap(conversation_id) if existing and not resume else ""
         save_session(conversation_id, session_id, settings.workspace, scope, runtime="claude")
         memory.add_message(conversation_id, "user", message)
         started = True
-        turn_text = message + writing_style.runtime_note(message, conversation_id)
-        active["task"] = asyncio.create_task(run_turn(turn_text, conversation_id, session_id, bool(existing), settings,
+        turn_text = earlier + message + writing_style.runtime_note(message, conversation_id)
+        active["task"] = asyncio.create_task(run_turn(turn_text, conversation_id, session_id, resume, settings,
                                                      chosen_model, chosen_effort, queue, active))
         def closed(task):
             # A task cancelled before its first instruction never enters its
@@ -295,6 +309,8 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         active["task"].add_done_callback(closed)
         yield {"meta": True, "model": model_name, "provider": "claude", "task_type": "coding",
                "reason": "Claude subscription · Claude Code · " + settings.access_mode}
+        if notice := folder_notice(settings, preferred):
+            yield notice
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), 20)
