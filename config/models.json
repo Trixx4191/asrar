@@ -13,7 +13,7 @@
       ],
       "context_window": 200000,
       "free": true,
-      "enabled": true,
+      "enabled": false,
       "priority": 3
     },
     "gemini-flash": {
@@ -67,7 +67,7 @@
       ],
       "context_window": 64000,
       "free": true,
-      "enabled": true,
+      "enabled": false,
       "priority": 4
     },
     "deepseek-coder": {
@@ -83,7 +83,7 @@
       ],
       "context_window": 64000,
       "free": true,
-      "enabled": true,
+      "enabled": false,
       "priority": 3
     },
     "mistral-small": {
@@ -213,7 +213,7 @@
       "priority": 2,
       "protocol": "openai_compatible",
       "api_key_env": "REMOTE_QWEN_API_KEY",
-      "enabled": true,
+      "enabled": false,
       "added_at": "2026-12-08T15:40:13.685821",
       "validation": {
         "status": "ready",
