@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid
 
 from core import memory, writing_style
-from core.codex_chat import session_for, save_session
+from core.codex_chat import session_for, save_session, chat_folder, folder_notice, recap
 from core.muse_bridge import bridge, MuseError
 from core.preferences import for_task, load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
@@ -52,8 +52,11 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
                 raise MuseError("Sign in with Muse in Accounts before sending a task")
             scope = bridge.scope()
         existing = session_for(conversation_id)
-        if existing and (existing["runtime"] != "muse" or existing["workspace"] != settings.workspace or existing["account_scope"] != scope):
-            raise MuseError("This chat belongs to another workspace or account connection. Start a new chat.")
+        if existing and existing["runtime"] != "muse":
+            raise MuseError("This chat uses another connection. Start a new chat to use Muse.")
+        preferred, resume = settings.workspace, bool(existing)
+        if existing:
+            settings, resume = chat_folder(existing, settings)
         if not existing and memory.get_messages_full(conversation_id):
             raise MuseError("This chat uses another connection. Start a new chat to use Muse.")
         for value in context_files or []:
@@ -73,15 +76,23 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
         model_name = selected["displayName"]
         profiles = await bridge.request("permissionProfile/list")
         profile = profile_for(profiles.get("profiles", []))
-        if existing:
+        resumed, earlier = None, ""
+        if resume:
             session_id = existing["thread_id"]
             active["session_id"] = session_id
             bridge.listeners[session_id] = queue
-            resumed = await bridge.command("session/resume", {"sessionId": session_id, "excludeItems": True, "permissionProfile": profile})
+            try:
+                resumed = await bridge.command("session/resume", {"sessionId": session_id, "excludeItems": True, "permissionProfile": profile})
+            except MuseError:
+                if not bridge.process or bridge.process.returncode is not None:
+                    raise  # Muse itself stopped; a new session wouldn't start either.
+                bridge.listeners.pop(session_id, None)
+        if resumed is not None:
             if resumed.get("session", {}).get("activeTurnId"):
                 raise MuseError("This Muse session still has a running task. Stop it in Muse before continuing.")
             await bridge.command("session/setModel", {"sessionId": session_id, "model": {"modelId": selected["id"], "providerId": "meta"}})
-        else:
+        else:  # New chat, or Muse lost the session: continue in a new one.
+            earlier = recap(conversation_id) if existing else ""
             # Client-minted session identity lets us subscribe before any host push.
             from core.muse_bridge import command_id
             session_id = command_id()
@@ -92,7 +103,7 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
                 "approvalMode": "onRequest"})
             if result["session"]["sessionId"] != session_id:
                 raise MuseError("Muse returned an unexpected session identity")
-            save_session(conversation_id, session_id, settings.workspace, scope, runtime="muse")
+        save_session(conversation_id, session_id, settings.workspace, scope, runtime="muse")
         await bridge.command("session/setApprovalMode", {"sessionId": session_id, "mode": "onRequest"})
         while not queue.empty():
             queue.get_nowait()  # Resume history is already persisted by Asrar.
@@ -102,7 +113,7 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
                         "Do not ask for permission. Explain your work and verify edits.\n" + EFFICIENCY_INSTRUCTIONS + settings.instructions)
         memory.add_message(conversation_id, "user", message)
         started = True
-        turn_text = instructions + "\n\n" + message + writing_style.runtime_note(message, conversation_id)
+        turn_text = instructions + "\n\n" + earlier + message + writing_style.runtime_note(message, conversation_id)
         params = {"sessionId": session_id, "input": [{"type": "text", "text": turn_text}]}
         if effort:
             params["reasoningEffort"] = effort
@@ -112,6 +123,8 @@ async def stream_chat(message, conversation_id, model=None, effort=None, context
             await bridge.interrupt(conversation_id)
         yield {"meta": True, "model": model_name, "provider": "muse", "task_type": "coding",
                "reason": "Meta account · Muse Code · " + settings.access_mode}
+        if notice := folder_notice(settings, preferred):
+            yield notice
         while True:
             event = await queue.get()
             method, p = event["method"], event["params"]
