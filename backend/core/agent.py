@@ -2298,7 +2298,9 @@ PERMISSION_PROMPTS = {
     "read-only": "Read only: file changes are blocked; commands run in a read-only sandbox when available.",
     "ask": "Ask: file changes and commands each wait for the user's approval.",
     "workspace-write": "Workspace write: edits inside the workspace are allowed; commands run in a sandbox where only the workspace and /tmp are writable (use escalate=true to request running one outside it).",
-    "full-access": "Full access: tools run without approval.",
+    "full-access": ("Full access: tools run without approval, except actions that would damage Asrār's own "
+                    "folder, data, keys or sign-ins (such as git reset --hard or rm -rf in Asrār's repository), "
+                    "which wait for the user's approval."),
 }
 
 
@@ -3087,10 +3089,11 @@ async def _agent_events(
                     elif pre_hook.decision == "ask" and verdict.action == "allow":
                         verdict = permissions.Decision("ask", pre_hook.reason or permissions.describe(tc["name"], call_args),
                                                        sandbox=verdict.sandbox)
-                    elif pre_hook.decision == "allow" and verdict.action == "ask":
+                    elif pre_hook.decision == "allow" and verdict.action == "ask" and not verdict.once:
                         verdict = permissions.Decision("allow", "allowed by a hook", sandbox=verdict.sandbox)
                 if verdict.action == "ask":
                     answer = "deny"
+                    once = verdict.once
                     detail = json.dumps(tc["args"], ensure_ascii=False, indent=2)[:4000]
                     if options.approver is not None:  # headless callers (CLI, evals) answer in-process
                         try:
@@ -3099,7 +3102,7 @@ async def _agent_events(
                             answer = "deny"
                     elif streaming and conversation_id and not options.subagent:
                         action_id, future = approvals.request(conversation_id, tc["name"])
-                        yield approvals.question_event(action_id, tc["name"], verdict.reason, detail, mode)
+                        yield approvals.question_event(action_id, tc["name"], verdict.reason, detail, mode, once=once)
                         try:
                             answer = await future
                         finally:
@@ -3107,7 +3110,7 @@ async def _agent_events(
                         yield {"approval_resolved": True, "action_id": action_id, "decision": answer}
                     if conversation_id:
                         memory.log_event(conversation_id, "approval", {"tool": tc["name"], "decision": answer})
-                    if answer == "allow_chat":
+                    if answer == "allow_chat" and not once:
                         permissions.grant_for_chat(conversation_id, tc["name"])
                     if answer in {"allow", "allow_chat"}:
                         verdict = permissions.Decision("allow", _decision_text(answer))
