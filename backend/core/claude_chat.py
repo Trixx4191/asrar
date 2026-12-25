@@ -12,7 +12,7 @@ from pathlib import Path
 import anyio
 
 from tools.shell import is_navigation_only
-from core import brain, memory, writing_style, claude_tools
+from core import approvals, brain, memory, self_guard, writing_style, claude_tools
 from core.claude_bridge import bridge, sdk_types, executable, sdk_environment, ClaudeError
 from core.codex_chat import session_for, save_session
 from core.preferences import for_task, load_preferences
@@ -59,6 +59,14 @@ async def _run_turn(message, conversation_id, session_id, resume, settings, mode
     async def emit(event):
         await queue.put(event)
 
+    def self_danger(name, values):
+        """Why a Claude Code tool call would damage Asrār itself, or None."""
+        if name == "Bash":
+            return self_guard.check("run_command", {"command": values.get("command", "")}, settings.workspace)
+        if name == "Write":
+            return self_guard.check("write_file", {"path": values.get("file_path", "")}, settings.workspace)
+        return None
+
     async def pre_tool(data, tool_id, context):
         name, values = data.get("tool_name", ""), data.get("tool_input", {})
         path = file_path(name, values, settings.workspace)
@@ -80,6 +88,9 @@ async def _run_turn(message, conversation_id, session_id, resume, settings, mode
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
         if name == "AskUserQuestion":
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "Review this action in Asrār"}}
+        danger = self_danger(name, values)
+        if danger:  # can_use_tool below asks the user
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": danger}}
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
 
     async def post_tool(data, tool_id, context):
@@ -96,15 +107,25 @@ async def _run_turn(message, conversation_id, session_id, resume, settings, mode
         return {}
 
     async def permission(name, values, context):
-        if name != "AskUserQuestion":
+        question = name == "AskUserQuestion"
+        danger = None if question else self_danger(name, values)
+        if not question and not danger:
             return sdk.PermissionResultAllow(updated_input=values)
         ticket = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
-        question = name == "AskUserQuestion"
         entry = {"conversation_id": conversation_id, "turn_id": active["turn_id"],
                  "future": future, "kind": "question"}
         bridge.approvals[ticket] = entry
         try:
+            if danger:  # Asrār's own folder: ask every time, in every mode
+                entry["question_ids"] = ["decision"]
+                detail = redact_secrets(json.dumps(values, ensure_ascii=False, indent=2, default=str))
+                await emit({**approvals.question_event(ticket, name, danger, detail, once=True), "runtime": "claude"})
+                answers = await future
+                if answers.get("decision") == approvals.ALLOW_ONCE:
+                    return sdk.PermissionResultAllow(updated_input=values)
+                return sdk.PermissionResultDeny(message="The user denied this action. Do not retry it unchanged; "
+                                                        "adjust the plan or explain what is blocked.")
             if question:
                 questions = [{"id": str(i), "question": item.get("question", ""),
                               "header": item.get("header", ""), "options": item.get("options", [])}
