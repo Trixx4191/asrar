@@ -188,6 +188,14 @@ async def get_session(key: tuple, cwd: str, wrapper=None) -> BashSession:
     return session
 
 
+def cwd_for(owner: str, workspace: str) -> str | None:
+    """The directory of the most recently used shell for this chat and workspace."""
+    for key in reversed(_sessions):
+        if key[0] == owner and key[1] == workspace:
+            return _sessions[key].cwd
+    return None
+
+
 async def close_sessions(conversation_id: str | None = None) -> None:
     for key in list(_sessions):
         if conversation_id is None or key[0] == conversation_id:
