@@ -16,7 +16,7 @@ class KimiProvider(BaseProvider):
     def __init__(self):
         super().__init__()
         self.api_key = os.getenv("KIMI_API_KEY", "")
-        self.base_url = os.getenv("KIMI_API_BASE", "https://api.kimi.ai")
+        self.base_url = os.getenv("KIMI_API_BASE", "https://api.moonshot.ai/v1")
     def is_available(self) -> bool:
         return bool(self.api_key)
     def headers(self) -> dict[str, str]:

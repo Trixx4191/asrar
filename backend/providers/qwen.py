@@ -16,7 +16,7 @@ class QwenProvider(BaseProvider):
     def __init__(self):
         super().__init__()
         self.api_key = os.getenv("QWEN_API_KEY", "")
-        self.base_url = os.getenv("QWEN_API_BASE", "https://api.qwen.ai")
+        self.base_url = os.getenv("QWEN_API_BASE", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")
     def is_available(self) -> bool:
         return bool(self.api_key)
     def headers(self) -> dict[str, str]:

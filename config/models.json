@@ -116,10 +116,10 @@
       "added_at": "2026-06-13T22:43:16.139395"
     },
     "qwen3.7": {
-      "id": "qwen/qwen3.7-plus",
+      "id": "qwen3.7-plus",
       "provider": "qwen",
       "display_name": "Qwen: Qwen3.7 Plus",
-      "api_base": "https://api.qwen.ai",
+      "api_base": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
       "strengths": [
         "multimodal"
       ],
@@ -133,7 +133,7 @@
       "id": "kimi-k2.6",
       "provider": "kimi",
       "display_name": "Kimi K2.6",
-      "api_base": "https://api.kimi.ai",
+      "api_base": "https://api.moonshot.ai/v1",
       "strengths": [
         "general"
       ],
