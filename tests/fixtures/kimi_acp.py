@@ -32,6 +32,8 @@ for line in sys.stdin:
         reply(req, {'protocolVersion': 1, 'agentCapabilities': {'loadSession': True}})
     elif method == 'session/new':
         reply(req, {'sessionId': 'kimi-test', 'models': {'availableModels': [{'modelId': 'kimi-code', 'name': 'Kimi Code'}], 'currentModelId': 'kimi-code'}})
+    elif method == 'session/load' and req['params']['sessionId'] != 'kimi-test':
+        send({'id': req['id'], 'error': {'code': -32002, 'message': 'Session not found'}})
     elif method == 'session/load':
         send({'method': 'session/update', 'params': {'sessionId': 'kimi-test', 'update': {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'OLD REPLAY'}}}})
         reply(req, {})

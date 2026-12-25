@@ -78,6 +78,8 @@ for line in sys.stdin:
             assert p['permissionProfile'] in {'read-only', 'ask-me'}
             session = p['sessionId']
             reply(req, {'session': {'sessionId': session, 'workspaceRoot': p['workspaceRoot']}, 'viewCursor': ''})
+        elif method == 'session/resume' and p['sessionId'].startswith('missing'):
+            send({'id': req['id'], 'error': {'code': -32004, 'message': 'Session not found'}})
         elif method == 'session/resume':
             session = p['sessionId']
             notify('item/completed', {'sessionId': session, 'item': {'itemId': 'old', 'kind': 'agentMessage', 'status': 'completed', 'text': 'OLD REPLAY'}})

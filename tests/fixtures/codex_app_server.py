@@ -41,6 +41,9 @@ for line in sys.stdin:
         if params.get("approvalPolicy") not in {"on-request", "never"}:
             send({"id": identifier, "error": {"message": "Expected guarded approval policy"}})
             continue
+        if method == "thread/resume" and params.get("threadId") != "thread-test":
+            send({"id": identifier, "error": {"message": "no rollout found for thread id"}})
+            continue
         result = {"thread": {"id": "thread-test"}}
     elif method == "turn/start":
         if params.get("approvalPolicy") not in {"on-request", "never"}:
