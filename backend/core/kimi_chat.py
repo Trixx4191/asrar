@@ -8,7 +8,7 @@ import uuid
 from core import memory, writing_style
 from core.preferences import for_task, load_preferences
 from core.execution_policy import EFFICIENCY_INSTRUCTIONS
-from core.codex_chat import session_for, save_session
+from core.codex_chat import session_for, save_session, chat_folder, folder_notice, recap
 from core.kimi_bridge import bridge, spawn, ACPClient, KimiError
 
 
@@ -33,10 +33,13 @@ async def stream_chat(message, conversation_id, model=None, context_files=None):
                 raise KimiError("Sign in with Kimi in Accounts before sending a task")
             settings = for_task(load_preferences())
             scope = bridge.scope()
-        workspace = Path(settings.workspace)
         existing = session_for(conversation_id)
-        if existing and (existing["runtime"] != "kimi" or existing["workspace"] != settings.workspace or existing["account_scope"] != scope):
-            raise KimiError("This chat belongs to another workspace or account connection. Start a new chat.")
+        if existing and existing["runtime"] != "kimi":
+            raise KimiError("This chat uses another connection. Start a new chat to use Kimi.")
+        preferred, resume = settings.workspace, bool(existing)
+        if existing:
+            settings, resume = chat_folder(existing, settings)
+        workspace = Path(settings.workspace)
         if not existing and memory.get_messages_full(conversation_id):
             raise KimiError("This chat uses another connection. Start a new chat to use Kimi.")
         for value in context_files or []:
@@ -72,13 +75,19 @@ async def stream_chat(message, conversation_id, model=None, context_files=None):
             raise KimiError("Task stopped")
         await client.request("initialize", {"protocolVersion": 1, "clientCapabilities": {},
                                             "clientInfo": {"name": "asrar", "version": "0.14.0"}})
-        if existing:
+        result, earlier = None, ""
+        if resume:
             active["session_id"] = existing["thread_id"]
-            result = await client.request("session/load", {"sessionId": existing["thread_id"], "cwd": settings.workspace, "mcpServers": []})
-        else:
+            try:
+                result = await client.request("session/load", {"sessionId": existing["thread_id"], "cwd": settings.workspace, "mcpServers": []})
+            except KimiError:
+                if client.reader.done():
+                    raise  # Kimi itself stopped; a new session wouldn't start either.
+        if result is None:  # New chat, or Kimi lost the session: continue in a new one.
+            earlier = recap(conversation_id) if existing else ""
             result = await client.request("session/new", {"cwd": settings.workspace, "mcpServers": []})
             active["session_id"] = result["sessionId"]
-            save_session(conversation_id, result["sessionId"], settings.workspace, scope, runtime="kimi")
+        save_session(conversation_id, active["session_id"], settings.workspace, scope, runtime="kimi")
         catalog = result.get("models") or {}
         if catalog:
             bridge._catalog = [{"id": m["modelId"], "displayName": m.get("name", m["modelId"]),
@@ -94,7 +103,7 @@ async def stream_chat(message, conversation_id, model=None, context_files=None):
         started = True
         active["prompting"] = True
         prompt = asyncio.create_task(client.request("session/prompt", {
-            "sessionId": active["session_id"], "prompt": [{"type": "text", "text": instructions + "\n\n" + message
+            "sessionId": active["session_id"], "prompt": [{"type": "text", "text": instructions + "\n\n" + earlier + message
                                                       + writing_style.runtime_note(message, conversation_id)}]}, timeout=None))
         async def completed():
             try:
@@ -105,6 +114,8 @@ async def stream_chat(message, conversation_id, model=None, context_files=None):
         completion = asyncio.create_task(completed())
         yield {"meta": True, "model": chosen or "Kimi Code", "provider": "kimi", "task_type": "coding",
                "reason": "Kimi account · official Kimi Code runtime"}
+        if notice := folder_notice(settings, preferred):
+            yield notice
         try:
             while (update := await queue.get()) is not None:
                 kind = update.get("sessionUpdate")
