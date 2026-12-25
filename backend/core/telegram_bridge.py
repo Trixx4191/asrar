@@ -785,9 +785,12 @@ class TelegramBridge:
             text = f"🔐 <b>Asrār wants to use {escape(str(event.get('tool') or 'a tool'), quote=False)}</b>\n{summary}"
             if detail:
                 text += f"\n<pre>{escape(detail[:1500], quote=False)}</pre>"
-            buttons = [[{"text": "Allow once", "callback_data": f"a:{action_id}:o"},
-                        {"text": "Allow for this chat", "callback_data": f"a:{action_id}:c"}],
+            labels = {option.get("label") for question in event.get("questions") or []
+                      for option in question.get("options") or []}
+            buttons = [[{"text": "Allow once", "callback_data": f"a:{action_id}:o"}],
                        [{"text": "Deny", "callback_data": f"a:{action_id}:d"}]]
+            if approvals.ALLOW_CHAT in labels or not labels:  # left out for actions on Asrār itself
+                buttons[0].append({"text": "Allow for this chat", "callback_data": f"a:{action_id}:c"})
         elif kind == "handoff" and re.fullmatch(r"[0-9a-f]{16}", action_id):
             text = f"🖐 <b>Asrār needs you to do a step in the browser window on your computer.</b>\n{summary}"
             buttons = [[{"text": "Done, continue", "callback_data": f"h:{action_id}:d"},
