@@ -346,5 +346,91 @@ class LiveBrowserTest(_LiveSetup):
         self.assertEqual(await shown.page.input_value("#name"), "Typed by Asrar")
 
 
+COLLEGES = """<!doctype html><title>Colleges</title>
+<input id="q" placeholder="Search colleges" aria-label="Search colleges">
+<ul id="results"></ul>
+<p id="count">0 added</p>
+<script>
+  const all = ['Pomona College', 'Rice University', 'Rhodes College'];
+  const added = []; window.trusted = 0; window.marker = 'first load';
+  document.getElementById('q').addEventListener('input', e => {
+    const q = e.target.value.toLowerCase();
+    setTimeout(() => {  // results come in a moment later, like a real search
+      const ul = document.getElementById('results'); ul.innerHTML = '';
+      for (const name of all.filter(n => q && n.toLowerCase().includes(q))) {
+        const li = document.createElement('li'); li.textContent = name + ' ';
+        const b = document.createElement('button'); b.textContent = 'Add'; b.setAttribute('aria-label', 'Add ' + name);
+        b.onclick = e => { if (e.isTrusted) window.trusted++; if (!added.includes(name)) added.push(name);
+          document.getElementById('count').textContent = added.length + ' added: ' + added.join(', '); };
+        li.appendChild(b); ul.appendChild(li);
+      }
+    }, 300);
+  });
+</script>"""
+
+
+REDRAWN = """<!doctype html><title>Redrawn</title><ul id="list"></ul><p id="said"></p>
+<script>
+  const todos = [{title: 'Call mom', done: false}, {title: 'Book flights', done: false}];
+  function render() {  // like many apps: every change rebuilds the whole list
+    const list = document.getElementById('list'); list.innerHTML = '';
+    for (const todo of todos) {
+      const li = document.createElement('li');
+      const box = document.createElement('input'); box.type = 'checkbox'; box.checked = todo.done;
+      box.setAttribute('aria-label', 'Toggle ' + todo.title);
+      box.onchange = () => { todo.done = box.checked; render(); };
+      const label = document.createElement('span'); label.textContent = todo.title;
+      label.ondblclick = () => { document.getElementById('said').textContent = 'editing ' + todo.title; };
+      li.append(box, label); list.appendChild(li);
+    }
+  }
+  render();
+</script>"""
+
+
+class StepsAndRecoveryTest(_LiveSetup):
+    """Seen in a real Common App run: the model clicked through scripts, jumped
+    pages with location.href and slept in setTimeout because one action per
+    call was too slow, and Chromium tabs were killed for memory. Now several
+    real steps go in one call, scripts on websites may only read, and a crashed
+    tab is reloaded."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        (self.root / "colleges.html").write_text(COLLEGES)
+        (self.root / "redrawn.html").write_text(REDRAWN)
+
+    async def open_colleges(self) -> str:
+        result = await browser.view(self.key, {"action": "navigate", "url": self.site.url + "/colleges.html"}, self.root)
+        return result["text"]
+
+    async def test_several_real_steps_in_one_call(self):
+        await self.open_colleges()
+        result = await browser.act(self.key, {"action": "steps", "steps": [
+            {"action": "type", "name": "Search colleges", "text_value": "Pomona"},
+            {"action": "wait", "text": "Pomona College"},
+            {"action": "click", "role": "button", "name": "Add Pomona College"},
+            {"action": "type", "name": "Search colleges", "text_value": "Rice"},
+            {"action": "wait", "text": "Rice University"},
+            {"action": "click", "text": "Add Rice University"},
+        ]}, self.root)
+        text = result["text"]
+        self.assertIn("6. Done: click Add Rice University.", text)
+        self.assertEqual(await self.page.inner_text("#count"), "2 added: Pomona College, Rice University")
+        self.assertEqual(await self.page.evaluate("window.trusted"), 2)  # real clicks, not script clicks
+
+    async def test_steps_stop_at_the_first_that_fails(self):
+        await self.open_colleges()
+        result = await browser.act(self.key, {"action": "steps", "steps": [
+            {"action": "type", "name": "Search colleges", "text_value": "Rhodes"},
+            {"action": "wait", "text": "Nowhere College", "seconds": 1},
+            {"action": "click", "role": "button", "name": "Add Rhodes College"},
+        ]}, self.root)
+        self.assertIn("Step 2 (wait", result["text"])
+        self.assertIn("Step 3 was not run.", result["text"])
+        self.assertEqual(await self.page.inner_text("#count"), "0 added")
+        with self.assertRaises(browser.BrowserError):  # a step that isn't a page action: nothing is done
+            await browser.act(self.key, {"action": "steps", "steps": [{"action": "evaluate", "script": "1"}]}, self.root)
+
 if __name__ == "__main__":
     unittest.main()
