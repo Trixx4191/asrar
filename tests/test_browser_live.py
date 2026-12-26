@@ -131,5 +131,36 @@ class CursorThemeTest(unittest.TestCase):
             self.assertIn('"d": ""', pointer.cursor_js())  # no theme found: the plain drawn arrow
 
 
+class BrowserViewMessagesTest(unittest.TestCase):
+    def test_only_the_latest_view_is_kept_and_none_is_saved(self):
+        messages = [
+            {"role": "user", "content": "Open the site"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "browser", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "c1", "name": "browser", "content": "Page: https://example.com"},
+        ]
+        agent._add_browser_view(messages, {"media_type": "image/jpeg", "data": "QUFB", "url": "https://example.com",
+                                           "width": 1280, "height": 800})
+        agent._add_browser_view(messages, {"media_type": "image/jpeg", "data": "QkJC", "url": "https://example.com",
+                                           "width": 1280, "height": 800})
+        views = [m for m in messages if m.get("browser_view")]
+        self.assertEqual(len(views), 1)
+        self.assertEqual(views[0]["content"][0]["data"], "QkJC")
+        self.assertIn("1280×800", views[0]["content"][1]["text"])
+
+        saved = agent._turn_for_save(messages, 0, "Open the site")
+        self.assertFalse(any(m.get("browser_view") for m in saved))
+        self.assertEqual(len(saved), 3)
+
+        # Anthropic: the view rides in the tool-result turn, after the result.
+        claude = anthropic.to_messages(agent._provider_messages(messages))
+        self.assertEqual([block["type"] for block in claude[-1]["content"]], ["tool_result", "image", "text"])
+        self.assertEqual(claude[-1]["content"][1]["source"]["data"], "QkJC")
+        # OpenAI-compatible: a user message with an image part after the tool message.
+        parts = openai_compat._content(agent._provider_messages(messages)[-1].content)
+        self.assertEqual(parts[0]["type"], "image_url")
+        self.assertTrue(parts[0]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+
+
 if __name__ == "__main__":
     unittest.main()
