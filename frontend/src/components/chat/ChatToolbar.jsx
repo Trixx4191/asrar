@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import Icon from "../Icon";
 import Toolbar from "../shell/Toolbar";
 import { IconButton } from "../ui/Controls";
@@ -127,6 +128,46 @@ function PermissionMenu({ preferences, busy, onChangeSettings }) {
       <Icon name={PERMISSION_ICONS[mode.value].icon} />
       <span className="lbl">{mode.label}</span>
       <Icon name="chevron_down" className="chev" />
+    </MenuButton>
+  );
+}
+
+const folderName = path => path?.split(/[\\/]/).filter(Boolean).pop() || path;
+// Where a folder is, shortened to its last two parents: "…/Documents/Projects".
+function parentFolder(path) {
+  const parts = path.split(/[\\/]/).filter(Boolean).slice(0, -1);
+  return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : `/${parts.join("/")}`;
+}
+
+// The folder menu's rows, loaded each time the menu opens: this chat's folder,
+// the default for new chats, and the folders of recent chats.
+function FolderItems({ workspace, onChangeFolder, onBrowseFolder }) {
+  const [folders, setFolders] = useState([workspace]);
+  useEffect(() => {
+    let live = true;
+    api("/conversations/folders")
+      .then(data => { if (live) setFolders([...new Set([workspace, data.default, ...data.folders])].filter(Boolean).slice(0, 8)); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [workspace]);
+  return <>
+    <MenuSection title="Work in">
+      {folders.map(path => (
+        <MenuItem key={path} icon="folder" checked={path === workspace} sub={parentFolder(path)}
+          onSelect={() => { if (path !== workspace) onChangeFolder(path); }}>{folderName(path)}</MenuItem>
+      ))}
+    </MenuSection>
+    <MenuSeparator />
+    <MenuItem icon="folder_badge_plus" onSelect={onBrowseFolder}>Choose folder…</MenuItem>
+  </>;
+}
+
+function FolderMenu({ workspace, busy, onChangeFolder, onBrowseFolder }) {
+  return (
+    <MenuButton className="tb-folder" label={`Folder: ${workspace}`} align="start" disabled={busy}
+      title={busy ? `${workspace} (wait for the task to finish to change folder)` : `${workspace}\nChange the folder this chat works in`}
+      menu={() => <FolderItems workspace={workspace} onChangeFolder={onChangeFolder} onBrowseFolder={onBrowseFolder} />}>
+      <Icon name="folder_fill" /><span>{folderName(workspace)}</span><Icon name="chevron_down" className="chev" />
     </MenuButton>
   );
 }
