@@ -455,5 +455,29 @@ class StepsAndRecoveryTest(_LiveSetup):
             self.assertIn("Live", result["text"])
         self.assertEqual(await self.page.inner_text("#out"), "")  # nothing was clicked
 
+    async def test_navigating_to_the_open_page_does_not_reload_it(self):
+        await self.open_colleges()
+        await self.page.evaluate("window.marker = 'still here'")
+        result = await browser.view(self.key, {"action": "navigate", "url": self.site.url + "/colleges.html"}, self.root)
+        self.assertIn("Already on that page", result["text"])
+        self.assertEqual(await self.page.evaluate("window.marker"), "still here")
+
+    async def test_a_crashed_tab_is_reloaded_and_the_work_goes_on(self):
+        await self.open()
+        cdp = await self.page.context.new_cdp_session(self.page)
+        try:
+            await asyncio.wait_for(cdp.send("Page.crash"), 2)
+        except Exception:
+            pass  # the renderer dies under the call, which never answers
+        item = self.manager.sessions[self.key]
+        for _ in range(50):  # Chromium reports the crash a moment later
+            if item.crashed:
+                break
+            await asyncio.sleep(0.1)
+        result = await browser.act(self.key, {"action": "click", "role": "button", "name": "Go"}, self.root)
+        self.assertIn("The tab had crashed", result["text"])
+        self.assertEqual(await self.page.inner_text("#out"), "clicked")
+        self.assertEqual(len(self.manager.sessions[self.key].pages), 1)
+
 if __name__ == "__main__":
     unittest.main()
