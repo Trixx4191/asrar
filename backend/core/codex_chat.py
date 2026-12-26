@@ -27,16 +27,17 @@ RECAP_CHARS = 12000
 
 
 def chat_folder(existing, settings):
-    """Settings for carrying on an existing chat, and whether its folder is still there.
+    """Settings for carrying on an existing chat, and whether to resume its session.
 
     A chat keeps the folder it started in, so changing the workspace in
     Settings, or signing in to an account again, doesn't strand it. If that
-    folder is gone, the chat moves to the current workspace with a new session."""
-    folder = existing["workspace"]
+    folder is gone, or the chat was moved to another folder (which clears its
+    session), it continues in a new session given its earlier messages."""
+    folder, resumable = existing["workspace"], bool(existing["thread_id"])
     if folder == settings.workspace:
-        return settings, True
-    if Path(folder).is_dir():
-        return settings.model_copy(update={"workspace": folder}), True
+        return settings, resumable
+    if folder and Path(folder).is_dir():
+        return settings.model_copy(update={"workspace": folder}), resumable
     return settings, False
 
 
