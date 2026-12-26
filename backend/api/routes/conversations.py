@@ -4,6 +4,7 @@ CRUD for persisted chat conversations (SQLite-backed, see core/memory.py).
 
 GET    /conversations          — list all saved chats (id, title, timestamps, message_count)
 POST   /conversations          — create a new empty conversation, optional {title}
+GET    /conversations/folders  — recent chat folders and the default workspace
 GET    /conversations/{id}     — full message history for one conversation
 PATCH  /conversations/{id}     — rename a conversation, body {title}
 DELETE /conversations/{id}     — delete a conversation and its messages
@@ -45,6 +46,12 @@ async def create_conversation(req: CreateConversationRequest):
     conv_id = memory.create_conversation(title=req.title)
     conv = memory.get_conversation(conv_id)
     return {"conversation": conv}
+
+
+@router.get("/folders")
+async def recent_folders():
+    from core.preferences import load_preferences
+    return {"default": load_preferences().workspace, "folders": memory.recent_folders()}
 
 
 @router.get("/{conversation_id}")
