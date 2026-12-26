@@ -745,6 +745,24 @@ async def _click_at(page, item: Session, x: float, y: float, **options) -> None:
     item.cursors[id(page)] = await pointer.click(page, item.cursors.get(id(page)), x, y, **options)
 
 
+def _change_note(before_page, before_url: str, before: dict | None, item: Session, state: dict) -> str:
+    """What the step changed, as a person watching the screen would notice."""
+    page = item.page
+    if page is not before_page:
+        return f"A new tab opened: {page.url}."
+    if page.url.rstrip("/") != (before_url or "").rstrip("/"):  # including #/routes of single-page apps
+        return f"The page went to {page.url}."
+    if before is None or not state.get("doc"):
+        return ""
+    if state["doc"] != before.get("doc"):
+        return "The page reloaded."
+    if state.get("mutations", 0) > before.get("mutations", 0) or state.get("fields") != before.get("fields"):
+        return "The page changed." + ("" if state.get("settled", True) else " It is still changing.")
+    if state.get("editing"):
+        return "The cursor is in that field now."
+    return "Nothing on the page changed: the step may have missed. Look again before repeating it."
+
+
 SELECT_ALL = "ControlOrMeta+A"
 
 
