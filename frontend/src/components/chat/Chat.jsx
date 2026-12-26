@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffec
 import Icon from "../Icon";
 import { Button, Spinner } from "../ui/Controls";
 import { useConfirm } from "../ui/Sheet";
+import { useToast } from "../ui/Toast";
 import { useScrollState } from "../shell/Toolbar";
 import ChatToolbar from "./ChatToolbar";
 import Composer from "./Composer";
@@ -88,6 +89,7 @@ const Chat = forwardRef(function Chat({
   backgroundRun = null, // status of a routine run working in this chat, if any
 }, ref) {
   const confirm = useConfirm();
+  const toast = useToast();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -107,6 +109,7 @@ const Chat = forwardRef(function Chat({
   const [lastRestore, setLastRestore] = useState(null); // { checkpointId, undoCheckpoint } for "Undo restore"
   const [chatRuntime, setChatRuntime] = useState(null);
   const [chatSettings, setChatSettings] = useState({}); // this chat's own model choices
+  const [chatFolder, setChatFolder] = useState(null); // the folder this chat works in, once it has one
   const runtime = chatRuntime || globalRuntime;
   const runtimeForChat = runtime;
   const connection = runtime === "api" ? null : connections?.[runtime];
@@ -164,6 +167,30 @@ const Chat = forwardRef(function Chat({
     const own = Object.fromEntries(Object.entries(changes).filter(([key]) => CHAT_MODEL_KEYS.includes(key)));
     if (Object.keys(own).length) rememberForChat(own);
     return changeGlobalSettings(changes);
+  }
+  // Move this chat to another folder; new chats start there too.
+  async function changeFolder(folder) {
+    const id = conversationIdRef.current;
+    try {
+      if (id) {
+        const result = await api(`/conversations/${id}/workspace`, { method: "PUT", body: { workspace: folder } });
+        folder = result.workspace;
+        if (conversationIdRef.current === id) setChatFolder(folder);
+      }
+      if (!(await changeGlobalSettings({ workspace: folder }))) return;
+      const name = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
+      toast({ text: id && runtime !== "api" ? `Now working in ${name}. ${runtimeLabel(runtime)} continues there with this chat's earlier messages.`
+        : `Now working in ${name}`, tone: "success", duration: 2400 });
+    } catch (e) { toast({ text: e.message, tone: "error" }); }
+  }
+  async function browseFolder() {
+    try {
+      // The desktop window has a native dialog; in a browser tab, the local backend opens one.
+      const folder = window.asrar?.chooseWorkspace
+        ? await window.asrar.chooseWorkspace()
+        : (await api("/connections/choose-folder", { method: "POST" }))?.path;
+      if (folder) await changeFolder(folder);
+    } catch (e) { toast({ text: e.message || "Could not open a folder picker", tone: "error" }); }
   }
   function onForceModelChange(value) {
     rememberForChat({ force_model: value });
@@ -240,6 +267,7 @@ const Chat = forwardRef(function Chat({
       viewTransition(() => {
         setChatRuntime(conversation.runtime || "api");
         setChatSettings(readChatSettings(id));
+        setChatFolder(conversation.workspace || null);
         stickToBottom.current = true;
         setAwayFromBottom(false);
         setContextFiles([]);
@@ -303,6 +331,7 @@ const Chat = forwardRef(function Chat({
       setPlan([]);
       setChatRuntime(null);
       setChatSettings({});
+      setChatFolder(null);
       setPendingApprovals([]);
       setMinimized(null);
       setStatusError("");
@@ -472,6 +501,7 @@ const Chat = forwardRef(function Chat({
             conversationIdRef.current = chunk.conversation_id;
             setConversationId(chunk.conversation_id);
             setChatRuntime(turnRuntime.current);
+            if (chunk.workspace) setChatFolder(chunk.workspace);
             if (isNew) {
               // Pin the models this chat started with, so later default changes don't move it.
               const pinned = { ...sentSettings.current, ...readChatSettings(chunk.conversation_id) };
@@ -1005,7 +1035,8 @@ const Chat = forwardRef(function Chat({
           <div className="drop-card"><Icon name="paperclip" /><b>Drop files to attach</b><small>Up to {MAX_UPLOADS} files, 50 MB each</small></div>
         </div>
       )}
-      <ChatToolbar title={title} workspace={preferences?.workspace} scroll={scroll}
+      <ChatToolbar title={title} workspace={chatFolder || preferences?.workspace} scroll={scroll}
+        onChangeFolder={changeFolder} onBrowseFolder={browseFolder}
         runtime={runtime} preferences={preferences} models={models} forceModel={forceModel} onForceModelChange={onForceModelChange}
         catalogs={catalogs} connections={connections} busy={loading} onChangeSettings={onChangeSettings} onOpenSettings={onOpenSettings}
         onModelsChanged={onModelsChanged} canUndo={!!conversationId && hasCheckpoints} restoreBusy={restoreBusy} onUndo={undoLastChange}
