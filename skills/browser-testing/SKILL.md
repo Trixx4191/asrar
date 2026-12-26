@@ -13,7 +13,7 @@ When the user asks you to test, or you changed something a browser renders, chec
 
 3. **Open and read the page.** `browser` navigate to the URL once. You get back the page as a snapshot: an accessibility tree where each element has a ref like `e12`. If you can see images, a screenshot of the page comes with it too: use it for layout and anything the snapshot doesn't name.
 
-4. **Exercise it like a user.** Use `browser_action` with refs from the latest snapshot: click buttons and links, type into fields (`type` with `text_value`, `submit: true` to press Enter), select options, check boxes. After each action you get a fresh snapshot. Confirm that what should have changed did change. If a ref stops working, take a new snapshot.
+4. **Exercise it like a user.** Use `browser_action` with refs from the latest snapshot (or x/y from the screenshot): click buttons and links, type into fields (`type` with `text_value`, `submit: true` to press Enter), select options, check boxes. Move between pages by clicking the app's own links and menus, not by navigating to addresses, and don't reload to check a change. After each action you get what changed in the snapshot and a line saying what changed on the page; "Nothing on the page changed" means the click missed or the app is broken. Do a run of actions in one call with `steps` (for example type a search, a `wait` step for the result, then click it), and use `browser` find to locate an element on a long page. If a ref stops working, take a new snapshot.
 
 5. **Look for errors.** After loading and after key actions, run `browser` console (errors and warnings) and network (failed requests). Check the server's output with `dev_server` logs. A page that looks right but logs errors isn't passing.
 
