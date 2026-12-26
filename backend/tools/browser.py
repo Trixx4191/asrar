@@ -572,6 +572,33 @@ def _shown(locator):
         return locator.first
 
 
+def _local_page(url: str) -> bool:
+    """A developer's own test site, where scripts may do anything."""
+    parts = urlsplit(url or "")
+    if parts.scheme in {"file", "about", "data", "blob"}:
+        return True
+    host = (parts.hostname or "").lower()
+    return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"} or host.endswith((".localhost", ".test"))
+
+
+# What a script must not do on a real website: there Asrār works the page like a
+# person (real pointer and keys), never by script clicks, address jumps or sleeps.
+_SCRIPT_ACTS = (
+    (re.compile(r"\.click\s*\(|dispatchEvent\s*\(|new\s+(Mouse|Keyboard|Pointer|Input|Touch)Event\b"), "click or press things"),
+    (re.compile(r"\.(submit|requestSubmit)\s*\("), "submit a form"),
+    (re.compile(r"\blocation\s*(\.\s*href\s*)?=(?!=)|\blocation\s*\.\s*(assign|replace|reload)\s*\(|\bwindow\s*\.\s*open\s*\("
+                r"|\bhistory\s*\.\s*(pushState|replaceState|back|forward|go)\s*\("), "change the address"),
+    (re.compile(r"\bfetch\s*\(|XMLHttpRequest|sendBeacon\s*\(|\bimport\s*\("), "load pages behind the page's back"),
+    (re.compile(r"\bset(Timeout|Interval)\s*\("), "sit and wait"),
+    (re.compile(r"\.(value|checked|selected|selectedIndex|innerText|textContent|innerHTML|outerHTML)\s*=(?!=)"
+                r"|execCommand\s*\(|\.(remove|append|prepend|replaceWith|insertAdjacentHTML)\s*\("), "change fields or the page directly"),
+)
+
+
+def _script_acts(script: str) -> str:
+    return " and ".join(what for pattern, what in _SCRIPT_ACTS if pattern.search(script))
+
+
 def _is_favicon(url: str) -> bool:
     return urlsplit(url or "").path.endswith("/favicon.ico")
 
@@ -1367,6 +1394,14 @@ async def _act(key: str, args: dict, workspace: Path | None = None, *, report: b
         script = str(args.get("script") or "")
         if not script:
             raise BrowserError("Give the JavaScript to run in script.")
+        acts = "" if _local_page(page.url) else _script_acts(script)
+        if acts:
+            raise BrowserError(
+                f"Not run: on websites Asrār works the page the way a person does, so scripts there may only read "
+                f"it, and this one would {acts}. Use browser_action instead: click, type or press (by ref, role and "
+                f"name, or the words on it), several in one call with steps; browser find to locate something; "
+                f"navigate or a click to open a page; a wait step (text) to wait for something. (Scripts may do "
+                f"anything on local test sites such as localhost.)")
         target = _locator(page, args) if (args.get("ref") or args.get("selector")) else None
         result = await (target.evaluate(script) if target else page.evaluate(script))
         text = repr(result)
