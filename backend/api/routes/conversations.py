@@ -6,6 +6,7 @@ GET    /conversations          — list all saved chats (id, title, timestamps, 
 POST   /conversations          — create a new empty conversation, optional {title}
 GET    /conversations/folders  — recent chat folders and the default workspace
 GET    /conversations/{id}     — full message history for one conversation
+PUT    /conversations/{id}/workspace — move a chat to another folder, body {workspace}
 PATCH  /conversations/{id}     — rename a conversation, body {title}
 DELETE /conversations/{id}     — delete a conversation and its messages
 GET    /conversations/{id}/checkpoints — workspace snapshots taken before agent edits
@@ -36,6 +37,10 @@ class RenameConversationRequest(BaseModel):
     title: str
 
 
+class FolderRequest(BaseModel):
+    workspace: str
+
+
 @router.get("")
 async def list_conversations():
     return {"conversations": memory.list_conversations()}
@@ -52,6 +57,36 @@ async def create_conversation(req: CreateConversationRequest):
 async def recent_folders():
     from core.preferences import load_preferences
     return {"default": load_preferences().workspace, "folders": memory.recent_folders()}
+
+
+def _running(conversation_id: str) -> bool:
+    """Whether a task is working in this chat, on any connection."""
+    from core import steering
+    from core.claude_bridge import bridge as claude
+    from core.codex_bridge import bridge as codex
+    from core.kimi_bridge import bridge as kimi
+    from core.muse_bridge import bridge as muse
+    return steering.running(conversation_id) or any(conversation_id in runtime.active for runtime in (claude, codex, kimi, muse))
+
+
+@router.put("/{conversation_id}/workspace")
+async def set_workspace(conversation_id: str, req: FolderRequest):
+    """Move a chat to another folder. A Claude, Codex, Kimi or Muse chat starts
+    a new session there on its next message, given the chat's earlier messages."""
+    from core.codex_chat import session_for, save_session
+    if not memory.get_conversation(conversation_id):
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    folder = Path(req.workspace.strip()).expanduser()
+    if not req.workspace.strip() or not folder.is_dir():
+        raise HTTPException(status_code=400, detail="Choose an existing folder")
+    folder = str(folder.resolve())
+    if _running(conversation_id):
+        raise HTTPException(status_code=409, detail="Wait for this chat's task to finish before changing its folder")
+    memory.set_chat_folder(conversation_id, folder)
+    session = session_for(conversation_id)
+    if session and session["workspace"] != folder:
+        save_session(conversation_id, None, folder, session["account_scope"], runtime=session["runtime"])
+    return {"workspace": folder}
 
 
 @router.get("/{conversation_id}")
