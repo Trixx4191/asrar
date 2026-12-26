@@ -162,5 +162,120 @@ class BrowserViewMessagesTest(unittest.TestCase):
         self.assertTrue(parts[0]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
 
 
+class _Site:
+    """A local site with a slow endpoint, so fetches take time to land."""
+
+    def __init__(self, root: Path):
+        class Handler(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.startswith("/slow"):
+                    time.sleep(0.8)
+                    body = b'{"ok": true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                super().do_GET()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=str(root)))
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@unittest.skipUnless(browser.available()[0], "Playwright is not installed")
+class _LiveSetup(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "index.html").write_text(PAGE)
+        (self.root / "b.html").write_text(SECOND)
+        self.site = _Site(self.root)
+        self.key = f"live-{id(self)}"
+        self.manager = browser.BrowserManager()
+        self.manager.headed = False
+        self.manager.wants_headed = lambda: False
+        self.original = browser.manager
+        browser.manager = self.manager
+        self.profile = browser.PROFILE_PATH
+        browser.PROFILE_PATH = self.root / "profile.json"  # never the user's real sign-ins
+        self.speed = mock.patch.dict(os.environ, {"ASRAR_BROWSER_MOUSE_SPEED": "fast"})
+        self.speed.start()
+
+    async def asyncTearDown(self):
+        self.speed.stop()
+        browser.manager = self.original
+        await self.manager.close()
+        browser.PROFILE_PATH = self.profile
+        self.site.close()
+        self.tmp.cleanup()
+
+    async def open(self) -> str:
+        result = await browser.view(self.key, {"action": "navigate", "url": self.site.url + "/index.html"}, self.root)
+        return result["text"]
+
+    @property
+    def page(self):
+        return self.manager.sessions[self.key].page
+
+
+class LiveBrowserTest(_LiveSetup):
+    async def test_click_travels_to_the_element_and_says_what_changed(self):
+        snapshot = await self.open()
+        result = await browser.act(self.key, {"action": "click", "ref": ref_for(snapshot, 'button "Go"')}, self.root)
+        self.assertIn("clicked", result["text"])
+        self.assertIn("The page changed.", result["text"])
+        self.assertGreaterEqual(await self.page.evaluate("window.moves"), 4)  # it moved there, not teleported
+        x, y = await self.page.evaluate("window.clickAt")
+        box = await self.page.locator("#go").bounding_box()
+        self.assertTrue(box["x"] <= x <= box["x"] + box["width"] and box["y"] <= y <= box["y"] + box["height"])
+
+    async def test_off_screen_element_is_scrolled_to_with_the_wheel(self):
+        snapshot = await self.open()
+        result = await browser.act(self.key, {"action": "click", "ref": ref_for(snapshot, 'button "Far away"')}, self.root)
+        self.assertIn("far clicked", result["text"])
+        self.assertGreater(await self.page.evaluate("scrollY"), 500)
+
+    async def test_type_presses_keys_and_types_over_the_old_value(self):
+        snapshot = await self.open()
+        field = ref_for(snapshot, 'textbox "Name"')
+        await browser.act(self.key, {"action": "type", "ref": field, "text_value": "Asrar"}, self.root)
+        self.assertEqual(await self.page.input_value("#name"), "Asrar")
+        self.assertGreaterEqual(await self.page.evaluate("window.keys"), 5)  # one key press per letter
+        await browser.act(self.key, {"action": "type", "ref": field, "text_value": " two", "append": True}, self.root)
+        self.assertEqual(await self.page.input_value("#name"), "Asrar two")
+        await browser.act(self.key, {"action": "type", "text_value": "!", "append": True}, self.root)  # focused field
+        self.assertEqual(await self.page.input_value("#name"), "Asrar two!")
+
+    async def test_mistakes_seen_in_a_live_run_are_handled(self):
+        """From watching a real run on a todo app: a model put the words in `text`
+        (fill emptied the field and Enter deleted the todo), mangled `ref` as
+        `ref_at`, and was told a missing favicon was a console error."""
+        snapshot = await self.open()
+        self.assertNotIn("Console errors", snapshot)  # the site has no favicon: not an error
+        field = ref_for(snapshot, 'textbox "Name"')
+
+        result = await browser.act(self.key, {"action": "fill", "ref": field, "text": "Book flights to Oslo"}, self.root)
+        self.assertEqual(await self.page.input_value("#name"), "Book flights to Oslo")
+        self.assertIn("The field now reads 'Book flights to Oslo'.", result["text"])
+
+        with self.assertRaises(browser.BrowserError):  # no words at all: say so instead of clearing it
+            await browser.act(self.key, {"action": "type", "ref": field}, self.root)
+
+        result = await browser.act(self.key, {"action": "type", "ref_at": field, "text_value": "Oslo"}, self.root)
+        self.assertEqual(await self.page.input_value("#name"), "Oslo")
+        self.assertIn("Done: type " + field, result["text"])
+
+        result = await browser.act(self.key, {"action": "click", "ref": field}, self.root)  # already focused
+        self.assertIn("The cursor is in that field now.", result["text"])
+
 if __name__ == "__main__":
     unittest.main()
