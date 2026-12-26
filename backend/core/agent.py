@@ -3184,7 +3184,8 @@ async def _agent_events(
                         prefilled[index] = "The user cancelled: they did not do this step. Ask how they want to proceed."
                     else:
                         try:
-                            state = (await browser_tool.view(key, {"action": "snapshot"}, workspace.current()))["text"]
+                            state = (await browser_tool.view(key, {"action": "snapshot", "after_handoff": True},
+                                                             workspace.current()))["text"]
                         except Exception as exc:
                             state = f"(Could not read the page: {str(exc).splitlines()[0][:200]})"
                         prefilled[index] = browser_tool.scrub(key, "The user finished the step in the browser window. "
