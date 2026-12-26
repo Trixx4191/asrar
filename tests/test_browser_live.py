@@ -501,5 +501,37 @@ class StepsAndRecoveryTest(_LiveSetup):
         self.assertIn("Waited 1s.", result["text"])
         self.assertGreaterEqual(time.monotonic() - began, 0.9)
 
+    async def test_an_app_that_redraws_its_list(self):
+        """Seen live: checking a todo worked, but the app rebuilt its list and the
+        check was reported as a 10-second failure; an old ref then waited 12s."""
+        result = await browser.view(self.key, {"action": "navigate", "url": self.site.url + "/redrawn.html"}, self.root)
+        box = ref_for(result["text"], 'checkbox "Toggle Call mom"')
+        began = time.monotonic()
+        result = await browser.act(self.key, {"action": "check", "ref": box}, self.root)
+        self.assertLess(time.monotonic() - began, 4)
+        self.assertIn("Done: check", result["text"])
+        self.assertTrue(await self.page.is_checked("li:first-child input"))
+        began = time.monotonic()
+        with self.assertRaises(browser.BrowserError) as caught:  # that box was replaced: fail at once
+            await browser.act(self.key, {"action": "click", "ref": box}, self.root)
+        self.assertLess(time.monotonic() - began, 2)
+        self.assertIn("no longer on the page", str(caught.exception))
+        # The words on the todo, not the checkbox whose label also says them.
+        await browser.act(self.key, {"action": "double_click", "text": "Book flights"}, self.root)
+        self.assertEqual(await self.page.inner_text("#said"), "editing Book flights")
+
+    async def test_refs_from_one_snapshot_survive_the_app_redrawing_mid_batch(self):
+        """Seen live: steps [check e18, check e26] from one reply; the first check
+        rebuilt the list, so e26 was gone. A person would just click the other box."""
+        result = await browser.view(self.key, {"action": "navigate", "url": self.site.url + "/redrawn.html"}, self.root)
+        first = ref_for(result["text"], 'checkbox "Toggle Call mom"')
+        second = ref_for(result["text"], 'checkbox "Toggle Book flights"')
+        result = await browser.act(self.key, {"action": "steps", "steps": [
+            {"action": "check", "ref": first}, {"action": "check", "ref": second}]}, self.root)
+        self.assertIn(f"2. Done: check {second}. ({second} had been redrawn by the page", result["text"])
+        self.assertEqual(await self.page.evaluate("[...document.querySelectorAll('input')].map(b => b.checked)"),
+                         [True, True])
+
+
 if __name__ == "__main__":
     unittest.main()
