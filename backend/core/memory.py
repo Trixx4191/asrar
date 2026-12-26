@@ -204,6 +204,21 @@ def init_db() -> None:
         except sqlite3.OperationalError:
             pass  # column already present
 
+        # Added later: the folder each chat works in, so chats keep their own
+        # folder when the default workspace changes.
+        try:
+            c.execute("ALTER TABLE conversations ADD COLUMN workspace TEXT")
+        except sqlite3.OperationalError:
+            pass  # column already present
+        # Folders chats have worked in, so the folder menu still offers one after
+        # its last chat moves elsewhere.
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS folders_used (
+                folder  TEXT PRIMARY KEY,
+                used_at TEXT NOT NULL
+            )
+        """)
+
         # Per-conversation settings: the model pinned for automatic routing.
         c.execute("""
             CREATE TABLE IF NOT EXISTS conversation_settings (
@@ -285,6 +300,30 @@ def get_conversation(conversation_id: str) -> dict | None:
             (conversation_id,),
         ).fetchone()
     return dict(row) if row else None
+
+
+def get_chat_folder(conversation_id: str) -> str | None:
+    """The folder a chat works in, if it still exists: the one set for the chat,
+    else the one its account session (Claude, Codex, Kimi, Muse) started in."""
+    with _conn() as c:
+        row = c.execute("""
+            SELECT conv.workspace AS own, rs.workspace AS session
+            FROM conversations conv LEFT JOIN runtime_sessions rs ON rs.conversation_id = conv.id
+            WHERE conv.id = ?
+        """, (conversation_id,)).fetchone()
+    for folder in (row["own"], row["session"]) if row else ():
+        if folder and Path(folder).is_dir():
+            return folder
+    return None
+
+
+def set_chat_folder(conversation_id: str, folder: str) -> None:
+    """Keep ``folder`` as the chat's folder (without moving the chat up the list)."""
+    with _conn() as c:
+        c.execute("UPDATE conversations SET workspace = ? WHERE id = ? AND workspace IS NOT ?",
+                  (folder, conversation_id, folder))
+        c.execute("INSERT INTO folders_used (folder, used_at) VALUES (?, ?) "
+                  "ON CONFLICT(folder) DO UPDATE SET used_at = excluded.used_at", (folder, _now()))
 
 
 def get_messages(conversation_id: str) -> list[Message]:
