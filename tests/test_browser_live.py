@@ -479,5 +479,27 @@ class StepsAndRecoveryTest(_LiveSetup):
         self.assertEqual(await self.page.inner_text("#out"), "clicked")
         self.assertEqual(len(self.manager.sessions[self.key].pages), 1)
 
+    async def test_after_a_step_only_the_changes_come_back(self):
+        snapshot = await self.open()
+        self.assertIn('button "Far away"', snapshot)
+        result = await browser.act(self.key, {"action": "click", "ref": ref_for(snapshot, 'button "Go"')}, self.root)
+        self.assertIn("Snapshot changes since the last step", result["text"])
+        self.assertIn("clicked", result["text"])
+        self.assertNotIn("Far away", result["text"])  # unchanged: left out
+        whole = await browser.view(self.key, {"action": "snapshot"}, self.root)
+        self.assertIn('button "Far away"', whole["text"])
+
+    async def test_a_timed_wait_ends_once_the_page_has_changed_and_settled(self):
+        await self.open_colleges()
+        await self.page.evaluate("setTimeout(() => document.getElementById('count').textContent = 'late', 600)")
+        began = time.monotonic()
+        result = await browser.view(self.key, {"action": "wait", "seconds": 8}, self.root)
+        self.assertLess(time.monotonic() - began, 4)
+        self.assertIn("until the page changed and settled", result["text"])
+        began = time.monotonic()
+        result = await browser.view(self.key, {"action": "wait", "seconds": 1}, self.root)  # nothing changes
+        self.assertIn("Waited 1s.", result["text"])
+        self.assertGreaterEqual(time.monotonic() - began, 0.9)
+
 if __name__ == "__main__":
     unittest.main()
