@@ -60,6 +60,10 @@ const TOOLS = {
 // "navigate https://…", "click Submit button", "start npm run dev".
 export function browserArgument(name, args) {
   if (!args) return "";
+  if (Array.isArray(args.steps)) {  // several real steps in one call: "3 steps: type Pomona → click Add Pomona College"
+    const each = args.steps.map(step => browserArgument(name, step)).filter(Boolean);
+    return `${args.steps.length} step${args.steps.length === 1 ? "" : "s"}: ${each.join(" → ")}`;
+  }
   const action = args.action || "";
   const target = args.url || args.element || args.text || args.text_value || args.key || args.command || args.name
     || args.ref || args.selector || args.preset || "";
