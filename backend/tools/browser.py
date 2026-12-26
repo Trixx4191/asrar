@@ -110,6 +110,7 @@ class Session:
     writes: list = field(default_factory=list)          # POST/PUT/PATCH the page sent to its own site
     remember: bool = False                              # save sign-ins to the shared profile
     headed: bool = False                                # its window is on screen
+    cursors: dict = field(default_factory=dict)         # id(page) -> where the pointer is
     watch: dict = field(default_factory=dict)           # id(page) -> (document id, input count) after our last step
     nav: dict = field(default_factory=dict)             # id(page) -> [started, finished] of a navigation in flight
     fetching: dict = field(default_factory=dict)        # id(page) -> {id(request): started} fetch/XHR in flight
@@ -532,6 +533,89 @@ def _busy(item: Session, page) -> bool:
 
 async def _settle(item: Session, page, cap: float = 4.0) -> dict:
     return await pointer.settle(page, lambda: _busy(item, page), cap=cap)
+
+
+def _xy(args: dict, prefix: str = "") -> tuple[float, float] | None:
+    x, y = args.get(prefix + "x"), args.get(prefix + "y")
+    if x is None and y is None:
+        return None
+    try:
+        return float(x), float(y)
+    except (TypeError, ValueError):
+        raise BrowserError(f"Give both {prefix}x and {prefix}y: a point on the page's screenshot, in pixels.")
+
+
+def _check_point(page, point: tuple[float, float]) -> tuple[float, float]:
+    size = page.viewport_size or {"width": 1280, "height": 800}
+    x, y = point
+    if not (0 <= x <= size["width"] and 0 <= y <= size["height"]):
+        raise BrowserError(f"({x:.0f}, {y:.0f}) is outside the visible page ({size['width']}×{size['height']}). "
+                           "Scroll first, then use a point from the new screenshot.")
+    return point
+
+
+async def _stable_box(locator, tries: int = 5) -> dict | None:
+    """The element's box once it has stopped moving (smooth scrolling, animations)."""
+    box = await locator.bounding_box()
+    for _ in range(tries):
+        await asyncio.sleep(0.05)
+        again = await locator.bounding_box()
+        if box is None or again is None:
+            return again
+        if abs(again["x"] - box["x"]) < 1 and abs(again["y"] - box["y"]) < 1:
+            return again
+        box = again
+    return box
+
+
+async def _bring_into_view(page, item: Session, locator) -> dict | None:
+    """Scroll an element into view the way a person does: the wheel, over the page."""
+    size = page.viewport_size or {"width": 1280, "height": 800}
+    box = await locator.bounding_box()
+    for _ in range(4):
+        if box is None:
+            return None
+        cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        if 4 <= cx <= size["width"] - 4 and 4 <= cy <= size["height"] - 4:
+            return await _stable_box(locator)
+        cursor = item.cursors.get(id(page))
+        if cursor is None or not (0 <= cursor[0] <= size["width"] and 0 <= cursor[1] <= size["height"]):
+            item.cursors[id(page)] = cursor = await pointer.move(page, cursor, size["width"] * 0.5, size["height"] * 0.5)
+        dx = cx - size["width"] * 0.5 if not 4 <= cx <= size["width"] - 4 else 0.0
+        await pointer.wheel(page, cy - size["height"] * 0.45, dx)
+        await asyncio.sleep(0.12)
+        moved = await locator.bounding_box()
+        if moved and abs(moved["y"] - box["y"]) < 1 and abs(moved["x"] - box["x"]) < 1:
+            break  # the wheel doesn't scroll it (an inner panel): fall back below
+        box = moved
+    await locator.scroll_into_view_if_needed(timeout=ACTION_TIMEOUT_MS)
+    return await _stable_box(locator)
+
+
+async def _aim(page, item: Session, locator) -> tuple[float, float] | None:
+    """Where to put the pointer to click this element: a point inside it that a
+    click would really reach. None means let Playwright do it (hidden, disabled,
+    covered or moving elements), which waits and explains failures."""
+    try:
+        await locator.wait_for(state="visible", timeout=2500)
+        if not await locator.is_enabled():
+            return None
+        box = await _bring_into_view(page, item, locator)
+    except Exception:
+        return None
+    if not box or box["width"] < 1 or box["height"] < 1:
+        return None
+    for x, y in (pointer.point_in(box), (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)):
+        try:
+            if not await locator.evaluate(pointer.COVER_JS, [x, y]):
+                return x, y
+        except Exception:
+            return x, y
+    return None
+
+
+async def _click_at(page, item: Session, x: float, y: float, **options) -> None:
+    item.cursors[id(page)] = await pointer.click(page, item.cursors.get(id(page)), x, y, **options)
 
 
 # ------------------------------------------------------------------ tools
