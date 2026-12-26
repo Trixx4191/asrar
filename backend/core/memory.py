@@ -326,6 +326,29 @@ def set_chat_folder(conversation_id: str, folder: str) -> None:
                   "ON CONFLICT(folder) DO UPDATE SET used_at = excluded.used_at", (folder, _now()))
 
 
+def recent_folders(limit: int = 8) -> list[str]:
+    """Folders chats worked in most recently, newest first, that still exist."""
+    with _conn() as c:
+        rows = c.execute("""
+            SELECT folder FROM (
+                SELECT folder, used_at AS at FROM folders_used
+                UNION ALL
+                SELECT workspace, updated_at FROM conversations WHERE workspace IS NOT NULL
+                UNION ALL
+                SELECT rs.workspace, conv.updated_at FROM runtime_sessions rs
+                JOIN conversations conv ON conv.id = rs.conversation_id WHERE rs.workspace IS NOT NULL
+            ) ORDER BY at DESC
+        """).fetchall()
+    folders: list[str] = []
+    for row in rows:
+        folder = row["folder"]
+        if folder not in folders and Path(folder).is_dir():
+            folders.append(folder)
+            if len(folders) == limit:
+                break
+    return folders
+
+
 def get_messages(conversation_id: str) -> list[Message]:
     """History in the simple {role, content} form the agent loop expects."""
     with _conn() as c:
