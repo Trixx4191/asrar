@@ -745,6 +745,91 @@ async def _click_at(page, item: Session, x: float, y: float, **options) -> None:
     item.cursors[id(page)] = await pointer.click(page, item.cursors.get(id(page)), x, y, **options)
 
 
+SELECT_ALL = "ControlOrMeta+A"
+
+
+_READ_FOCUSED_JS = r"""
+() => {
+  const a = document.activeElement;
+  if (!a) return null;
+  if ('value' in a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return a.value;
+  return a.isContentEditable ? a.innerText : null;
+}
+"""
+
+
+async def _read_back(page, locator, secret: bool) -> str:
+    """What the field holds now, as a person would see it after typing."""
+    value = None
+    try:
+        value = await page.evaluate(_READ_FOCUSED_JS)
+        if value is None and locator is not None:
+            value = await locator.input_value(timeout=1000)
+    except Exception:
+        pass
+    if value is None:
+        return ""
+    if secret:
+        return "The field is filled in (the secret is hidden)."
+    shown = value if len(value) <= 160 else value[:157] + "…"
+    return f"The field now reads {shown!r}."
+
+
+async def _type(page, item: Session, args: dict, action: str) -> str:
+    """type: click into the field, select what's there, and press the keys, as a
+    person does. fill: set the whole value at once (like pasting). Returns what
+    the field reads afterwards."""
+    point = _xy(args)
+    raw = args.get("text_value")
+    if raw is None:
+        raw = args.get("value")
+    located = any(args.get(name) for name in ("ref", "selector", "role", "name")) or point is not None
+    if raw is None and args.get("text") is not None and located:
+        raw = args["text"]  # models often put the words to type in `text`; the field is already named
+        args = {**args, "text": None}
+    if raw is None:
+        raise BrowserError("Give the words to type in text_value (text_value=\"\" clears the field).")
+    try:
+        text, revealed = vault.substitute(str(raw))
+    except KeyError:
+        raise BrowserError("That secret reference is unknown or was deleted; ask the user again with request_details.")
+    item.secrets.extend(value for value in revealed if value not in item.secrets)
+    targeted = any(args.get(name) for name in ("ref", "selector", "text", "role", "name"))
+    locator = await _resolve(page, args, item) if targeted else None
+    if action == "fill":
+        if locator is None:
+            raise BrowserError("fill needs the field: a ref from the snapshot (or a selector).")
+        await locator.fill(text)
+    else:
+        if point is not None:
+            await _click_at(page, item, *_check_point(page, point))
+        elif locator is not None:
+            aim = await _aim(page, item, locator)
+            if aim is not None:
+                await _click_at(page, item, *aim)
+            if aim is None or not await page.evaluate(pointer.EDITABLE_JS):
+                try:
+                    await locator.focus()
+                except Exception:
+                    pass
+        if await page.evaluate(pointer.EDITABLE_JS):
+            if not args.get("append"):
+                await page.keyboard.press(SELECT_ALL)  # type over what's there
+                if not text:
+                    await page.keyboard.press("Backspace")
+            if text:
+                await pointer.type_text(page, text)
+        elif locator is not None:
+            await locator.fill(text)  # not an ordinary text field: set it directly
+        else:
+            raise BrowserError("There is nothing to type into there. Click a text field first, or give its ref.")
+    reads = await _read_back(page, locator, bool(revealed))  # before Enter, which may clear or close the field
+    if args.get("submit"):
+        await page.keyboard.press("Enter")
+        reads += " Then pressed Enter."
+    return reads.strip()
+
+
 # ------------------------------------------------------------------ tools
 
 VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot", "text", "console", "network",
