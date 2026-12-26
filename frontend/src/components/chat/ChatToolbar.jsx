@@ -173,11 +173,10 @@ function FolderMenu({ workspace, busy, onChangeFolder, onBrowseFolder }) {
 }
 
 export default function ChatToolbar({ title, workspace, scroll, runtime, busy, canUndo, restoreBusy, onUndo, canExport, onExport, onNewChat,
-  conversationId, onDelete, ...modelProps }) {
-  const folder = workspace?.split(/[\\/]/).filter(Boolean).pop();
+  conversationId, onDelete, onChangeFolder, onBrowseFolder, ...modelProps }) {
   return (
     <Toolbar title={title} scroll={scroll}
-      subtitle={folder ? <><Icon name="folder_fill" /><span title={workspace}>{folder}</span></> : null}>
+      subtitle={workspace ? <FolderMenu workspace={workspace} busy={busy} onChangeFolder={onChangeFolder} onBrowseFolder={onBrowseFolder} /> : null}>
       <ModelMenu runtime={runtime} busy={busy} {...modelProps} />
       {runtime === "api" && <PermissionMenu preferences={modelProps.preferences} busy={busy} onChangeSettings={modelProps.onChangeSettings} />}
       {canUndo && <IconButton icon="arrow_uturn_left" label="Undo the last turn's file changes" disabled={busy || restoreBusy} onClick={onUndo} />}
