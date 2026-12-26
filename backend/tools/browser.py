@@ -131,7 +131,9 @@ class Session:
     handed_over: bool = False                           # the user was asked to use the window
     save_task: object = None                            # a background save of sign-ins on its way
     restored: int = 0                                   # fields carried into a shown window
+    crashed: set = field(default_factory=set)           # id(page) of tabs whose renderer died
     snaps: dict = field(default_factory=dict)           # id(page) -> (document id, snapshot) the model last saw
+    notice: str = ""                                    # to tell the model with the next result
     refound: list = field(default_factory=list)         # refs the page redrew, found again by role and name
 
     @property
@@ -262,26 +264,81 @@ class BrowserManager:
             pass
         return shown
 
+    @staticmethod
+    def _alive(item: Session) -> bool:
+        browser = getattr(item.context, "browser", None)
+        try:
+            return browser is None or browser.is_connected()
+        except Exception:
+            return False
+
     async def session(self, key: str) -> Session:
+        lost: list[str] = []
         async with self._lock:
             existing = self.sessions.get(key)
-            if existing:
+            if existing and self._alive(existing):
                 existing.last_used = time.monotonic()
                 return existing
-            browser = await self._ensure_browser()
-            remember = self.remembers_logins()
-            context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True,
-                                                 ignore_https_errors=False,
-                                                 storage_state=str(PROFILE_PATH) if remember and PROFILE_PATH.exists() else None)
-            context.set_default_timeout(ACTION_TIMEOUT_MS)
-            context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
-            await self._watch(context, headed=bool(self._launched_headed))
-            item = Session(context=context)
-            item.remember = remember
-            item.headed = bool(self._launched_headed)
-            context.on("page", lambda page: self._attach(item, page))
-            self.sessions[key] = item
-            return item
+            if existing:  # its browser was killed (out of memory) or crashed: start again with the sign-ins
+                self.sessions.pop(key, None)
+                lost = [page.url for page in existing.pages if page.url.startswith(("http://", "https://", "file://"))]
+            item = await self._new_session(key)
+        for url in lost:
+            page = await item.context.new_page()
+            try:
+                await page.goto(url, wait_until="domcontentloaded")
+            except Exception:
+                pass
+        if lost:
+            item.current = 0
+            item.notice = ("The browser had closed unexpectedly (usually the computer running low on memory); it was "
+                           f"reopened with your sign-ins at {lost[0]}. Anything typed and not saved is gone: check "
+                           "the page before going on.")
+        return item
+
+    async def recover(self, item: Session) -> None:
+        """A tab whose renderer died (Chrome's "Aw, Snap!" page): reload it in a
+        fresh tab, the way a person presses Reload, so the work can go on."""
+        old = item.page
+        index, url = item.current, old.url
+        item.crashed.discard(id(old))
+        try:
+            await old.close()
+        except Exception:
+            pass
+        if old in item.pages:
+            item.pages.remove(old)
+        fresh = await item.context.new_page()
+        await asyncio.sleep(0)
+        self._attach(item, fresh)
+        item.pages.remove(fresh)
+        index = min(index, len(item.pages))
+        item.pages.insert(index, fresh)
+        item.current = index
+        if url.startswith(("http://", "https://", "file://")):
+            try:
+                await fresh.goto(url, wait_until="domcontentloaded")
+                await _settle(item, fresh, cap=6.0)
+            except Exception:
+                pass
+        item.notice = (f"The tab had crashed (Chromium closes tabs when the computer runs low on memory) and was "
+                       f"reloaded at {url}. Anything typed there and not saved is gone: check the page before going on.")
+
+    async def _new_session(self, key: str) -> Session:
+        browser = await self._ensure_browser()
+        remember = self.remembers_logins()
+        context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True,
+                                             ignore_https_errors=False,
+                                             storage_state=str(PROFILE_PATH) if remember and PROFILE_PATH.exists() else None)
+        context.set_default_timeout(ACTION_TIMEOUT_MS)
+        context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+        await self._watch(context, headed=bool(self._launched_headed))
+        item = Session(context=context)
+        item.remember = remember
+        item.headed = bool(self._launched_headed)
+        context.on("page", lambda page: self._attach(item, page))
+        self.sessions[key] = item
+        return item
 
     @staticmethod
     async def _watch(context, *, headed: bool) -> None:
@@ -439,12 +496,15 @@ class BrowserManager:
         page.on("requestfailed", on_failed)
         page.on("dialog", on_dialog)
         page.on("close", on_close)
+        page.on("crash", lambda _page: item.crashed.add(id(page)))
 
     async def page(self, key: str, *, create: bool = True):
         item = await self.session(key)
         if not item.pages and create:
             await item.context.new_page()  # attached by the "page" event
             await asyncio.sleep(0)
+        if item.pages and id(item.page) in item.crashed:
+            await self.recover(item)
         return item, item.page
 
     async def close(self, key: str | None = None) -> None:
@@ -1188,13 +1248,13 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
         took = await _user_activity(item, item.page)
         if took:
             note = f"Note: the user is using the browser window ({took}). Check with them before acting on the page.\n"
-    result = await _view(key, args, workspace)
+    result = await _guarded(key, _view(key, args, workspace))
     item = manager.sessions.get(key)
     if item is not None and action in VIEW_AFTER:
         await _after_step(item)
     if note:
         result["text"] = note + result["text"]
-    return result
+    return _with_notice(key, result)
 
 
 async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
@@ -1212,13 +1272,13 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
             raise BrowserError(f"Stopped: the user is using the browser window ({took}). The user comes first: "
                                "ask them whether to continue before acting on the page.")
     if action == "steps" or (not action and isinstance(args.get("steps"), list)):
-        result = await _steps(key, args, workspace)
+        result = await _guarded(key, _steps(key, args, workspace))
     else:
-        result = await _act(key, args, workspace)
+        result = await _guarded(key, _act(key, args, workspace))
     item = manager.sessions.get(key)
     if item is not None and action != "dialog":
         await _after_step(item)
-    return result
+    return _with_notice(key, result)
 
 
 async def _view(key: str, args: dict, workspace: Path | None = None) -> dict:
@@ -1534,6 +1594,31 @@ async def _act(key: str, args: dict, workspace: Path | None = None, *, report: b
     result = {"text": note + "\n" + await _state(page, item, changed_only=True)}
     if new_downloads:
         result["downloads"] = new_downloads
+    return result
+
+
+async def _guarded(key: str, work):
+    """Run a step; if the tab crashed under it, reload the tab and say so."""
+    try:
+        return await work
+    except Exception as exc:
+        item = manager.sessions.get(key)
+        if item is None or "crash" not in str(exc).lower() or not item.pages:
+            raise
+        item.crashed.add(id(item.page))
+        try:
+            await manager.recover(item)
+        except Exception:
+            pass
+        notice, item.notice = item.notice, ""
+        raise BrowserError(notice + " The step may not have happened: look at the page before trying it again.") from exc
+
+
+def _with_notice(key: str, result: dict) -> dict:
+    item = manager.sessions.get(key)
+    if item is not None and item.notice:
+        result["text"] = item.notice + "\n" + result["text"]
+        item.notice = ""
     return result
 
 
