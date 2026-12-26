@@ -446,11 +446,24 @@ def _locator(page, args: dict):
         return page.locator(f"aria-ref={ref}")
     if args.get("selector"):
         return page.locator(str(args["selector"])).first
-    if args.get("text"):
-        return page.get_by_text(str(args["text"]), exact=False).first
     if args.get("role"):
-        return page.get_by_role(str(args["role"]), name=args.get("name") or None).first
-    raise BrowserError("Say which element: a ref from the snapshot (best), a CSS selector, text, or role and name.")
+        return _shown(page.get_by_role(str(args["role"]), name=args.get("name") or None))
+    words = args.get("text") or args.get("name")
+    if words:
+        # What a person would go by: the words on it, its label, placeholder or tooltip.
+        words = str(words)
+        return _shown(page.get_by_text(words).or_(page.get_by_label(words)).or_(page.get_by_placeholder(words))
+                      .or_(page.get_by_title(words)))
+    raise BrowserError("Say which element: a ref from the snapshot (best), role and name, the words on it (text), "
+                       "or a CSS selector.")
+
+
+def _shown(locator):
+    """The first match a person could see (a hidden copy of a menu or dialog doesn't count)."""
+    try:
+        return locator.filter(visible=True).first
+    except TypeError:  # older Playwright
+        return locator.first
 
 
 def _site(url: str) -> str:
