@@ -830,6 +830,48 @@ async def _type(page, item: Session, args: dict, action: str) -> str:
     return reads.strip()
 
 
+async def _drag(page, item: Session, args: dict) -> None:
+    targeted = any(args.get(name) for name in ("ref", "selector", "text", "role"))
+    dropping = bool(args.get("target_ref") or args.get("target_selector"))
+    source, target = _xy(args), _xy(args, "target_")
+    if target is None and not dropping:
+        raise BrowserError("Say where to drop it: target_ref, or target_x and target_y.")
+    locator = await _resolve(page, args, item) if source is None else None
+    target_locator = (_locator(page, {"ref": args.get("target_ref"), "selector": args.get("target_selector")})
+                      if target is None else None)
+    source = _check_point(page, source) if source is not None else await _aim(page, item, locator)
+    target = _check_point(page, target) if target is not None else await _aim(page, item, target_locator)
+    if locator is not None and source is not None and target_locator is not None:
+        box = await locator.bounding_box()  # aiming at the target may have scrolled the source
+        size = page.viewport_size or {"width": 1280, "height": 800}
+        inside = box and 0 <= box["y"] + box["height"] / 2 <= size["height"]
+        source = pointer.point_in(box) if inside else None
+    if source is None or target is None:
+        if locator is not None and target_locator is not None:
+            await locator.drag_to(target_locator)  # Playwright can still do it, or say why not
+            return
+        raise BrowserError("Could not reach what to drag or where to drop it. Take a fresh snapshot.")
+    item.cursors[id(page)] = await pointer.drag(page, item.cursors.get(id(page)), source, target)
+
+
+async def _scroll(page, item: Session, args: dict) -> None:
+    """Scroll with the wheel: to an element (ref), or by amount over a point."""
+    if any(args.get(name) for name in ("ref", "selector", "text", "role")):
+        if await _bring_into_view(page, item, await _resolve(page, args, item)) is None:
+            raise BrowserError("That element isn't on the page. Take a fresh snapshot.")
+        return
+    size = page.viewport_size or {"width": 1280, "height": 800}
+    point = _xy(args)
+    if point is not None:
+        point = _check_point(page, point)
+    else:
+        cursor = item.cursors.get(id(page))
+        inside = cursor and 0 <= cursor[0] <= size["width"] and 0 <= cursor[1] <= size["height"]
+        point = cursor if inside else (size["width"] * 0.5, size["height"] * 0.5)
+    item.cursors[id(page)] = await pointer.move(page, item.cursors.get(id(page)), *point)
+    await pointer.wheel(page, float(args.get("amount") or 600))
+
+
 # ------------------------------------------------------------------ tools
 
 VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot", "text", "console", "network",
