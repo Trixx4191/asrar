@@ -70,5 +70,34 @@ class ChatFolderTest(unittest.IsolatedAsyncioTestCase):
         detail = (await self.client.get(f"/conversations/{self.conv}")).json()["conversation"]
         self.assertEqual(detail["workspace"], str(self.project))
 
+    async def test_move_is_refused_for_missing_folders_unknown_chats_and_running_tasks(self):
+        missing = await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": str(self.root / "gone")})
+        self.assertEqual(missing.status_code, 400)
+        blank = await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": "  "})
+        self.assertEqual(blank.status_code, 400)
+        unknown = await self.client.put("/conversations/nope/workspace", json={"workspace": str(self.project)})
+        self.assertEqual(unknown.status_code, 404)
+        steering.begin(self.conv)
+        try:
+            busy = await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": str(self.project)})
+        finally:
+            steering.end(self.conv)
+        self.assertEqual(busy.status_code, 409)
+        self.assertIsNone(memory.get_chat_folder(self.conv))
+
+    async def test_moving_an_account_chat_starts_a_new_session_there(self):
+        codex_chat.save_session(self.conv, "thread-1", str(self.default), "scope", runtime="claude")
+        self.assertEqual(memory.get_chat_folder(self.conv), str(self.default))
+        await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": str(self.project)})
+        session = codex_chat.session_for(self.conv)
+        self.assertEqual((session["runtime"], session["thread_id"], session["workspace"]), ("claude", None, str(self.project)))
+        settings, resume = codex_chat.chat_folder(session, preferences.load_preferences())
+        self.assertEqual(settings.workspace, str(self.project))
+        self.assertFalse(resume)
+        # Same folder again: the session is left alone.
+        codex_chat.save_session(self.conv, "thread-2", str(self.project), "scope", runtime="claude")
+        await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": str(self.project)})
+        self.assertEqual(codex_chat.session_for(self.conv)["thread_id"], "thread-2")
+
 if __name__ == "__main__":
     unittest.main()
