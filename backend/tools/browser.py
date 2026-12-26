@@ -115,6 +115,7 @@ class Session:
     watch: dict = field(default_factory=dict)           # id(page) -> (document id, input count) after our last step
     nav: dict = field(default_factory=dict)             # id(page) -> [started, finished] of a navigation in flight
     fetching: dict = field(default_factory=dict)        # id(page) -> {id(request): started} fetch/XHR in flight
+    save_task: object = None                            # a background save of sign-ins on its way
     snaps: dict = field(default_factory=dict)           # id(page) -> (document id, snapshot) the model last saw
     refound: list = field(default_factory=list)         # refs the page redrew, found again by role and name
 
@@ -283,6 +284,21 @@ class BrowserManager:
         except Exception:
             pass  # a closed context or full disk shouldn't fail the action
 
+    def save_logins_soon(self, item: Session, delay: float = 1.5) -> None:
+        """Save sign-ins in the background a moment after the latest step, so a
+        click doesn't wait half a second on writing the profile. Closing the
+        browser still saves at once."""
+        if not getattr(item, "remember", False):
+            return
+        if item.save_task is not None and not item.save_task.done():
+            return  # one is already on its way and will pick up this step's cookies
+
+        async def later():
+            await asyncio.sleep(delay)
+            await self.save_logins(item)
+
+        item.save_task = asyncio.create_task(later())
+
     async def forget_logins(self) -> None:
         for item in list(self.sessions.values()):
             item.remember = False
@@ -407,6 +423,8 @@ class BrowserManager:
         for name in keys:
             item = self.sessions.pop(name, None)
             if item:
+                if item.save_task is not None and not item.save_task.done():
+                    item.save_task.cancel()  # saved right here instead
                 await self.save_logins(item)
                 try:
                     await item.context.close()
@@ -945,7 +963,7 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
         if declined:
             status += f"Cookie banner answered with {declined!r} (the most private choice).\n"
             await asyncio.sleep(0.3)
-        await manager.save_logins(item)
+        manager.save_logins_soon(item)
         result = {"text": status + await _state(page, item)}
         new_downloads = await _drain_downloads(item)
         if new_downloads:
@@ -1183,7 +1201,7 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         state = await _settle(item, item.page)
     page = item.page
     new_downloads = await _drain_downloads(item)
-    await manager.save_logins(item)
+    manager.save_logins_soon(item)
     note = f"Done: {action} {_label(args)}."
     if item.refound:
         note += (f" ({', '.join(item.refound)} had been redrawn by the page; acted on the same element, found "
