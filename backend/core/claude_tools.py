@@ -19,7 +19,12 @@ TOOL_NAMES = ("browser", "browser_action")
 PROMPT = (
     "\nFor anything on a website (portals, applications, sign-ups, forms, downloads) use the "
     f"mcp__{SERVER}__browser and mcp__{SERVER}__browser_action tools. Do not launch browsers or write "
-    "Playwright/CDP scripts yourself. To fill a form: browser form, one browser_action fill_form with every "
+    "Playwright/CDP scripts yourself. Use them like a person: open a site with navigate, then click its links "
+    "and buttons to move around instead of typing addresses or reloading; a screenshot of the page comes with "
+    "each step, so click by x/y anything the snapshot doesn't name. For repetitive work (adding many items, "
+    "searching then clicking a result) send one browser_action steps call with real clicks and typing, and "
+    "use browser find to locate elements on long pages; never click, navigate, fetch or wait from evaluate "
+    "scripts on websites (they are refused: the user watches every step happen for real). To fill a form: browser form, one browser_action fill_form with every "
     "answer, check each ✓/✗ line, press the page's Continue/Save, then form again to confirm. When the user "
     "must sign in, enter a code or solve a CAPTCHA, call browser show_window, ask them to do it in that window, "
     "and continue after they reply. Leave certifications, signatures and final Submit to the user.\n"
