@@ -1105,7 +1105,15 @@ VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot
                 "wait", "tabs", "new_tab", "select_tab", "close_tab", "close", "hand_off", "form", "field_options",
                 "show_window")
 ACT_ACTIONS = ("click", "double_click", "type", "fill", "press", "select", "check", "uncheck", "hover", "drag",
-               "upload", "evaluate", "resize", "dialog", "scroll", "fill_form")
+               "upload", "evaluate", "resize", "dialog", "scroll", "fill_form", "steps")
+
+# What one browser_action call can do in a row (steps): the page actions a person
+# does with the pointer and keys, plus waiting for something to show up.
+STEP_ACTIONS = ("click", "double_click", "hover", "type", "fill", "press", "select", "check", "uncheck", "scroll",
+                "drag", "wait")
+MAX_STEPS = 30
+
+
 # Steps after which the model gets a fresh look at the page (take_view).
 VIEW_AFTER = {"navigate", "back", "forward", "reload", "snapshot", "screenshot", "wait", "select_tab", "new_tab",
               "close_tab", "show_window"}
@@ -1144,7 +1152,10 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         if took:
             raise BrowserError(f"Stopped: the user is using the browser window ({took}). The user comes first: "
                                "ask them whether to continue before acting on the page.")
-    result = await _act(key, args, workspace)
+    if action == "steps" or (not action and isinstance(args.get("steps"), list)):
+        result = await _steps(key, args, workspace)
+    else:
+        result = await _act(key, args, workspace)
     item = manager.sessions.get(key)
     if item is not None and action != "dialog":
         await _after_step(item)
@@ -1261,13 +1272,8 @@ async def _view(key: str, args: dict, workspace: Path | None = None) -> dict:
         return {"text": "\n".join(f"{entry['status']} {entry['method']} {entry['url']}" + (f" ({entry['error']})" if entry.get("error") else "")
                                   for entry in item.network[-60:])}
     if action == "wait":
-        if args.get("text"):
-            await page.get_by_text(str(args["text"])).first.wait_for(timeout=min(int(args.get("seconds") or 10), 60) * 1000)
-        elif args.get("text_gone"):
-            await page.get_by_text(str(args["text_gone"])).first.wait_for(state="hidden", timeout=min(int(args.get("seconds") or 10), 60) * 1000)
-        else:
-            await asyncio.sleep(min(float(args.get("seconds") or 1), 30))
-        result = {"text": await _state(page, item, changed_only=True)}
+        waited = await _wait(item, page, args)
+        result = {"text": waited + "\n" + await _state(page, item, changed_only=True)}
         new_downloads = await _drain_downloads(item)
         if new_downloads:
             result["downloads"] = new_downloads
@@ -1297,7 +1303,7 @@ async def _view(key: str, args: dict, workspace: Path | None = None) -> dict:
     raise BrowserError("Unhandled browser action.")
 
 
-async def _act(key: str, args: dict, workspace: Path | None = None) -> dict:
+async def _act(key: str, args: dict, workspace: Path | None = None, *, report: bool = True) -> dict:
     action = args.get("action") or ""
     if action not in ACT_ACTIONS:
         raise BrowserError(f"Unknown browser action {action!r}. Use one of: {', '.join(ACT_ACTIONS)} "
@@ -1454,6 +1460,8 @@ async def _act(key: str, args: dict, workspace: Path | None = None) -> dict:
         note += " " + saved
     if new_downloads:
         note += " Downloaded: " + ", ".join(d["name"] for d in new_downloads) + "."
+    if not report:  # one step of several: the page is reported once, after the last
+        return {"text": note, "downloads": new_downloads}
     result = {"text": note + "\n" + await _state(page, item, changed_only=True)}
     if new_downloads:
         result["downloads"] = new_downloads
@@ -1468,6 +1476,85 @@ def _as_ref(args: dict) -> dict:
             if name.startswith("ref") and isinstance(value, str) and re.fullmatch(r"[a-z]?\d+|f\d+e\d+", value.strip()):
                 return {**args, "ref": value.strip()}
     return args
+
+
+async def _mark(item: Session) -> None:
+    """The agent's own input so far is not the user's (see _user_activity)."""
+    state = await pointer.page_state(item.page) if item.pages else None
+    if state is not None:
+        item.watch[id(item.page)] = (state["doc"], state["input"])
+
+
+async def _steps(key: str, args: dict, workspace: Path | None) -> dict:
+    """Several page actions in one call, each done for real (pointer, keys),
+    each watched until the page settles. Stops at the first that fails."""
+    steps = args.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise BrowserError('Give steps: a list of actions, e.g. [{"action": "click", "ref": "e12"}, '
+                           '{"action": "type", "ref": "e14", "text_value": "Oslo", "submit": true}].')
+    if len(steps) > MAX_STEPS:
+        raise BrowserError(f"At most {MAX_STEPS} steps at a time.")
+    for number, step in enumerate(steps, 1):
+        if not isinstance(step, dict) or step.get("action") not in STEP_ACTIONS:
+            raise BrowserError(f"Step {number} is not one of: {', '.join(STEP_ACTIONS)}. Nothing was done.")
+    item = manager.sessions.get(key)
+    if item is None or not item.pages:
+        raise BrowserError("Open a page with the browser tool (action navigate) first.")
+    done, stopped, downloads = [], "", []
+    for number, step in enumerate(steps, 1):
+        step = _as_ref(step)
+        if number > 1:
+            took = await _user_activity(item, item.page)
+            if took:
+                stopped = (f"Stopped before step {number}: the user is using the browser window ({took}). "
+                           "Ask them before going on.")
+                break
+        try:
+            if step["action"] == "wait":
+                waited = await _wait(item, item.page, step)
+                done.append(f"{number}. {waited}")
+            else:
+                result = await _act(key, step, workspace, report=False)
+                done.append(f"{number}. {result['text']}")
+                downloads += result.get("downloads") or []
+        except Exception as exc:
+            reason = str(exc).splitlines()[0][:300] if str(exc) else type(exc).__name__
+            if "crash" in reason.lower():
+                raise
+            left = len(steps) - number
+            stopped = (f"Step {number} ({step['action']} {_label(step)}) failed: {reason}"
+                       + ("" if not left else f" Step {number + 1} was not run." if left == 1
+                          else f" Steps {number + 1}–{len(steps)} were not run."))
+            break
+        await _mark(item)
+    text = "\n".join(done + ([stopped] if stopped else []))
+    result = {"text": text + "\n" + await _state(item.page, item, changed_only=True)}
+    if downloads:
+        result["downloads"] = downloads
+    return result
+
+
+async def _wait(item: Session, page, args: dict) -> str:
+    """Wait for something to appear or go away, or a few seconds."""
+    seconds = min(float(args.get("seconds") or 10), 60)
+    if args.get("text"):
+        await page.get_by_text(str(args["text"])).first.wait_for(timeout=seconds * 1000)
+        return f"Waited for {str(args['text'])!r}: it's on the page."
+    if args.get("text_gone"):
+        await page.get_by_text(str(args["text_gone"])).first.wait_for(state="hidden", timeout=seconds * 1000)
+        return f"Waited for {str(args['text_gone'])!r} to go away: it's gone."
+    # Seconds only: like a person, stop once the page has changed and settled
+    # (the results came in), or after the time given.
+    limit = min(float(args.get("seconds") or 1), 30)
+    began = time.monotonic()
+    before = await pointer.page_state(page)
+    while time.monotonic() - began < limit:
+        await asyncio.sleep(min(0.15, max(0.0, limit - (time.monotonic() - began))))
+        now = await pointer.page_state(page)
+        if (before and now and (now["doc"] != before["doc"] or now["mutations"] != before["mutations"])
+                and now["quiet"] >= 500 and not _busy(item, page)):
+            return f"Waited {time.monotonic() - began:.1f}s, until the page changed and settled."
+    return f"Waited {limit:g}s."
 
 
 def scrub(key: str, text: str) -> str:
