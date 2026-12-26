@@ -60,6 +60,7 @@ async def get_conversation(conversation_id: str):
     from core.codex_chat import session_for
     session = session_for(conversation_id)
     conv["runtime"] = session["runtime"] if session else "api"
+    conv["workspace"] = memory.get_chat_folder(conversation_id)
     return {"conversation": conv}
 
 
