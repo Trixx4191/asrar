@@ -11,7 +11,7 @@ When the user asks you to test, or you changed something a browser renders, chec
 
 2. **Start the app.** Find how the project runs: package.json scripts (dev, start, preview), a Makefile, manage.py runserver, or the README. Start it with `dev_server` action start and the command, for example `npm run dev` or `python -m http.server 8000`. It waits until the server answers and returns the URL. Don't start servers with run_command. If one is already running for this chat, reuse it (`dev_server` list). For a plain HTML file, navigate to the file path instead.
 
-3. **Open and read the page.** `browser` navigate to the URL. You get back the page as a snapshot: an accessibility tree where each element has a ref like `e12`. Read the snapshot, not screenshots, to understand the page.
+3. **Open and read the page.** `browser` navigate to the URL once. You get back the page as a snapshot: an accessibility tree where each element has a ref like `e12`. If you can see images, a screenshot of the page comes with it too: use it for layout and anything the snapshot doesn't name.
 
 4. **Exercise it like a user.** Use `browser_action` with refs from the latest snapshot: click buttons and links, type into fields (`type` with `text_value`, `submit: true` to press Enter), select options, check boxes. After each action you get a fresh snapshot. Confirm that what should have changed did change. If a ref stops working, take a new snapshot.
 
