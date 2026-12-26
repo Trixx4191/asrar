@@ -24,7 +24,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from core import vault
-from tools import forms
+from tools import forms, pointer
+
 
 SNAPSHOT_LIMIT = 24_000
 TEXT_LIMIT = 12_000
@@ -36,6 +37,7 @@ PROFILE_PATH = Path(os.environ.get("ASRAR_BROWSER_PROFILE")
 ACTION_TIMEOUT_MS = 10_000
 NAVIGATION_TIMEOUT_MS = 30_000
 IDLE_CLOSE_SECONDS = 30 * 60
+FETCH_PATIENCE = 2.5  # seconds a step waits for a fetch it started
 PRESETS = {"mobile": (390, 844), "tablet": (820, 1180), "desktop": (1280, 800)}
 
 
@@ -108,6 +110,9 @@ class Session:
     writes: list = field(default_factory=list)          # POST/PUT/PATCH the page sent to its own site
     remember: bool = False                              # save sign-ins to the shared profile
     headed: bool = False                                # its window is on screen
+    watch: dict = field(default_factory=dict)           # id(page) -> (document id, input count) after our last step
+    nav: dict = field(default_factory=dict)             # id(page) -> [started, finished] of a navigation in flight
+    fetching: dict = field(default_factory=dict)        # id(page) -> {id(request): started} fetch/XHR in flight
 
     @property
     def page(self):
@@ -205,6 +210,7 @@ class BrowserManager:
                                                 ignore_https_errors=False, storage_state=state)
             context.set_default_timeout(ACTION_TIMEOUT_MS)
             context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+            await self._watch(context, headed=True)
             shown = Session(context=context, dialog_policy=item.dialog_policy, profile=item.profile,
                             downloads=item.downloads, downloads_reported=item.downloads_reported,
                             secrets=item.secrets, remember=item.remember, headed=True)
@@ -238,12 +244,24 @@ class BrowserManager:
                                                  storage_state=str(PROFILE_PATH) if remember and PROFILE_PATH.exists() else None)
             context.set_default_timeout(ACTION_TIMEOUT_MS)
             context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+            await self._watch(context, headed=bool(self._launched_headed))
             item = Session(context=context)
             item.remember = remember
             item.headed = bool(self._launched_headed)
             context.on("page", lambda page: self._attach(item, page))
             self.sessions[key] = item
             return item
+
+    @staticmethod
+    async def _watch(context, *, headed: bool) -> None:
+        """Every page watches itself for changes and real input; a window the
+        user can see also shows the agent's pointer and clicks."""
+        try:
+            await context.add_init_script(pointer.WATCH_JS)
+            if headed:
+                await context.add_init_script(pointer.cursor_js())
+        except Exception:
+            pass  # the browser still works, it just can't tell what changed
 
     async def save_logins(self, item: Session) -> None:
         """Keep this chat's sign-ins for the next chat (owner-only file)."""
@@ -318,7 +336,34 @@ class BrowserManager:
                                      "url": response.url[:500], "type": response.request.resource_type})
                 del item.network[:-300]
 
+        # What's in flight, so settle() waits for a click's navigation or fetch.
+        def is_navigation(request) -> bool:
+            try:
+                return request.is_navigation_request() and request.frame == page.main_frame
+            except Exception:
+                return False  # service-worker requests have no frame
+
+        def on_request(request):
+            key = id(page)
+            if is_navigation(request):
+                item.nav[key] = [time.monotonic(), None]
+            elif request.resource_type in {"xhr", "fetch"}:
+                item.fetching.setdefault(key, {})[id(request)] = time.monotonic()
+
+        def on_request_done(request):
+            key = id(page)
+            if is_navigation(request):
+                if key in item.nav:
+                    item.nav[key][1] = time.monotonic()
+            elif request.resource_type in {"xhr", "fetch"}:
+                item.fetching.get(key, {}).pop(id(request), None)
+
+        def on_document(_page):
+            item.nav.pop(id(page), None)
+            item.fetching[id(page)] = {}  # the old document's requests died with it
+
         def on_failed(request):
+            on_request_done(request)
             item.network.append({"status": "failed", "method": request.method, "url": request.url[:500],
                                  "type": request.resource_type, "error": (request.failure or "")[:200]})
 
@@ -339,6 +384,9 @@ class BrowserManager:
         page.on("console", on_console)
         page.on("pageerror", on_error)
         page.on("response", on_response)
+        page.on("request", on_request)
+        page.on("requestfinished", on_request_done)
+        page.on("domcontentloaded", on_document)
         page.on("requestfailed", on_failed)
         page.on("dialog", on_dialog)
         page.on("close", on_close)
@@ -467,6 +515,25 @@ def _screenshot_dir(workspace: Path | None) -> Path:
     return base
 
 
+def _busy(item: Session, page) -> bool:
+    """A navigation or fetch the page started is still in flight."""
+    now = time.monotonic()
+    nav = item.nav.get(id(page))
+    if nav:
+        started, finished = nav
+        if finished is None and now - started < NAVIGATION_TIMEOUT_MS / 1000:
+            return True
+        if finished is not None and now - finished < 1.5:  # response in, document not committed yet
+            return True
+    # A fetch the step started is waited for; one open longer than this is a
+    # long poll or a stream, and is not.
+    return any(now - started < FETCH_PATIENCE for started in item.fetching.get(id(page), {}).values())
+
+
+async def _settle(item: Session, page, cap: float = 4.0) -> dict:
+    return await pointer.settle(page, lambda: _busy(item, page), cap=cap)
+
+
 # ------------------------------------------------------------------ tools
 
 VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot", "text", "console", "network",
@@ -492,10 +559,7 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
         item.dialogs.clear()
         try:
             response = await page.goto(url, wait_until="domcontentloaded")
-            try:
-                await page.wait_for_load_state("networkidle", timeout=5000)
-            except Exception:
-                pass
+            await _settle(item, page, cap=6.0)  # watch it finish drawing, not a fixed network-idle wait
         except Exception as exc:
             # Opening a file URL directly starts a download instead of a page;
             # Playwright reports that as an error, but it's what we wanted.
@@ -527,6 +591,10 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
         return {"text": "The browser window is on the user's screen now (same tabs and sign-ins). Ask them to do "
                         "their step there (sign in, a code, a CAPTCHA) and wait for their reply.\n"
                         + await _state(item.page, item)}
+    if action in {"back", "forward", "reload"}:
+        await getattr(page, {"back": "go_back", "forward": "go_forward", "reload": "reload"}[action])()
+        await _settle(item, page)
+        return {"text": await _state(page, item)}
     if action == "form":
         declined = await forms.decline_cookies(page)
         fields = await forms.read_form(page)
@@ -538,9 +606,6 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
         except ValueError as exc:
             raise BrowserError(str(exc)) from exc
         return {"text": ("Choices: " + " | ".join(choices)) if choices else "No choices appeared for that field."}
-    if action in {"back", "forward", "reload"}:
-        await getattr(page, {"back": "go_back", "forward": "go_forward", "reload": "reload"}[action])()
-        return {"text": await _state(page, item)}
     if action == "snapshot":
         return {"text": await _state(page, item)}
     if action == "text":
@@ -716,12 +781,11 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
                     raise BrowserError("Only workspace files can be uploaded.")
                 paths.append(str(path))
             await locator.set_input_files(paths)
-    try:
-        await page.wait_for_load_state("domcontentloaded", timeout=3000)
-    except Exception:
-        pass
-    await asyncio.sleep(0.2)
-    page = item.page  # a click may have opened a new tab
+    # Watch the page until it settles instead of sleeping a fixed time.
+    await _settle(item, page)
+    if item.page is not page:  # a click opened a new tab
+        await _settle(item, item.page)
+    page = item.page
     new_downloads = await _drain_downloads(item)
     await manager.save_logins(item)
     note = f"Done: {action} {_label(args)}."
