@@ -203,6 +203,17 @@ class SubscriptionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("user: second task", turns[0]["input"][0]["text"])
         self.assertEqual(codex_chat.session_for(self.conv)["workspace"], str(self.root))
 
+    async def test_moved_chat_starts_a_new_thread_in_its_new_folder(self):
+        await self.collect("first task")
+        directory = self.root / "moved"
+        directory.mkdir()
+        codex_chat.save_session(self.conv, None, str(directory), "old-scope")  # what moving a chat does
+        events, turns = await self.turn_texts("second task")
+        self.assertTrue(events[-1]["done"])
+        self.assertEqual(turns[0]["cwd"], str(directory))
+        self.assertIn("user: first task", turns[0]["input"][0]["text"])
+        self.assertEqual(codex_chat.session_for(self.conv)["thread_id"], "thread-test")
+
     async def test_api_conversation_not_silently_migrated(self):
         memory.add_message(self.conv, "user", "API history")
         events = await self.collect()
