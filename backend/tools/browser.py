@@ -128,6 +128,7 @@ class Session:
     nav: dict = field(default_factory=dict)             # id(page) -> [started, finished] of a navigation in flight
     fetching: dict = field(default_factory=dict)        # id(page) -> {id(request): started} fetch/XHR in flight
     view: dict | None = None                            # the latest screenshot for the model (take_view)
+    handed_over: bool = False                           # the user was asked to use the window
     save_task: object = None                            # a background save of sign-ins on its way
     snaps: dict = field(default_factory=dict)           # id(page) -> (document id, snapshot) the model last saw
     refound: list = field(default_factory=list)         # refs the page redrew, found again by role and name
@@ -836,6 +837,30 @@ async def _follow_link(page, item: Session, url: str) -> bool:
     return _norm_url(page.url) != _norm_url(before)
 
 
+async def _user_activity(item: Session, page) -> str:
+    """In a window the user can see: did they click, type or scroll in it since
+    the agent's last step? Then the agent should stop and ask (the user always
+    comes first). Resets the baseline either way."""
+    if not item.headed:
+        return ""
+    seen = item.watch.get(id(page))
+    state = await pointer.page_state(page)
+    if state is None:
+        return ""
+    item.watch[id(page)] = (state["doc"], state["input"])
+    if item.handed_over:  # they were asked to use the window: that's expected
+        item.handed_over = False
+        return ""
+    if seen is None:
+        return ""
+    doc, count = seen
+    if (state["doc"] == doc and state["input"] > count) or (state["doc"] != doc and state["input"] > 0):
+        verb = {"mousedown": "clicked", "keydown": "typed", "wheel": "scrolled",
+                "touchstart": "touched the page"}.get(state.get("lastInput"), "used the page")
+        return f"they {verb} in it"
+    return ""
+
+
 async def _after_step(item: Session) -> None:
     """After every step: remember the input baseline and, when the model can
     see, keep a screenshot of what the page looks like now."""
@@ -1033,10 +1058,19 @@ VIEW_AFTER = {"navigate", "back", "forward", "reload", "snapshot", "screenshot",
 async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
     """Read-only browser actions. Returns {"text": ..., "image": optional path}."""
     action = args.get("action") or "snapshot"
+    note = ""
+    item = manager.sessions.get(key)
+    if (item is not None and item.pages and action not in {"close", "hand_off", "show_window"}
+            and not args.get("after_handoff")):
+        took = await _user_activity(item, item.page)
+        if took:
+            note = f"Note: the user is using the browser window ({took}). Check with them before acting on the page.\n"
     result = await _view(key, args, workspace)
     item = manager.sessions.get(key)
     if item is not None and action in VIEW_AFTER:
         await _after_step(item)
+    if note:
+        result["text"] = note + result["text"]
     return result
 
 
@@ -1047,6 +1081,12 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         # Models often send read actions (snapshot, navigate, text) here; they're
         # the browser tool's, and harmless, so just do them.
         return await view(key, args, workspace)
+    item = manager.sessions.get(key)
+    if item is not None and item.pages:
+        took = await _user_activity(item, item.page)
+        if took:
+            raise BrowserError(f"Stopped: the user is using the browser window ({took}). The user comes first: "
+                               "ask them whether to continue before acting on the page.")
     result = await _act(key, args, workspace)
     item = manager.sessions.get(key)
     if item is not None and action != "dialog":
@@ -1112,6 +1152,7 @@ async def _view(key: str, args: dict, workspace: Path | None = None) -> dict:
         return result
     if action == "show_window":
         item = await manager.show(key)
+        item.handed_over = True
         try:
             await item.page.bring_to_front()
         except Exception:
