@@ -130,7 +130,18 @@ The agent has a real browser (Playwright driving the system's Chromium) and can 
 
 - `dev_server` starts a project's server in the background, waits until it answers, and returns the URL. It also reads the server's logs and stops it. Servers stop when their chat ends.
 - `browser` opens pages and reads them as an accessibility snapshot. Each element has a ref (`e12`). It also takes screenshots (shown in the chat), reads console errors and failed requests, waits, and manages tabs.
-- `browser_action` clicks, types, presses keys, selects, uploads, resizes to mobile, tablet or desktop, and runs JavaScript, all by ref.
+- `browser_action` clicks, types, presses keys, selects, uploads, resizes to mobile, tablet or desktop, and runs JavaScript, by ref or by a point (x, y) on the latest screenshot.
+
+### Working the page like a person (after OpenAI's Skydive)
+
+`backend/tools/pointer.py` gives the browser human habits instead of jumping straight to elements and setting values:
+
+- **Seeing.** When the model on duty can see images, a viewport screenshot (JPEG) goes to it after every browser step, next to the snapshot. Only the latest one stays in the conversation, and none are saved to chat history. Claude Code connections get it in the tool result. The model can click by x/y anything the snapshot doesn't name.
+- **Pointer.** Clicks travel along a slightly curved, eased path from where the pointer was to a point inside the element (not its exact centre), hover a moment, then press and release. Elements off screen are scrolled to with the wheel. Hidden, disabled or covered elements fall back to Playwright's own click, which waits and explains failures.
+- **Keys.** `type` clicks into the field, selects what's there and presses the keys with a typist's rhythm; text over 160 characters is pasted. `fill` still sets a value at once. Both report what the field reads afterwards (secrets stay hidden), and a type or fill with no words is refused instead of clearing the field.
+- **Watching.** After each step the page is watched until the DOM has been quiet for 300 ms with no navigation or fetch in flight (capped at a few seconds), instead of fixed sleeps or a network-idle wait. The result says what changed: a new tab, a new URL, a reload, page changes, focus, or that nothing changed (a missed click).
+
+`ASRAR_BROWSER_MOUSE_SPEED` sets the pace: `slow`, `normal` (default), `fast`, `instant`, or a number (2 = twice normal).
 
 Each chat gets its own browser profile. The browser runs headless; set `ASRAR_BROWSER_HEADED=1` to watch it, or `ASRAR_BROWSER_PATH` to pick a browser. The `browser-testing` skill is the routine the agent follows when asked to test. In Read only mode the agent can look at pages but not act on them; acting on a page needs the same permission as running a command.
 
