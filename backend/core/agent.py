@@ -438,13 +438,30 @@ TOOL_SCHEMAS: list[dict] = [
         "function": {
             "name": "browser_action",
             "description": (
-                "Interact with the page open in this chat's browser. Target elements by ref from the latest "
-                "snapshot (best), or selector, text, or role+name. Actions: click (button, modifiers), double_click, "
-                "type/fill (text_value; submit=true presses Enter; slowly=true types key by key), press (key, e.g. "
-                "Enter, Control+A), select (values), check, uncheck, hover, drag (target_ref), upload (files in the "
-                "workspace), scroll (amount), evaluate (script: a JavaScript function or expression; with ref, gets "
-                "the element), resize (preset mobile/tablet/desktop, or width+height), dialog (accept true/false for "
-                "future alerts). Returns the new snapshot. To fill a form accurately: browser form, then one fill_form "
+                "Work the page open in this chat's browser the way a person does: the pointer travels to what it "
+                "clicks, type presses the keys one by one, scroll turns the wheel, and after each step the page is "
+                "watched until it settles and you are told what changed (\"Nothing on the page changed\" means the "
+                "step missed: look again instead of repeating it). Target elements by ref from a snapshot (best; "
+                "refs stay valid while the page is open), role+name (e.g. role button, name \"Add Pomona College\"), "
+                "text (the words on it, its label or placeholder), selector, or x and y: a point on the latest "
+                "screenshot, for things the snapshot doesn't name (canvas, maps, icons). Do several actions in one "
+                "call with steps (a list of actions, each done for real, stopping at the first that fails; a wait "
+                "step with text waits just until that text appears, which beats a number of seconds; after type "
+                "with submit the page has already settled): for example search, wait for the result, click it, "
+                "then the next one. Actions: click (button, modifiers), "
+                "double_click, type (text_value: clicks into the field and types over what's there; append=true "
+                "keeps it; submit=true presses Enter; with no target, types into the focused field), fill (sets the "
+                "whole value at once, like pasting: for long text, or a field typing doesn't work in), press (key, "
+                "e.g. Enter, Control+A), select (values), check, uncheck, hover, drag (target_ref, or target_x and "
+                "target_y), upload (files in the workspace), scroll (amount in pixels, negative goes up; with x/y "
+                "scrolls the panel under that point; with ref scrolls it into view), steps (steps: a list of the actions "
+                "above and wait), evaluate (script: a JavaScript function or expression that reads the page; with "
+                "ref, gets the element. On websites scripts may only read: clicking, submitting, changing the "
+                "address, fetching, setting fields or waiting from a script is refused, so the user watching sees "
+                "every step done for real; on localhost test sites scripts may do anything), resize (preset "
+                "mobile/tablet/desktop, or width+height), dialog (accept true/false for future alerts). Returns what "
+                "changed on the page. If the user "
+                "is using a visible browser window, actions stop so you can ask them first. To fill a form accurately: browser form, then one fill_form "
                 "with every answer you have (exact option text), check each ✓/✗ line it returns, press the page's "
                 "Continue/Save button, and run form again to confirm the answers stuck. Copy the user's wording "
                 "exactly; never guess an answer. Leave certification boxes, signatures and final Submit to the user. For account sign-ups and sign-ins, get the user's details "
@@ -476,12 +493,16 @@ TOOL_SCHEMAS: list[dict] = [
                     "ref": {"type": "string"},
                     "element": {"type": "string", "description": "Short description of the element, for the user"},
                     "selector": {"type": "string"},
-                    "text": {"type": "string", "description": "Visible text to find the element by"},
+                    "text": {"type": "string", "description": "The words on the element (or its label or placeholder), to find it by"},
                     "role": {"type": "string"},
                     "name": {"type": "string"},
                     "text_value": {"type": "string", "description": "Text to type"},
                     "submit": {"type": "boolean"},
-                    "slowly": {"type": "boolean"},
+                    "append": {"type": "boolean", "description": "type: add to what the field holds instead of replacing it"},
+                    "x": {"type": "number", "description": "A point on the latest screenshot, in pixels from the left"},
+                    "y": {"type": "number", "description": "A point on the latest screenshot, in pixels from the top"},
+                    "target_x": {"type": "number", "description": "drag: where to drop, in screenshot pixels"},
+                    "target_y": {"type": "number"},
                     "key": {"type": "string"},
                     "values": {"type": "array", "items": {"type": "string"}},
                     "button": {"type": "string", "enum": ["left", "right", "middle"]},
