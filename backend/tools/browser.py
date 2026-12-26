@@ -991,6 +991,10 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
     if action == "navigate":
         url = check_url(args.get("url", ""), workspace)
         item.dialogs.clear()
+        if page.url not in ("", "about:blank") and url.rstrip("/") == page.url.rstrip("/"):
+            # A person doesn't reload a page to look at it again.
+            return {"text": "Already on that page, so it was not reloaded (use reload only if the page is broken).\n"
+                            + await _state(page, item)}
         if await _follow_link(page, item, url):
             # Clicked the page's own link, the way a person gets around a site.
             status = "Followed the page's link (clicked it, as a person would, instead of loading the address).\n"
