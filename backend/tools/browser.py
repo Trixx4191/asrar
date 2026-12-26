@@ -364,8 +364,11 @@ class BrowserManager:
         page.on("download", on_download)
 
         def on_console(message):
+            location = (message.location or {}).get("url", "")
+            if _is_favicon(location):
+                return  # a site without a favicon is not a page error
             item.console.append({"type": message.type, "text": message.text[:2000], "url": page.url,
-                                 "location": (message.location or {}).get("url", "")})
+                                 "location": location})
             del item.console[:-300]
 
         def on_error(error):
@@ -377,7 +380,7 @@ class BrowserManager:
                     and _same_site(response.url, page.url)):
                 item.writes.append({"status": response.status, "method": request.method, "url": response.url[:300]})
                 del item.writes[:-200]
-            if response.status >= 400:
+            if response.status >= 400 and not _is_favicon(response.url):
                 item.network.append({"status": response.status, "method": response.request.method,
                                      "url": response.url[:500], "type": response.request.resource_type})
                 del item.network[:-300]
@@ -567,6 +570,10 @@ def _shown(locator):
         return locator.filter(visible=True).first
     except TypeError:  # older Playwright
         return locator.first
+
+
+def _is_favicon(url: str) -> bool:
+    return urlsplit(url or "").path.endswith("/favicon.ico")
 
 
 def _site(url: str) -> str:
