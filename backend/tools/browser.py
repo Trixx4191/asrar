@@ -549,7 +549,21 @@ def _writes_note(item: "Session", start: int) -> str:
 
 
 def _label(args: dict) -> str:
-    return args.get("element") or args.get("ref") or args.get("selector") or args.get("text") or args.get("name") or "element"
+    named = args.get("element") or args.get("ref") or args.get("selector") or args.get("text") or args.get("name")
+    if named:
+        return str(named)
+    if args.get("x") is not None and args.get("y") is not None:
+        try:
+            return f"at ({float(args['x']):.0f}, {float(args['y']):.0f})"
+        except (TypeError, ValueError):
+            pass
+    if args.get("action") == "scroll":
+        try:
+            amount = float(args.get("amount") or 600)
+        except (TypeError, ValueError):
+            amount = 600
+        return f"{abs(amount):.0f}px {'up' if amount < 0 else 'down'}"
+    return "element"
 
 
 async def _snapshot(page, limit: int = SNAPSHOT_LIMIT) -> str:
@@ -1088,45 +1102,71 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         text += "\n" + (saved or "No save request reached the site yet: this page probably saves when you press "
                                   "its Continue/Save/Next button. Press it, then check the form again.")
         return {"text": text}
+    before_page, before_url = page, page.url
+    before = await pointer.page_state(page)
+    point = _xy(args)
+    typed = ""
     if action == "press":
         key_name = str(args.get("key") or "")
         if not key_name:
             raise BrowserError("Give the key to press, such as Enter or Control+A.")
         await page.keyboard.press(key_name)
     elif action == "scroll":
-        await page.mouse.wheel(0, int(args.get("amount") or 600))
+        await _scroll(page, item, args)
+    elif action in {"type", "fill"}:
+        typed = await _type(page, item, args, action)
+    elif action == "drag":
+        await _drag(page, item, args)
+    elif action in {"click", "double_click", "hover"} and point is not None:
+        # A point on the screenshot, the way Skydive clicks what it sees.
+        x, y = _check_point(page, point)
+        if action == "hover":
+            item.cursors[id(page)] = await pointer.move(page, item.cursors.get(id(page)), x, y)
+        else:
+            await _click_at(page, item, x, y, button=args.get("button") or "left",
+                            count=2 if action == "double_click" else 1, modifiers=args.get("modifiers") or None)
     else:
-        locator = _locator(page, args)
-        if action == "click":
-            await locator.click(button=args.get("button") or "left",
-                                modifiers=args.get("modifiers") or None)
-        elif action == "double_click":
-            await locator.dblclick()
-        elif action in {"type", "fill"}:
-            text = str(args.get("text_value") if args.get("text_value") is not None else args.get("value") or "")
-            try:
-                text, revealed = vault.substitute(text)
-            except KeyError:
-                raise BrowserError("That secret reference is unknown or was deleted; ask the user again with request_details.")
-            item.secrets.extend(value for value in revealed if value not in item.secrets)
-            if args.get("slowly"):
-                await locator.press_sequentially(text)
+        locator = await _resolve(page, args, item)
+        if action in {"click", "double_click"}:
+            aim = await _aim(page, item, locator)
+            if aim is None:
+                # Hidden, covered, disabled or still moving: Playwright waits for it and explains a failure.
+                if action == "click":
+                    await locator.click(button=args.get("button") or "left", modifiers=args.get("modifiers") or None)
+                else:
+                    await locator.dblclick()
             else:
-                await locator.fill(text)
-            if args.get("submit"):
-                await locator.press("Enter")
+                await _click_at(page, item, *aim, button=args.get("button") or "left",
+                                count=2 if action == "double_click" else 1, modifiers=args.get("modifiers") or None)
+        elif action == "hover":
+            aim = await _aim(page, item, locator)
+            if aim is None:
+                await locator.hover()
+            else:
+                item.cursors[id(page)] = await pointer.move(page, item.cursors.get(id(page)), *aim)
         elif action == "select":
+            aim = await _aim(page, item, locator) if await locator.is_visible() else None
+            if aim is not None:  # a person goes to the dropdown first
+                item.cursors[id(page)] = await pointer.move(page, item.cursors.get(id(page)), *aim)
             values = args.get("values") or args.get("value")
             await locator.select_option(values if isinstance(values, list) else [str(values)])
-        elif action == "check":
-            await locator.check()
-        elif action == "uncheck":
-            await locator.uncheck()
-        elif action == "hover":
-            await locator.hover()
-        elif action == "drag":
-            target = _locator(page, {"ref": args.get("target_ref"), "selector": args.get("target_selector")})
-            await locator.drag_to(target)
+        elif action in {"check", "uncheck"}:
+            want = action == "check"
+            try:
+                current = await locator.is_checked()
+            except Exception:
+                current = None  # not a checkbox: Playwright explains below
+            if current is not None and current != want and await locator.is_visible():
+                aim = await _aim(page, item, locator)  # hidden inputs (styled boxes) go to Playwright below
+                if aim is not None:
+                    await _click_at(page, item, *aim)
+                    await asyncio.sleep(0.05)
+                    if await locator.count():
+                        current = await locator.is_checked(timeout=2000)
+                    else:  # the app redrew its list after the click: the new box's state is in the snapshot
+                        current = want
+            if current != want:
+                await (locator.check() if want else locator.uncheck())
         elif action == "upload":
             files = args.get("files") or []
             paths = []
@@ -1138,9 +1178,9 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
                 paths.append(str(path))
             await locator.set_input_files(paths)
     # Watch the page until it settles instead of sleeping a fixed time.
-    await _settle(item, page)
-    if item.page is not page:  # a click opened a new tab
-        await _settle(item, item.page)
+    state = await _settle(item, before_page)
+    if item.page is not before_page:  # a click opened a new tab
+        state = await _settle(item, item.page)
     page = item.page
     new_downloads = await _drain_downloads(item)
     await manager.save_logins(item)
@@ -1149,6 +1189,12 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         note += (f" ({', '.join(item.refound)} had been redrawn by the page; acted on the same element, found "
                  "again by its name.)")
         item.refound.clear()
+    if typed:
+        note += " " + typed
+    change = _change_note(before_page, before_url, before, item, state)
+    if change and (action in {"click", "double_click", "drag"}
+                   or (action == "press" and not change.startswith("Nothing"))):
+        note += " " + change
     saved = _writes_note(item, writes_start)
     if saved:
         note += " " + saved
