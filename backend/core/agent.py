@@ -450,7 +450,16 @@ TOOL_SCHEMAS: list[dict] = [
                 "properties": {
                     "action": {"type": "string", "enum": ["click", "double_click", "type", "fill", "press", "select", "check", "uncheck",
                                                           "hover", "drag", "upload", "evaluate", "resize", "dialog", "scroll",
-                                                          "fill_form"]},
+                                                          "fill_form", "steps"]},
+                    "steps": {
+                        "type": "array",
+                        "description": "steps: actions to do in a row, each an object with its own action (click, "
+                                       "double_click, hover, type, fill, press, select, check, uncheck, scroll, drag, "
+                                       "wait) and target, e.g. [{action: type, ref: e14, text_value: Pomona}, "
+                                       "{action: wait, text: Pomona College}, {action: click, role: button, "
+                                       "name: Add Pomona College}].",
+                        "items": {"type": "object", "properties": {"action": {"type": "string"}}, "required": ["action"]},
+                    },
                     "fields": {
                         "type": "array",
                         "description": "fill_form: [{field: id from browser form (q1…), value}]. Radio, select and "
