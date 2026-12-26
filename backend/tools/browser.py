@@ -1137,6 +1137,7 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         # Models often send read actions (snapshot, navigate, text) here; they're
         # the browser tool's, and harmless, so just do them.
         return await view(key, args, workspace)
+    args = _as_ref(args)
     item = manager.sessions.get(key)
     if item is not None and item.pages:
         took = await _user_activity(item, item.page)
@@ -1361,6 +1362,8 @@ async def _act(key: str, args: dict, workspace: Path | None = None) -> dict:
         key_name = str(args.get("key") or "")
         if not key_name:
             raise BrowserError("Give the key to press, such as Enter or Control+A.")
+        if any(args.get(name) for name in ("ref", "selector", "text", "role", "name")):
+            await (await _resolve(page, args, item)).focus()  # the key goes to the element named, not wherever focus is
         await page.keyboard.press(key_name)
     elif action == "scroll":
         await _scroll(page, item, args)
@@ -1455,6 +1458,16 @@ async def _act(key: str, args: dict, workspace: Path | None = None) -> dict:
     if new_downloads:
         result["downloads"] = new_downloads
     return result
+
+
+def _as_ref(args: dict) -> dict:
+    """A ref under a mangled name (ref_at, ref_id, reference) is still the ref,
+    rather than silently acting on whatever has focus."""
+    if not args.get("ref"):
+        for name, value in args.items():
+            if name.startswith("ref") and isinstance(value, str) and re.fullmatch(r"[a-z]?\d+|f\d+e\d+", value.strip()):
+                return {**args, "ref": value.strip()}
+    return args
 
 
 def scrub(key: str, text: str) -> str:
