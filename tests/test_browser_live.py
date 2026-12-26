@@ -304,5 +304,47 @@ class LiveBrowserTest(_LiveSetup):
         result = await browser.act(self.key, {"action": "click", "ref": ref_for(snapshot, 'button "Load"')}, self.root)
         self.assertIn("loaded true", result["text"])
 
+    async def test_model_gets_a_look_at_the_page_after_each_step(self):
+        snapshot = await self.open()
+        self.assertIsNone(browser.take_view(self.key))  # vision off: no screenshots taken
+        token = browser.VISION.set(True)
+        try:
+            await browser.act(self.key, {"action": "click", "ref": ref_for(snapshot, 'button "Go"')}, self.root)
+        finally:
+            browser.VISION.reset(token)
+        view = browser.take_view(self.key)
+        self.assertEqual(view["media_type"], "image/jpeg")
+        self.assertEqual(base64.b64decode(view["data"])[:2], b"\xff\xd8")
+        self.assertEqual((view["width"], view["height"]), (1280, 800))
+        self.assertIsNone(browser.take_view(self.key))  # handed over once
+
+    async def test_user_in_the_visible_window_comes_first(self):
+        snapshot = await self.open()
+        item = self.manager.sessions[self.key]
+        item.headed = True  # as if the window were on screen
+        await self.page.mouse.click(5, 5)  # the user clicks in the window
+        go = ref_for(snapshot, 'button "Go"')
+        with self.assertRaises(browser.BrowserError) as raised:
+            await browser.act(self.key, {"action": "click", "ref": go}, self.root)
+        self.assertIn("user is using the browser window", str(raised.exception))
+        result = await browser.act(self.key, {"action": "click", "ref": go}, self.root)  # after asking, go on
+        self.assertIn("clicked", result["text"])
+
+    async def test_window_shown_for_a_hand_off_keeps_what_was_typed(self):
+        snapshot = await self.open()
+        await browser.act(self.key, {"action": "type", "ref": ref_for(snapshot, 'textbox "Name"'),
+                                     "text_value": "Typed by Asrar"}, self.root)
+
+        async def fake_launch(headed):
+            # Stand-in for the visible window: headless, so the test opens nothing on screen.
+            return await self.manager._playwright.chromium.launch(executable_path=browser.chromium_path(),
+                                                                  headless=True)
+
+        self.manager._launch = fake_launch
+        shown = await self.manager.show(self.key)
+        self.assertGreaterEqual(shown.restored, 1)
+        self.assertEqual(await shown.page.input_value("#name"), "Typed by Asrar")
+
+
 if __name__ == "__main__":
     unittest.main()
