@@ -48,11 +48,19 @@ def server(sdk, conversation_id: str | None, emit):
     for name, function in _schemas().items():
         def make(tool_name):
             async def handler(args):
-                text = await agent._dispatch_tool(tool_name, dict(args or {}), conversation_id=conversation_id)
+                from tools import browser as browser_tool
+                token = browser_tool.VISION.set(True)  # Claude sees images: show it the page after each step
+                try:
+                    text = await agent._dispatch_tool(tool_name, dict(args or {}), conversation_id=conversation_id)
+                finally:
+                    browser_tool.VISION.reset(token)
                 for item in delivery.take_offered():  # files the page downloaded
                     await emit({"attachment": item})
-                return {"content": [{"type": "text", "text": text}],
-                        "is_error": text.startswith("Error:")}
+                content = [{"type": "text", "text": text}]
+                view = browser_tool.take_view(conversation_id or "default")
+                if view:
+                    content.append({"type": "image", "data": view["data"], "mimeType": view["media_type"]})
+                return {"content": content, "is_error": text.startswith("Error:")}
             return handler
         tools.append(sdk.tool(name, function["description"], function["parameters"])(make(name)))
     return sdk.create_sdk_mcp_server(name=SERVER, version="1.0.0", tools=tools)
