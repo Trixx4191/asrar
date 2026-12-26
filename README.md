@@ -188,7 +188,7 @@ npm run dev
 ## Testing
 
 ```bash
-python -m unittest discover -s tests -v   # ~470 tests across 37 files
+python -m unittest discover -s tests -v   # ~640 tests across 56 files
 cd frontend && npx vite build
 ```
 
