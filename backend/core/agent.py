@@ -408,7 +408,7 @@ TOOL_SCHEMAS: list[dict] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["navigate", "back", "forward", "reload", "snapshot", "screenshot", "text",
+                    "action": {"type": "string", "enum": ["navigate", "back", "forward", "reload", "snapshot", "find", "screenshot", "text",
                                                           "console", "network", "wait", "tabs", "new_tab", "select_tab", "close_tab", "close",
                                                           "hand_off", "form", "field_options", "show_window"]},
                     "field": {"type": "string", "description": "field_options: a field id from form"},
@@ -418,7 +418,7 @@ TOOL_SCHEMAS: list[dict] = [
                     "selector": {"type": "string"},
                     "full_page": {"type": "boolean"},
                     "only_errors": {"type": "boolean"},
-                    "text": {"type": "string", "description": "wait: text to wait for"},
+                    "text": {"type": "string", "description": "wait: text to wait for; find: the words to look for"},
                     "text_gone": {"type": "string"},
                     "seconds": {"type": "number"},
                     "index": {"type": "integer", "description": "Tab number, from 1"},
