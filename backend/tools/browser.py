@@ -116,6 +116,7 @@ class Session:
     nav: dict = field(default_factory=dict)             # id(page) -> [started, finished] of a navigation in flight
     fetching: dict = field(default_factory=dict)        # id(page) -> {id(request): started} fetch/XHR in flight
     snaps: dict = field(default_factory=dict)           # id(page) -> (document id, snapshot) the model last saw
+    refound: list = field(default_factory=list)         # refs the page redrew, found again by role and name
 
     @property
     def page(self):
@@ -458,6 +459,62 @@ def _locator(page, args: dict):
                       .or_(page.get_by_title(words)))
     raise BrowserError("Say which element: a ref from the snapshot (best), role and name, the words on it (text), "
                        "or a CSS selector.")
+
+
+_SNAPSHOT_LINE = re.compile(r'^\s*- (?P<role>[\w-]+)(?: "(?P<name>(?:[^"\\]|\\.)*)")?')
+
+
+async def _refind(page, item: Session | None, ref: str):
+    """The element a redrawn ref stood for, found again the way a person would:
+    by its role and name (or its words) in the snapshot the ref came from.
+    Only when exactly one element on the page matches."""
+    seen = item.snaps.get(id(page)) if item is not None else None
+    line = next((row for row in (seen[1] if seen else "").splitlines() if f"[ref={ref}]" in row), None)
+    match = _SNAPSHOT_LINE.match(line or "")
+    if not match:
+        return None
+    candidates = []
+    if match["name"]:
+        candidates.append(page.get_by_role(match["role"], name=match["name"].replace('\\"', '"'), exact=True))
+    words = re.search(r'\]: "?(.+?)"?$', line)
+    if words and words.group(1).strip():
+        candidates.append(page.get_by_text(words.group(1).strip(), exact=True))
+    for candidate in candidates:
+        try:
+            candidate = candidate.filter(visible=True)
+            if await candidate.count() == 1:
+                return candidate.first
+        except Exception:
+            continue
+    return None
+
+
+async def _resolve(page, args: dict, item: Session | None = None):
+    """The element to act on, for a step about to happen. A ref that's no longer
+    on the page fails at once (refs come only from snapshots, so it won't come
+    back), and words match what an element says before its label or tooltip,
+    so "Book flights" means the todo, not the checkbox "Toggle Book flights"."""
+    ref = str(args.get("ref") or "").strip()
+    if ref:
+        locator = _locator(page, args)
+        if not await locator.count():
+            again = await _refind(page, item, ref)
+            if again is not None:  # the app redrew it (a rebuilt list): the same thing, by its name
+                if item is not None:
+                    item.refound.append(ref)
+                return again
+            raise BrowserError(f"{ref} is no longer on the page (it changed since that snapshot, e.g. the app redrew "
+                               "it). Use a ref from the latest reply, or role and name, or the words on it.")
+        return locator
+    words = None if (args.get("selector") or args.get("role")) else (args.get("text") or args.get("name"))
+    if words:
+        words = str(words)
+        for exact in (True, False):
+            for kind in (page.get_by_text, page.get_by_label, page.get_by_placeholder, page.get_by_title):
+                found = _shown(kind(words, exact=exact))
+                if await found.count():
+                    return found
+    return _locator(page, args)  # not there yet: Playwright waits for it to appear
 
 
 def _shown(locator):
@@ -943,6 +1000,10 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
     new_downloads = await _drain_downloads(item)
     await manager.save_logins(item)
     note = f"Done: {action} {_label(args)}."
+    if item.refound:
+        note += (f" ({', '.join(item.refound)} had been redrawn by the page; acted on the same element, found "
+                 "again by its name.)")
+        item.refound.clear()
     saved = _writes_note(item, writes_start)
     if saved:
         note += " " + saved
