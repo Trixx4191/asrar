@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import difflib
 import os
 import re
 import shutil
@@ -114,6 +115,7 @@ class Session:
     watch: dict = field(default_factory=dict)           # id(page) -> (document id, input count) after our last step
     nav: dict = field(default_factory=dict)             # id(page) -> [started, finished] of a navigation in flight
     fetching: dict = field(default_factory=dict)        # id(page) -> {id(request): started} fetch/XHR in flight
+    snaps: dict = field(default_factory=dict)           # id(page) -> (document id, snapshot) the model last saw
 
     @property
     def page(self):
@@ -503,7 +505,7 @@ async def _snapshot(page, limit: int = SNAPSHOT_LIMIT) -> str:
     return text
 
 
-async def _state(page, item: Session, *, snapshot: bool = True) -> str:
+async def _state(page, item: Session, *, snapshot: bool = True, changed_only: bool = False) -> str:
     title = ""
     try:
         title = await page.title()
@@ -519,8 +521,63 @@ async def _state(page, item: Session, *, snapshot: bool = True) -> str:
         dialog = item.dialogs[-1]
         lines.append(f"Last dialog ({dialog['type']}): {dialog['message']}")
     if snapshot:
-        lines.append("Snapshot:\n" + await _snapshot(page))
+        full = await _snapshot(page)
+        state = await pointer.page_state(page)
+        doc = state["doc"] if state else ""
+        seen = item.snaps.get(id(page))
+        item.snaps[id(page)] = (doc, full)
+        changes = _snapshot_changes(seen[1], full) if (changed_only and seen and doc and seen[0] == doc) else None
+        lines.append(changes if changes is not None else "Snapshot:\n" + full)
     return "\n".join(lines)
+
+
+_REF = re.compile(r"\[ref=([a-z]?\d+|f\d+e\d+)\]")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _snapshot_changes(old: str, new: str) -> str | None:
+    """The parts of the snapshot a step changed, each under the elements that
+    hold it, so the model reads a few lines instead of the whole page again.
+    None when so much changed that the whole snapshot is clearer."""
+    if old == new:
+        return "Snapshot: nothing in it changed since the last one (its refs still work)."
+    before, after = old.splitlines(), new.splitlines()
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    shown, printed, gone = [], set(), []
+    refs_now = set(_REF.findall(new))
+    lines_now = {line.strip() for line in after}
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        for line in before[i1:i2]:
+            ref = _REF.search(line)
+            if (ref.group(1) not in refs_now) if ref else (line.strip() not in lines_now):
+                gone.append(line.strip())
+        if j2 <= j1:
+            continue
+        chain, level = [], _indent(after[j1])
+        for k in range(j1 - 1, -1, -1):  # where it is: the elements around the change
+            if _indent(after[k]) < level:
+                chain.append(k)
+                level = _indent(after[k])
+                if level == 0:
+                    break
+        for k in [*reversed(chain), *range(j1, j2)]:
+            if k not in printed:
+                printed.add(k)
+                shown.append(after[k])
+    parts = shown or ["(nothing new appeared)"]
+    if gone:
+        parts.append("Gone from the page:")
+        parts += [f"  {line}" for line in gone[:15]] + ([f"  … and {len(gone) - 15} more"] if len(gone) > 15 else [])
+    body = "\n".join(parts)
+    if len(body) > 0.6 * len(new):
+        return None
+    return ("Snapshot changes since the last step (refs shown here and in unchanged parts of earlier snapshots "
+            "still work; `snapshot` shows the whole page):\n" + body)
 
 
 def _screenshot_dir(workspace: Path | None) -> Path:
@@ -737,7 +794,7 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
             await page.get_by_text(str(args["text_gone"])).first.wait_for(state="hidden", timeout=min(int(args.get("seconds") or 10), 60) * 1000)
         else:
             await asyncio.sleep(min(float(args.get("seconds") or 1), 30))
-        result = {"text": await _state(page, item)}
+        result = {"text": await _state(page, item, changed_only=True)}
         new_downloads = await _drain_downloads(item)
         if new_downloads:
             result["downloads"] = new_downloads
@@ -891,7 +948,7 @@ async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
         note += " " + saved
     if new_downloads:
         note += " Downloaded: " + ", ".join(d["name"] for d in new_downloads) + "."
-    result = {"text": note + "\n" + await _state(page, item)}
+    result = {"text": note + "\n" + await _state(page, item, changed_only=True)}
     if new_downloads:
         result["downloads"] = new_downloads
     return result
