@@ -130,6 +130,7 @@ class Session:
     view: dict | None = None                            # the latest screenshot for the model (take_view)
     handed_over: bool = False                           # the user was asked to use the window
     save_task: object = None                            # a background save of sign-ins on its way
+    restored: int = 0                                   # fields carried into a shown window
     snaps: dict = field(default_factory=dict)           # id(page) -> (document id, snapshot) the model last saw
     refound: list = field(default_factory=list)         # refs the page redrew, found again by role and name
 
@@ -225,6 +226,14 @@ class BrowserManager:
                 browser = self._visible_browser
             state = await item.context.storage_state()
             urls = [page.url for page in item.pages]
+            # What was typed into each page and where it was scrolled, so the
+            # window opens where the agent left off instead of on blank forms.
+            typed = []
+            for page in item.pages:
+                try:
+                    typed.append(await page.evaluate(_CARRY_JS))
+                except Exception:
+                    typed.append(None)
             context = await browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True,
                                                 ignore_https_errors=False, storage_state=state)
             context.set_default_timeout(ACTION_TIMEOUT_MS)
@@ -234,12 +243,15 @@ class BrowserManager:
                             downloads=item.downloads, downloads_reported=item.downloads_reported,
                             secrets=item.secrets, remember=item.remember, headed=True)
             context.on("page", lambda page: self._attach(shown, page))
-            for url in urls or ["about:blank"]:
+            for index, url in enumerate(urls or ["about:blank"]):
                 page = await context.new_page()
                 self._attach(shown, page)
                 if url.startswith(("http://", "https://", "file://")):
                     try:
                         await page.goto(url, wait_until="domcontentloaded")
+                        saved = typed[index] if index < len(typed) else None
+                        if saved and page.url == url:
+                            shown.restored += int(await page.evaluate(_RESTORE_JS, saved) or 0)
                     except Exception:
                         pass  # the user can still reload it themselves
             shown.current = min(item.current, len(shown.pages) - 1)
@@ -688,6 +700,43 @@ def _screenshot_dir(workspace: Path | None) -> Path:
     base.mkdir(parents=True, exist_ok=True)
     return base
 
+
+# ------------------------------------------------- working the page like a person
+
+# Typed values and scroll position, carried into a window shown for a hand-off.
+_CARRY_JS = r"""
+() => ({
+  scroll: [scrollX, scrollY],
+  fields: [...document.querySelectorAll('input, textarea, select')].map(el => {
+    const type = (el.type || '').toLowerCase();
+    if (['file', 'submit', 'button', 'reset', 'image', 'hidden'].includes(type)) return null;
+    return { tag: el.tagName, type, name: el.name || '', id: el.id || '', value: el.value, checked: !!el.checked };
+  })
+})
+"""
+
+_RESTORE_JS = r"""
+(saved) => {
+  const els = [...document.querySelectorAll('input, textarea, select')];
+  let restored = 0;
+  (saved.fields || []).forEach((f, i) => {
+    const el = els[i];
+    if (!f || !el || el.tagName !== f.tag || (el.name || '') !== f.name || (el.id || '') !== f.id) return;
+    if (f.type === 'checkbox' || f.type === 'radio') {
+      if (el.checked !== f.checked) { el.checked = f.checked; el.dispatchEvent(new Event('change', { bubbles: true })); restored++; }
+      return;
+    }
+    if (el.value === f.value) return;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
+    setter ? setter.call(el, f.value) : (el.value = f.value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    restored++;
+  });
+  if (saved.scroll) scrollTo(saved.scroll[0], saved.scroll[1]);
+  return restored;
+}
+"""
 
 # The index (among a[href]) of a visible link on this page to `target`, or -1.
 _FOLLOW_JS = r"""
@@ -1157,8 +1206,9 @@ async def _view(key: str, args: dict, workspace: Path | None = None) -> dict:
             await item.page.bring_to_front()
         except Exception:
             pass
-        return {"text": "The browser window is on the user's screen now (same tabs and sign-ins). Ask them to do "
-                        "their step there (sign in, a code, a CAPTCHA) and wait for their reply.\n"
+        carried = f"Carried over {item.restored} typed field(s). " if item.restored else ""
+        return {"text": "The browser window is on the user's screen now (same tabs and sign-ins). " + carried
+                        + "Ask them to do their step there (sign in, a code, a CAPTCHA) and wait for their reply.\n"
                         + await _state(item.page, item)}
     if action in {"back", "forward", "reload"}:
         await getattr(page, {"back": "go_back", "forward": "go_forward", "reload": "reload"}[action])()
