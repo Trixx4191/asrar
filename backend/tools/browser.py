@@ -9,11 +9,19 @@ those refs, the same way Playwright's own agent tooling works.
 Two tools use this module:
   browser          looks: navigate, snapshot, screenshot, console, network, tabs, wait
   browser_action   acts:  click, type, press, select, hover, drag, upload, evaluate, resize, dialog
+
+It works the page like a person (see tools/pointer.py, after OpenAI's Skydive):
+the pointer travels to what it clicks, keys are pressed one by one, the wheel
+scrolls, links on the page are followed by clicking them, and after every step
+the page is watched until it settles and the agent is told what changed. When
+the model can see images it also gets a screenshot of the page after each step
+(take_view), so it sees what a person would see, and can click by x/y.
 """
 from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import difflib
 import os
 import re
@@ -27,6 +35,10 @@ from urllib.parse import urlsplit
 from core import vault
 from tools import forms, pointer
 
+# Set by the agent loop when the model on duty can see images: the browser then
+# keeps a screenshot of the page after each step for take_view().
+VISION: contextvars.ContextVar[bool] = contextvars.ContextVar("browser_vision", default=False)
+VIEW_QUALITY = 60
 
 SNAPSHOT_LIMIT = 24_000
 TEXT_LIMIT = 12_000
@@ -115,6 +127,7 @@ class Session:
     watch: dict = field(default_factory=dict)           # id(page) -> (document id, input count) after our last step
     nav: dict = field(default_factory=dict)             # id(page) -> [started, finished] of a navigation in flight
     fetching: dict = field(default_factory=dict)        # id(page) -> {id(request): started} fetch/XHR in flight
+    view: dict | None = None                            # the latest screenshot for the model (take_view)
     save_task: object = None                            # a background save of sign-ins on its way
     snaps: dict = field(default_factory=dict)           # id(page) -> (document id, snapshot) the model last saw
     refound: list = field(default_factory=list)         # refs the page redrew, found again by role and name
@@ -823,6 +836,43 @@ async def _follow_link(page, item: Session, url: str) -> bool:
     return _norm_url(page.url) != _norm_url(before)
 
 
+async def _after_step(item: Session) -> None:
+    """After every step: remember the input baseline and, when the model can
+    see, keep a screenshot of what the page looks like now."""
+    if not item.pages:
+        return
+    page = item.page
+    state = await pointer.page_state(page)
+    cursor = item.cursors.get(id(page))
+    if item.headed and cursor and state is not None and item.watch.get(id(page), ("",))[0] != state["doc"]:
+        try:  # a new page doesn't know where the pointer is until it moves: show it where it is
+            await page.mouse.move(*cursor)
+        except Exception:
+            pass
+    if state is not None:
+        item.watch[id(page)] = (state["doc"], state["input"])
+    if not VISION.get():
+        return
+    try:
+        data = await page.screenshot(type="jpeg", quality=VIEW_QUALITY, scale="css", timeout=5000)
+    except Exception:
+        item.view = None
+        return
+    size = page.viewport_size or {}
+    item.view = {"media_type": "image/jpeg", "data": base64.b64encode(data).decode("ascii"),
+                 "url": page.url, "width": size.get("width"), "height": size.get("height")}
+
+
+def take_view(key: str) -> dict | None:
+    """The screenshot from this chat's latest browser step, once: {media_type,
+    data (base64), url, width, height}. None when there is none."""
+    item = manager.sessions.get(key)
+    if item is None:
+        return None
+    view, item.view = item.view, None
+    return view
+
+
 def _change_note(before_page, before_url: str, before: dict | None, item: Session, state: dict) -> str:
     """What the step changed, as a person watching the screen would notice."""
     page = item.page
@@ -975,10 +1025,36 @@ VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot
                 "show_window")
 ACT_ACTIONS = ("click", "double_click", "type", "fill", "press", "select", "check", "uncheck", "hover", "drag",
                "upload", "evaluate", "resize", "dialog", "scroll", "fill_form")
+# Steps after which the model gets a fresh look at the page (take_view).
+VIEW_AFTER = {"navigate", "back", "forward", "reload", "snapshot", "screenshot", "wait", "select_tab", "new_tab",
+              "close_tab", "show_window"}
 
 
 async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
     """Read-only browser actions. Returns {"text": ..., "image": optional path}."""
+    action = args.get("action") or "snapshot"
+    result = await _view(key, args, workspace)
+    item = manager.sessions.get(key)
+    if item is not None and action in VIEW_AFTER:
+        await _after_step(item)
+    return result
+
+
+async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
+    """Browser actions that change the page: click, type, submit, run script."""
+    action = args.get("action") or ""
+    if action in VIEW_ACTIONS and action != "hand_off":
+        # Models often send read actions (snapshot, navigate, text) here; they're
+        # the browser tool's, and harmless, so just do them.
+        return await view(key, args, workspace)
+    result = await _act(key, args, workspace)
+    item = manager.sessions.get(key)
+    if item is not None and action != "dialog":
+        await _after_step(item)
+    return result
+
+
+async def _view(key: str, args: dict, workspace: Path | None = None) -> dict:
     action = args.get("action") or "snapshot"
     if action not in VIEW_ACTIONS:
         raise BrowserError(f"Unknown browser action {action!r}. Use one of: {', '.join(VIEW_ACTIONS)}.")
@@ -1122,13 +1198,8 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
     raise BrowserError("Unhandled browser action.")
 
 
-async def act(key: str, args: dict, workspace: Path | None = None) -> dict:
-    """Browser actions that change the page: click, type, submit, run script."""
+async def _act(key: str, args: dict, workspace: Path | None = None) -> dict:
     action = args.get("action") or ""
-    if action in VIEW_ACTIONS and action != "hand_off":
-        # Models often send read actions (snapshot, navigate, text) here; they're
-        # the browser tool's, and harmless, so just do them.
-        return await view(key, args, workspace)
     if action not in ACT_ACTIONS:
         raise BrowserError(f"Unknown browser action {action!r}. Use one of: {', '.join(ACT_ACTIONS)} "
                            f"(hand_off and page reading are actions of the browser tool).")
