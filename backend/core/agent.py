@@ -387,9 +387,15 @@ TOOL_SCHEMAS: list[dict] = [
             "name": "browser",
             "description": (
                 "A real browser (Chromium) for this chat. Use it on any website for the user (browse, sign up, sign in, "
-                "fill in forms, download files) and to test web apps. Actions: "
-                "navigate (url: any website, localhost, or a workspace file), snapshot (the page as an accessibility "
-                "tree with element refs like e12; returned after every navigation and action), text, screenshot "
+                "fill in forms, download files) and to test web apps. Work it the way a person does: open a site "
+                "with navigate, then get around inside it by clicking its links, menus and buttons with "
+                "browser_action rather than typing addresses (navigate to a URL that is linked on the current page "
+                "clicks that link), and don't reload unless a page is broken. Actions: "
+                "navigate (url: any website, localhost, or a workspace file; the page you are already on is not "
+                "reloaded), snapshot (the whole page as an accessibility tree with element refs like e12; after a "
+                "navigation you get it whole, after an action only the parts that changed), find (text: the words "
+                "to look for; lists every matching element on the page, off screen too, with its ref: use it "
+                "instead of scripts to locate buttons and links on long pages), text, screenshot "
                 "(saved as PNG and shown to the user; optional ref/selector, full_page), console (errors and "
                 "warnings; only_errors=false for all), network (failed requests), wait (text, text_gone, or "
                 "seconds), back, forward, reload, tabs, new_tab, select_tab/close_tab (index), close, "
