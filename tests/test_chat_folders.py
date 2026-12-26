@@ -99,5 +99,32 @@ class ChatFolderTest(unittest.IsolatedAsyncioTestCase):
         await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": str(self.project)})
         self.assertEqual(codex_chat.session_for(self.conv)["thread_id"], "thread-2")
 
+    async def test_recent_folders_are_newest_first_without_duplicates_or_missing_ones(self):
+        gone = self.root / "gone"
+        gone.mkdir()
+        chats = [memory.create_conversation(name) for name in ("a", "b", "c", "d")]
+        for conversation, folder in zip(chats, (self.project, self.other, gone, self.project)):
+            memory.set_chat_folder(conversation, str(folder))
+            memory.add_message(conversation, "user", "hi")  # moves the chat up the list
+        gone.rmdir()
+        response = (await self.client.get("/conversations/folders")).json()
+        self.assertEqual(response, {"default": str(self.default), "folders": [str(self.project), str(self.other)]})
+
+    async def test_a_folder_stays_in_the_menu_after_its_last_chat_moves_away(self):
+        await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": str(self.project)})
+        await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": str(self.other)})
+        folders = (await self.client.get("/conversations/folders")).json()["folders"]
+        self.assertEqual(folders, [str(self.other), str(self.project)])
+
+    async def test_a_missing_chat_folder_falls_back_to_the_default(self):
+        gone = self.root / "gone"
+        gone.mkdir()
+        memory.set_chat_folder(self.conv, str(gone))
+        gone.rmdir()
+        self.assertIsNone(memory.get_chat_folder(self.conv))
+        self.assertEqual(await self.turn(), str(self.default))
+        self.assertEqual(memory.get_chat_folder(self.conv), str(self.default))
+
+
 if __name__ == "__main__":
     unittest.main()
