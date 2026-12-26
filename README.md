@@ -22,7 +22,7 @@ Model setup, chat registration, and key troubleshooting: [`MODEL_CONNECTIONS.md`
 |---|---|
 | ChatGPT subscription sign-in | Connect through the official Codex App Server with browser or device-code sign-in; no API key required for Codex tasks |
 | Claude subscription sign-in | Connect Claude Code with an eligible Claude plan through the official Agent SDK; separate from Anthropic API billing |
-| Workspace controls | Choose a starting folder and custom instructions; `AGENTS.md` / `CLAUDE.md` files in the project are read automatically |
+| Workspace controls | Each chat works in its own folder; switch it from the folder name under the chat title. Custom instructions and `AGENTS.md` / `CLAUDE.md` files in the project are read automatically |
 | Account and model controls | Discover available Codex models and reasoning efforts, view subscription usage, reconnect, or switch accounts |
 | Multi-model routing | Routes locally by default, honors manual selection, and falls back after provider failures |
 | Per-chat models | Each chat keeps its own connection and model, like separate Claude/Codex sessions; switch between chats while one is still running |
@@ -79,7 +79,9 @@ your browser, then choose **Use in chat**. Device-code sign-in is also available
 permits it. Your existing VS Code sign-in remains separate.
 
 The default connection is **ChatGPT subscription**, with full Asrār tool access.
-Choose a starting workspace in **Settings → General**. Available models
+Choose the folder a chat works in from the folder name under its title (new
+chats start in the last folder you picked), or set the default in
+**Settings → General**. Available models
 and reasoning efforts come from the connected account. API providers remain
 an explicit, separately billed mode; subscription tasks never fall back to them.
 
