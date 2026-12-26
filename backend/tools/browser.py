@@ -627,6 +627,38 @@ async def _snapshot(page, limit: int = SNAPSHOT_LIMIT) -> str:
     return text
 
 
+FIND_LIMIT = 25
+
+
+async def _find(page, words: str) -> str:
+    """Elements whose role, name or text mention these words, anywhere on the
+    page (off screen too), with refs to act on: a person's Ctrl+F, without
+    reading the whole snapshot or running a script."""
+    words = words.strip()
+    if not words:
+        raise BrowserError('Give the words to look for in text, such as "Add Pomona".')
+    lines = (await _snapshot(page, limit=2_000_000)).splitlines()
+    want = words.lower()
+    found, seen = [], set()
+    for index, line in enumerate(lines):
+        if want not in line.lower():
+            continue
+        entry = line.strip()
+        if "[ref=" not in line:  # plain text: name the element it's in
+            for k in range(index - 1, -1, -1):
+                if _indent(lines[k]) < _indent(line) and "[ref=" in lines[k]:
+                    entry = f"{lines[k].strip()}  ⟶  {entry}"
+                    break
+        if entry not in seen:
+            seen.add(entry)
+            found.append(entry)
+    if not found:
+        return f"Nothing on {page.url} mentions {words!r} (the whole page was searched, including off screen)."
+    more = (f"\n… and {len(found) - FIND_LIMIT} more: give more of the words to narrow it."
+            if len(found) > FIND_LIMIT else "")
+    return (f"Found {len(found)} on {page.url} (act on them by ref):\n" + "\n".join(found[:FIND_LIMIT]) + more)
+
+
 async def _state(page, item: Session, *, snapshot: bool = True, changed_only: bool = False) -> str:
     title = ""
     try:
@@ -1103,7 +1135,7 @@ async def _scroll(page, item: Session, args: dict) -> None:
 
 VIEW_ACTIONS = ("navigate", "back", "forward", "reload", "snapshot", "screenshot", "text", "console", "network",
                 "wait", "tabs", "new_tab", "select_tab", "close_tab", "close", "hand_off", "form", "field_options",
-                "show_window")
+                "show_window", "find")
 ACT_ACTIONS = ("click", "double_click", "type", "fill", "press", "select", "check", "uncheck", "hover", "drag",
                "upload", "evaluate", "resize", "dialog", "scroll", "fill_form", "steps")
 
@@ -1246,6 +1278,8 @@ async def _view(key: str, args: dict, workspace: Path | None = None) -> dict:
         return {"text": ("Choices: " + " | ".join(choices)) if choices else "No choices appeared for that field."}
     if action == "snapshot":
         return {"text": await _state(page, item)}
+    if action == "find":
+        return {"text": await _find(page, str(args.get("text") or args.get("query") or args.get("name") or ""))}
     if action == "text":
         content = await page.locator("body").inner_text()
         return {"text": f"Page: {page.url}\n" + content[:TEXT_LIMIT]}
