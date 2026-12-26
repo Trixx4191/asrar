@@ -675,6 +675,29 @@ def _screenshot_dir(workspace: Path | None) -> Path:
     return base
 
 
+# The index (among a[href]) of a visible link on this page to `target`, or -1.
+_FOLLOW_JS = r"""
+(target) => {
+  const keep = /#./.test(target);  // a single-page app's #route counts
+  const norm = u => { try { const x = new URL(u, location.href); if (!keep) x.hash = ''; return x.href.replace(/\/$/, ''); } catch (e) { return ''; } };
+  const want = norm(target);
+  if (!want || norm(location.href) === want) return -1;
+  const links = [...document.querySelectorAll('a[href]')];
+  for (let i = 0; i < links.length; i++) {
+    const a = links[i];
+    if (norm(a.href) !== want || a.target === '_blank' || a.hasAttribute('download')) continue;
+    const r = a.getBoundingClientRect(), s = getComputedStyle(a);
+    if (r.width >= 2 && r.height >= 2 && s.visibility !== 'hidden' && s.display !== 'none') return i;
+  }
+  return -1;
+}
+"""
+
+
+def _norm_url(url: str) -> str:
+    return (url or "").split("#", 1)[0].rstrip("/")
+
+
 def _busy(item: Session, page) -> bool:
     """A navigation or fetch the page started is still in flight."""
     now = time.monotonic()
@@ -775,6 +798,29 @@ async def _aim(page, item: Session, locator) -> tuple[float, float] | None:
 
 async def _click_at(page, item: Session, x: float, y: float, **options) -> None:
     item.cursors[id(page)] = await pointer.click(page, item.cursors.get(id(page)), x, y, **options)
+
+
+async def _follow_link(page, item: Session, url: str) -> bool:
+    """Open `url` by clicking the page's own link to it, if there is one in
+    view or nearby, instead of loading the address (a person clicks links)."""
+    if not (page.url.startswith(("http://", "https://")) and url.startswith(("http://", "https://"))):
+        return False
+    try:
+        index = await page.evaluate(_FOLLOW_JS, url)
+        if index is None or index < 0:
+            return False
+        link = page.locator("a[href]").nth(int(index))
+        if _norm_url(await link.evaluate("a => a.href")) != _norm_url(url):
+            return False  # shadow DOM made the indexes differ: don't click the wrong link
+        aim = await _aim(page, item, link)
+        if aim is None:
+            return False
+        before = page.url
+        await _click_at(page, item, *aim)
+        await _settle(item, page, cap=8.0)
+    except Exception:
+        return False
+    return _norm_url(page.url) != _norm_url(before)
 
 
 def _change_note(before_page, before_url: str, before: dict | None, item: Session, state: dict) -> str:
@@ -945,6 +991,20 @@ async def view(key: str, args: dict, workspace: Path | None = None) -> dict:
     if action == "navigate":
         url = check_url(args.get("url", ""), workspace)
         item.dialogs.clear()
+        if await _follow_link(page, item, url):
+            # Clicked the page's own link, the way a person gets around a site.
+            status = "Followed the page's link (clicked it, as a person would, instead of loading the address).\n"
+            page = item.page
+            declined = await forms.decline_cookies(page)
+            if declined:
+                status += f"Cookie banner answered with {declined!r} (the most private choice).\n"
+            manager.save_logins_soon(item)
+            result = {"text": status + await _state(page, item)}
+            new_downloads = await _drain_downloads(item)
+            if new_downloads:
+                result["downloads"] = new_downloads
+                result["text"] = "Downloaded: " + ", ".join(d["name"] for d in new_downloads) + ".\n" + result["text"]
+            return result
         try:
             response = await page.goto(url, wait_until="domcontentloaded")
             await _settle(item, page, cap=6.0)  # watch it finish drawing, not a fixed network-idle wait
