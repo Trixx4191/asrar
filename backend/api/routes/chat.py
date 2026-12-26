@@ -175,7 +175,14 @@ async def turn_events(req: ChatRequest, conversation_id: str, workspace_path: st
     """One chat turn as events, for any runtime. Shared by the chat stream and
     by routines, which run the same turn with nobody watching."""
     from core import workspace as workspace_ctx
-    yield {"conversation_id": conversation_id}
+    from core.preferences import load_preferences
+    # Each chat works in its own folder: the one set for it (or for the routine),
+    # else the default workspace, which the chat then keeps.
+    folder = str(Path(workspace_path or memory.get_chat_folder(conversation_id)
+                      or load_preferences().workspace).expanduser().resolve())
+    memory.set_chat_folder(conversation_id, folder)
+    workspace_path = folder
+    yield {"conversation_id": conversation_id, "workspace": folder}
     with workspace_ctx.scope(workspace_path):
         if req.runtime != "api":
             if req.runtime == "muse":
