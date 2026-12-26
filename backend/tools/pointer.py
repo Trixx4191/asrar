@@ -11,6 +11,10 @@ wheel scrolls. This module gives Asrār's browser the same habits:
                         pasted, as a person would)
   wheel                 scrolling in wheel notches over the part of the page the
                         pointer is on
+  settle                watch the page after an action until it stops changing
+                        (DOM quiet, no navigation or fetch in flight) instead of
+                        sleeping a fixed time or waiting for network idle
+
 Speed follows ASRAR_BROWSER_MOUSE_SPEED: slow, normal (default), fast, instant,
 or a number (2 = twice normal speed).
 """
@@ -26,6 +30,46 @@ from pathlib import Path
 
 SPEEDS = {"slow": 0.55, "normal": 1.0, "fast": 1.8, "instant": 0.0}
 LONG_TEXT = 160  # longer text is pasted in one go, as a person would
+
+WATCH_JS = r"""
+(() => {
+  if (window.__asrar) return;
+  const state = window.__asrar = {
+    doc: Math.random().toString(36).slice(2), changed: performance.now(), mutations: 0, input: 0, lastInput: ''
+  };
+  const observe = () => {
+    try {
+      new MutationObserver(list => { state.mutations += list.length; state.changed = performance.now(); })
+        .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    } catch (e) {}
+  };
+  observe();
+  for (const type of ['mousedown', 'keydown', 'wheel', 'touchstart']) {
+    window.addEventListener(type, e => { if (e.isTrusted) { state.input++; state.lastInput = type; } }, true);
+  }
+})();
+"""
+
+# focus and fields catch what isn't a DOM mutation: a click that only moved
+# the cursor into a field, or toggled a checkbox, radio or dropdown.
+STATE_JS = r"""
+() => {
+  const s = window.__asrar;
+  const a = document.activeElement;
+  const focus = a && a !== document.body
+    ? [a.tagName, a.id || '', a.getAttribute('name') || '', a.getAttribute('aria-label') || ''].join('|') : '';
+  const els = document.querySelectorAll('input, select, textarea');
+  let fields = '';
+  for (let i = 0; i < els.length && i < 300; i++) {
+    const e = els[i];
+    fields += e.tagName === 'SELECT' ? e.selectedIndex + ',' : (e.checked ? '1' : '0');
+  }
+  const editing = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  if (!s) return { doc: '', quiet: 1e9, mutations: 0, input: 0, lastInput: '', ready: document.readyState, focus, fields, editing };
+  return { doc: s.doc, quiet: performance.now() - s.changed, mutations: s.mutations, input: s.input,
+           lastInput: s.lastInput, ready: document.readyState, focus, fields, editing };
+}
+"""
 
 # Whether a click at (x, y) would land on the element (or its label), and if
 # not, what covers it. Elements inside iframes are not checked (their
@@ -194,3 +238,29 @@ async def wheel(page, dy: float, dx: float = 0.0, rate: float | None = None) -> 
         await _pause(0.016, 0.045, rate)
 
 
+async def page_state(page) -> dict | None:
+    try:
+        return await page.evaluate(STATE_JS)
+    except Exception:
+        return None  # navigating: the old document is gone and the new one isn't ready
+
+
+async def settle(page, busy=lambda: False, *, quiet: float = 0.3, cap: float = 4.0, floor: float = 0.15) -> dict:
+    """Watch the page until it stops changing: the DOM quiet for `quiet`
+    seconds, no navigation or fetch in flight (`busy()`), the document past
+    loading. Gives up after `cap` seconds. Returns the last state seen, with
+    settled=False if it was still changing."""
+    started = time.monotonic()
+    await asyncio.sleep(floor)  # let a click's navigation or fetch begin
+    last: dict | None = None
+    while True:
+        state = await page_state(page)
+        if state is not None:
+            last = state
+        elapsed = time.monotonic() - started
+        calm = (state is not None and state["ready"] != "loading" and state["quiet"] >= quiet * 1000 and not busy())
+        if calm or elapsed >= cap:
+            result = dict(last or {"doc": "", "quiet": 0, "mutations": 0, "input": 0, "lastInput": "", "ready": ""})
+            result["settled"] = bool(calm)
+            return result
+        await asyncio.sleep(0.05)
