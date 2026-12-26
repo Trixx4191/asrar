@@ -432,5 +432,28 @@ class StepsAndRecoveryTest(_LiveSetup):
         with self.assertRaises(browser.BrowserError):  # a step that isn't a page action: nothing is done
             await browser.act(self.key, {"action": "steps", "steps": [{"action": "evaluate", "script": "1"}]}, self.root)
 
+    async def test_find_lists_elements_anywhere_on_the_page(self):
+        await self.open()
+        result = await browser.view(self.key, {"action": "find", "text": "far"}, self.root)
+        self.assertIn('button "Far away"', result["text"])
+        self.assertIn("[ref=", result["text"])
+        result = await browser.view(self.key, {"action": "find", "text": "Nothing like this"}, self.root)
+        self.assertIn("Nothing on", result["text"])
+
+    async def test_scripts_on_websites_may_only_read(self):
+        await self.open()
+        with mock.patch.object(browser, "_local_page", lambda url: False):
+            for script, why in (("() => document.querySelector('#go').click()", "click or press things"),
+                                ("() => { location.href = '/b.html' }", "change the address"),
+                                ("async () => (await fetch('/b.html')).status", "load pages behind"),
+                                ("() => new Promise(r => setTimeout(r, 3000))", "sit and wait"),
+                                ("() => { document.querySelector('#name').value = 'x' }", "change fields")):
+                with self.assertRaises(browser.BrowserError) as caught:
+                    await browser.act(self.key, {"action": "evaluate", "script": script}, self.root)
+                self.assertIn(why, str(caught.exception))
+            result = await browser.act(self.key, {"action": "evaluate", "script": "() => document.title"}, self.root)
+            self.assertIn("Live", result["text"])
+        self.assertEqual(await self.page.inner_text("#out"), "")  # nothing was clicked
+
 if __name__ == "__main__":
     unittest.main()
