@@ -277,5 +277,32 @@ class LiveBrowserTest(_LiveSetup):
         result = await browser.act(self.key, {"action": "click", "ref": field}, self.root)  # already focused
         self.assertIn("The cursor is in that field now.", result["text"])
 
+    async def test_click_by_a_point_on_the_screenshot(self):
+        await self.open()
+        box = await self.page.locator("#go").bounding_box()
+        result = await browser.act(self.key, {"action": "click", "x": box["x"] + box["width"] / 2,
+                                              "y": box["y"] + box["height"] / 2}, self.root)
+        self.assertIn("clicked", result["text"])
+        self.assertIn("Done: click at (", result["text"])
+        with self.assertRaises(browser.BrowserError):
+            await browser.act(self.key, {"action": "click", "x": 5000, "y": 10}, self.root)
+
+    async def test_a_click_that_changes_nothing_is_reported(self):
+        snapshot = await self.open()
+        result = await browser.act(self.key, {"action": "click", "ref": ref_for(snapshot, "Just text")}, self.root)
+        self.assertIn("Nothing on the page changed", result["text"])
+
+    async def test_navigate_clicks_the_pages_own_link(self):
+        await self.open()
+        result = await browser.view(self.key, {"action": "navigate", "url": self.site.url + "/b.html"}, self.root)
+        self.assertIn("Followed the page's link", result["text"])
+        # A real click sends the referrer; loading the address directly would not.
+        self.assertIn(f"from:{self.site.url}/index.html", result["text"])
+
+    async def test_waits_for_a_fetch_to_land_instead_of_a_fixed_sleep(self):
+        snapshot = await self.open()
+        result = await browser.act(self.key, {"action": "click", "ref": ref_for(snapshot, 'button "Load"')}, self.root)
+        self.assertIn("loaded true", result["text"])
+
 if __name__ == "__main__":
     unittest.main()
