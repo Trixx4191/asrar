@@ -271,7 +271,9 @@ Base URL: `http://127.0.0.1:8000`
 | `GET` | `/connections/api/pending?conversation_id=` | Approvals still waiting in a chat |
 | `GET` | `/conversations` | List all conversations |
 | `POST` | `/conversations` | Create a new conversation |
-| `GET` | `/conversations/{id}` | Get a conversation's full message history |
+| `GET` | `/conversations/folders` | The default workspace and the folders chats worked in recently |
+| `GET` | `/conversations/{id}` | Get a conversation's full message history and the folder it works in |
+| `PUT` | `/conversations/{id}/workspace` | Move a chat to another folder (`{workspace}`); Claude, Codex, Kimi and Muse chats continue in a new session there |
 | `PATCH` | `/conversations/{id}` | Rename/update a conversation |
 | `DELETE` | `/conversations/{id}` | Delete a conversation |
 | `GET` | `/conversations/{id}/plan` | Current step-by-step plan for that conversation, if any |
