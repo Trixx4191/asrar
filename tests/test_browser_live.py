@@ -81,5 +81,55 @@ class PointerPathTest(unittest.TestCase):
         self.assertGreater(pointer.travel_seconds(800, 1), pointer.travel_seconds(50, 1))
 
 
+def xcursor(sizes: dict[int, tuple[int, int, int, int, tuple[int, int, int, int]]]) -> bytes:
+    """A minimal Xcursor file: {nominal size: (w, h, hot_x, hot_y, premultiplied ARGB pixel)}."""
+    import struct
+    header = struct.pack("<4sIII", b"Xcur", 16, 0x10000, len(sizes))
+    toc, chunks, offset = b"", b"", 16 + 12 * len(sizes)
+    for nominal, (w, h, hx, hy, (a, r, g, b)) in sizes.items():
+        toc += struct.pack("<III", 0xFFFD0002, nominal, offset + len(chunks))
+        chunks += struct.pack("<IIIIIIIII", 36, 0xFFFD0002, nominal, 1, w, h, hx, hy, 0) + bytes((b, g, r, a)) * (w * h)
+    return header + toc + chunks
+
+
+class CursorThemeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        cursors = self.home / ".icons" / "MyTheme" / "cursors"
+        cursors.mkdir(parents=True)
+        (cursors / "left_ptr").write_bytes(xcursor({24: (3, 2, 1, 0, (128, 64, 0, 128)), 48: (6, 4, 2, 1, (255, 0, 0, 0))}))
+        parent = self.home / ".icons" / "Base" / "cursors"
+        parent.mkdir(parents=True)
+        (parent / "hand2").write_bytes(xcursor({24: (2, 2, 1, 0, (255, 255, 255, 255))}))
+        (self.home / ".icons" / "MyTheme" / "index.theme").write_text("[Icon Theme]\nInherits=Base\n")
+        (self.home / ".config").mkdir()
+        (self.home / ".config" / "kcminputrc").write_text("[Mouse]\ncursorTheme=MyTheme\ncursorSize=24\n")
+        self.env = mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config"),
+                                                "XDG_DATA_HOME": str(self.home / "none"), "XDG_DATA_DIRS": str(self.home / "none")})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        pointer._cursor_js_cache.clear()
+
+    def test_reads_the_kde_theme_and_its_inherited_cursors(self):
+        self.assertEqual(pointer.cursor_theme(), ("MyTheme", 24))
+        arrow = pointer.read_xcursor(pointer.find_cursor("MyTheme", pointer.CURSOR_NAMES["arrow"]), 24)
+        self.assertEqual((arrow["w"], arrow["h"], arrow["x"], arrow["y"]), (3, 2, 1, 0))
+        self.assertEqual(arrow["rgba"][:4], bytes((127, 0, 255, 128)))  # premultiplied → straight alpha
+        self.assertEqual(pointer.read_xcursor(pointer.find_cursor("MyTheme", ("left_ptr",)), 40)["w"], 6)  # nearest size
+        self.assertIsNotNone(pointer.find_cursor("MyTheme", pointer.CURSOR_NAMES["pointer"]))  # from Base
+        self.assertIsNone(pointer.find_cursor("MyTheme", pointer.CURSOR_NAMES["text"]))
+        script = pointer.cursor_js()
+        self.assertIn('"arrow"', script)
+        self.assertIn('"pointer"', script)
+        self.assertNotIn("__SHAPES__", script)
+
+    def test_override_and_fallback_arrow(self):
+        with mock.patch.dict(os.environ, {"ASRAR_BROWSER_CURSOR_THEME": "Missing", "ASRAR_BROWSER_CURSOR_SIZE": "32"}):
+            self.assertEqual(pointer.cursor_theme(), ("Missing", 32))
+            self.assertIn('"d": ""', pointer.cursor_js())  # no theme found: the plain drawn arrow
+
+
 if __name__ == "__main__":
     unittest.main()
