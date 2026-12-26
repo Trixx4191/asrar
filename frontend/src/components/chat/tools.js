@@ -81,7 +81,11 @@ function humanize(name) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+// Asrār's browser offered to Claude Code arrives as mcp__asrar__browser(_action).
+const ownTool = name => String(name || "").replace(/^mcp__asrar__(browser(?:_action)?)$/, "$1");
+
 export function toolInfo(name) {
+  name = ownTool(name);
   if (TOOLS[name]) return TOOLS[name];
   if (/^mcp_/.test(name || "")) {
     const label = humanize(name.replace(/^mcp_/, ""));
@@ -96,6 +100,7 @@ const ARG_KEYS = ["path", "file_path", "file", "command", "cmd", "query", "patte
 
 export function toolArgument(args, name) {
   if (!args || typeof args !== "object") return "";
+  name = ownTool(name);
   if (["browser", "browser_action", "dev_server"].includes(name)) return browserArgument(name, args);
   for (const key of ARG_KEYS) {
     const value = args[key];
@@ -117,6 +122,7 @@ export function toolArgument(args, name) {
 // A short result to show beside a finished step, when one can be read off.
 export function toolSummary(name, result, success) {
   if (success === false) return "Failed";
+  name = ownTool(name);
   if (typeof result !== "string" || !result) return "";
   if (name === "browser" || name === "browser_action") {
     const errors = result.match(/Console errors so far: (\d+)/);
