@@ -4,6 +4,7 @@ const path = require("path");
 const fs = require("fs");
 const http = require("http");
 const { spawn } = require("child_process");
+const { keepPageAlive } = require("./recovery");
 
 let mainWindow;
 let pythonProcess;
@@ -184,6 +185,7 @@ function createWindow() {
     if (new URL(url).origin !== new URL(desktopURL).origin) event.preventDefault();
   });
   mainWindow.webContents.on("context-menu", (event, params) => showContextMenu(params));
+  keepPageAlive(mainWindow);
   mainWindow.on("close", event => {
     // Hide instead of quitting, so routines keep running; the tray brings it back.
     if (quitting || !tray || !readSettings().keepRunning) return;
