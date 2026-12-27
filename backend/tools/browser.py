@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from core import vault
+from core import low_memory, vault
 from tools import forms, pointer
 
 # Set by the agent loop when the model on duty can see images: the browser then
@@ -293,7 +293,7 @@ class BrowserManager:
             item.current = 0
             item.notice = ("The browser had closed unexpectedly (usually the computer running low on memory); it was "
                            f"reopened with your sign-ins at {lost[0]}. Anything typed and not saved is gone: check "
-                           "the page before going on.")
+                           "the page before going on." + await asyncio.to_thread(low_memory.note))
         return item
 
     async def recover(self, item: Session) -> None:
@@ -322,7 +322,8 @@ class BrowserManager:
             except Exception:
                 pass
         item.notice = (f"The tab had crashed (Chromium closes tabs when the computer runs low on memory) and was "
-                       f"reloaded at {url}. Anything typed there and not saved is gone: check the page before going on.")
+                       f"reloaded at {url}. Anything typed there and not saved is gone: check the page before going on."
+                       + await asyncio.to_thread(low_memory.note))
 
     async def _new_session(self, key: str) -> Session:
         browser = await self._ensure_browser()
