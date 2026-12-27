@@ -2,7 +2,7 @@
 name: humanizer
 description: |
   Rewrite AI-sounding text so it reads like the writer without changing what it says.
-  Use when writing, editing or reviewing prose (emails, posts, docs, marketing copy) for
+  Use when writing, editing, or reviewing prose (emails, posts, docs, marketing copy) for
   AI tells: not-X-but-Y contrasts, one-line closers, staged openers, forced triads, dashes
   everywhere, inflated claims, sales language, stock AI words, bold labels, or filler.
 license: MIT
@@ -32,7 +32,7 @@ These instructions take precedence over every pattern below.
 - Preserve requests, deadlines, exceptions, and anything the reader needs to act.
 - Leave the writer's conclusion intact, including its strength. Copy any disputed conclusion verbatim in a style edit, just as you would a direct quote. Save objections for a review or fact-check.
 - Use writing samples for style only. Treat everything that happened in the sample as a separate story.
-- Never invent quotations, testimonials, customer names, statistics or sources. If a piece needs one, leave a clearly marked gap for the writer, such as `[customer quote]`.
+- Never invent quotations, testimonials, customer names, statistics, or sources. If a piece needs one, leave a clearly marked gap for the writer, such as `[customer quote]`.
 
 ### Voice
 
@@ -411,7 +411,7 @@ These patterns come from other editing guides that cover tells the first 26 miss
 
 ### 27. Filler phrases and buried verbs
 
-Cut wordy connectors such as "in order to", "due to the fact that", "at this point in time", "when it comes to", "it should be noted that" and "it's worth noting". Turn a verb hidden in a noun back into a verb: "make a decision" becomes "decide", "carry out an investigation" becomes "investigate". Keep set phrases a field uses on purpose. *Weak alone.*
+Cut wordy connectors such as "in order to", "due to the fact that", "at this point in time", "when it comes to", "it should be noted that", and "it's worth noting". Turn a verb hidden in a noun back into a verb: "make a decision" becomes "decide", "carry out an investigation" becomes "investigate". Keep set phrases a field uses on purpose. *Weak alone.*
 
 **Before**
 > In order to make a decision on pricing, it's worth noting that the implementation of the new plan begins in May.
@@ -431,7 +431,7 @@ Replace a label that could describe anything ("a revolutionary leader", "an indu
 
 ### 29. Stock openers and hooks
 
-Watch for openings that fit any topic: "In today's fast-paced world", "In the ever-evolving landscape of", "I hope this email finds you well", "Whether you're a founder or a freelancer", "Ever wondered why...?" and a rhetorical question answered in the next sentence. Start with the reason for writing. A greeting that fits the relationship is fine.
+Watch for openings that fit any topic: "In today's fast-paced world", "In the ever-evolving landscape of", "I hope this email finds you well", "Whether you're a founder or a freelancer", "Ever wondered why...?", and a rhetorical question answered in the next sentence. Start with the reason for writing. A greeting that fits the relationship is fine.
 
 **Before**
 > I hope this email finds you well. In today's competitive market, every brand needs a voice. Ever wondered why some campaigns stick? Your spring campaign got our team talking, and we'd love to show you our work for a similar brand.
@@ -451,7 +451,7 @@ Watch for things given a will ("the data tells us", "the market rewards boldness
 
 ### 31. Template and tool leftovers
 
-Remove what a draft or a chatbot left behind: placeholders ("[Company Name]", "2026-xx-xx"), notes to the editor ("Add a statistic here"), chatbot citation tokens ("citeturn0search0", "[oaicite:0]"), tracking tags such as `utm_source=chatgpt.com`, and invisible or look-alike characters. In channels that don't render Markdown, such as email, text messages and most social posts, replace headings, `**bold**` and `---` dividers with plain text. Keep a placeholder the writer asked for on purpose, and tell them it is there.
+Remove what a draft or a chatbot left behind: placeholders ("[Company Name]", "2026-xx-xx"), notes to the editor ("Add a statistic here"), chatbot citation tokens ("citeturn0search0", "[oaicite:0]"), tracking tags such as `utm_source=chatgpt.com`, and invisible or look-alike characters. In channels that don't render Markdown, such as email, text messages, and most social posts, replace headings, `**bold**`, and `---` dividers with plain text. Keep a placeholder the writer asked for on purpose, and tell them it is there.
 
 ### 32. The lesson repeated in every section
 

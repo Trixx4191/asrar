@@ -30,4 +30,4 @@ The new patterns' wording and examples are Asrār's own. Only ideas and short wa
 
 ## Updating
 
-To take a newer upstream release, compare its `SKILL.md` with the commit above. Apply its changes here and keep section G and the extra "What to protect" line. If upstream adds a pattern, renumber section G so the numbers run without gaps.
+To take a newer upstream release, compare its `SKILL.md` with the commit above. Apply its changes here and keep section G and the extra "What to protect" line. Upstream uses serial commas ("A, B, and C") from 5.0.2 on, so Asrār's additions do too. If upstream adds a pattern, renumber section G so the numbers run without gaps.
