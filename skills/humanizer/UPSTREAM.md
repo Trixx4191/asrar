@@ -1,8 +1,8 @@
 # Where this skill comes from
 
-`SKILL.md` is Humanizer by Siqi Chen ([blader/humanizer](https://github.com/blader/humanizer)), version 5.0.0, commit `a7d8ee075f06e624024beac0d4485b179a5e16ab` (13 December 2026). It is used under the MIT License; see `LICENSE` in this folder. Humanizer itself draws on Wikipedia's [Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing), written by WikiProject AI Cleanup.
+`SKILL.md` is Humanizer by Siqi Chen ([blader/humanizer](https://github.com/blader/humanizer)), version 5.0.2, commit `772ddef05eaca885ea74a24eb3ff56c96a200a3b` (19 December 2026). It is used under the MIT License; see `LICENSE` in this folder. Humanizer itself draws on Wikipedia's [Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing), written by WikiProject AI Cleanup.
 
-Asrār added the skill on 16 December 2026. Only `SKILL.md` and `LICENSE` were copied. The plugin manifests, README, images and validation script stayed upstream.
+Asrār added the skill on 16 December 2026 from version 5.0.0 (commit `a7d8ee0`) and updated it to 5.0.2 on 26 December 2026. Only `SKILL.md` and `LICENSE` were copied. The plugin manifests, README, images and validation script stayed upstream.
 
 ## What Asrār changed
 
@@ -10,7 +10,7 @@ Patterns 1 to 26 and the editing instructions are upstream's text, unchanged apa
 
 | Change | Where it came from |
 |---|---|
-| The description names emails, posts, docs and marketing copy, so Asrār's model picks the skill for writing tasks. Version marked `5.0.0-asrar.1`. | Asrār |
+| The description names emails, posts, docs and marketing copy, so Asrār's model picks the skill for writing tasks. Version marked `5.0.2-asrar.1`. | Asrār |
 | "What to protect" forbids invented quotations, testimonials, customer names, statistics and sources. Upstream already lets the skill add facts it knows are true. This rule keeps marketing copy from making up evidence. | [ZaynJarvis/ai-writing-humanizer](https://github.com/ZaynJarvis/ai-writing-humanizer) and [AIScientists-Dev/academic-humanizer](https://github.com/AIScientists-Dev/academic-humanizer) (MIT), both of which forbid invented evidence |
 | §27 Filler phrases and buried verbs | Filler list: [Aboudjem/humanizer-skill](https://github.com/Aboudjem/humanizer-skill) (P18, P22) and [AnkitaSontakke/humanize-writing](https://github.com/AnkitaSontakke/humanize-writing). Nominalisations: ZaynJarvis/ai-writing-humanizer |
 | §28 Generic praise instead of the fact | Wikipedia's Signs of AI writing (generic praise replacing a specific achievement); the "could this describe any product?" test from AnkitaSontakke/humanize-writing; named references from [NulightJens/humanizer-stack](https://github.com/NulightJens/humanizer-stack) (structural-humanizer audit 4) |

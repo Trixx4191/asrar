@@ -72,7 +72,7 @@ class HumanizerSkillTest(unittest.TestCase):
         self.assertIn("Copyright (c) 2025 Siqi Chen", (folder / "LICENSE").read_text(encoding="utf-8"))
         credit = (folder / "UPSTREAM.md").read_text(encoding="utf-8")
         self.assertIn("https://github.com/blader/humanizer", credit)
-        self.assertIn("a7d8ee075f06e624024beac0d4485b179a5e16ab", credit)
+        self.assertIn("772ddef05eaca885ea74a24eb3ff56c96a200a3b", credit)
 
     def test_skill_tool_text_loads_it(self):
         skill, text = skills.skill_tool_text("humanizer")
