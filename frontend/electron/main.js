@@ -185,7 +185,7 @@ function createWindow() {
     if (new URL(url).origin !== new URL(desktopURL).origin) event.preventDefault();
   });
   mainWindow.webContents.on("context-menu", (event, params) => showContextMenu(params));
-  keepPageAlive(mainWindow);
+  keepPageAlive(mainWindow, { onGiveUp: pageKeepsClosing });
   mainWindow.on("close", event => {
     // Hide instead of quitting, so routines keep running; the tray brings it back.
     if (quitting || !tray || !readSettings().keepRunning) return;
@@ -199,6 +199,20 @@ function createWindow() {
   mainWindow.on("closed", () => { mainWindow = null; });
   mainWindow.loadURL(desktopURL);
   if (startHidden && tray) mainWindow.once("ready-to-show", () => mainWindow.hide());
+}
+
+// The window's page was killed several times in a minute: almost always the
+// computer running out of memory. Say so, and let the user reload when ready.
+async function pageKeepsClosing() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: "warning", buttons: ["Reload", "Quit Asrār"], defaultId: 0, cancelId: 0,
+    message: "Asrār's window keeps closing",
+    detail: "Your computer is running out of memory, so the system keeps closing Asrār's window. "
+      + "Your chats are safe. Close some apps (browsers with many tabs use the most), then click Reload.",
+  });
+  if (response === 1) { quitting = true; app.quit(); }
+  else if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
 }
 
 // One Asrār at a time: launching it again shows the running one.
