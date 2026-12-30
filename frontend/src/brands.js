@@ -28,10 +28,10 @@ import togetherSvg from "@lobehub/icons-static-svg/icons/together-color.svg?raw"
 import xaiSvg from "@lobehub/icons-static-svg/icons/xai.svg?raw";
 import zhipuSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg?raw";
 
-// bg: the tile in light mode, like the company's own app icon.
-// fg: the colour of one-colour parts on that tile.
-// mark: their colour on a plain surface (menus, chips, dark tiles); default
-// is the text colour, or white on a dark tile.
+// mark: the colour of one-colour parts on a plain surface (lists, menus,
+// chips); the default is the text colour. Logos show bare, with no tile.
+// bg, fg: the company's own app-icon colours (tile, and one-colour parts on
+// it), kept for reference; nothing draws a tile now.
 const BRANDS = Object.fromEntries(Object.entries({
   openai: { name: "OpenAI", svg: openaiSvg, bg: "#000000", fg: "#ffffff" },
   anthropic: { name: "Anthropic", svg: anthropicSvg, bg: "#F0EEE6", fg: "#191919" },

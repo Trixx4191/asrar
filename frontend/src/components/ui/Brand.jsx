@@ -12,13 +12,13 @@ function a11y(label) {
   return label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" };
 }
 
-// An app-icon tile: the company's own colours in light mode, and in dark mode a
-// dark tile with the coloured logo, like iOS dark app icons.
+// A company logo at tile size for list rows and page heads: the bare logo in the
+// company's colour, with no tile behind it.
 export function BrandTile({ brand, className = "", label }) {
   const html = useLogo(brand);
   return (
     <span className={`tile brand-tile ${className}`.trim()} data-brand={brand.id} {...a11y(label)}
-      style={{ "--brand-bg": brand.bg, "--brand-fg": brand.fg, "--brand-mark": brand.mark }}
+      style={{ "--brand-mark": brand.mark }}
       dangerouslySetInnerHTML={{ __html: html }} />
   );
 }
