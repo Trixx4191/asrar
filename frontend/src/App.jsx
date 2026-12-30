@@ -11,6 +11,7 @@ import { readWallpapers, importWallpaper, deleteWallpaper } from "./wallpaperSto
 import { BUILTIN_WALLPAPERS, DEFAULT_APPEARANCE, loadAppearance } from "./appearance";
 import { animate, viewTransition } from "./motion";
 import { runtimeLabel } from "./catalog";
+import { hideSplash } from "./splash";
 
 export default function App() {
   return (
@@ -119,6 +120,9 @@ function Workspace() {
     } catch (e) { setBackendOk(false); setError(e.message); }
   }, [refreshModels, refreshAccounts, fetchConversations]);
   useEffect(() => { load(); }, [load]);
+  // The opening screen stays until the backend's preferences (and so the theme)
+  // are in, or the backend is known to be down, so nothing changes under it.
+  useEffect(() => { if (preferences || backendOk === false) hideSplash(); }, [preferences, backendOk]);
 
   // Routine runs work in their own chats in the background: show them in the
   // sidebar, let an open chat follow along, and alert when one finishes or waits.

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-accent="rose" data-bg="plain" data-motion="auto">
+<html lang="en" class="splashing" data-theme="dark" data-accent="rose" data-bg="plain" data-motion="auto">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -31,8 +31,51 @@
         } catch (error) { /* keep the defaults */ }
       })();
     </script>
+    <style>
+      /* The opening screen. It is plain HTML and CSS so it paints with the
+         page, before any script loads; src/splash.js fades it into the app:
+         the logo grows and fades while the window comes forward. */
+      #splash {
+        position: fixed; inset: 0; z-index: 2147483000;
+        display: grid; place-items: center;
+        background: #1b1b1b; overflow: hidden;
+      }
+      /* Film grain: grey noise blended over the near-black, nudged a few
+         times a second so it reads as grain rather than a pattern. */
+      #splash::before {
+        content: ""; position: absolute; inset: -64px;
+        background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='.4 .4 .4 0 -.15 .4 .4 .4 0 -.15 .4 .4 .4 0 -.15 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E") 0 0 / 180px 180px;
+        mix-blend-mode: overlay;
+        animation: splash-grain .9s steps(1) infinite;
+      }
+      #splash img {
+        position: relative; width: clamp(92px, 6.25vw, 132px); height: auto;
+        -webkit-user-drag: none; user-select: none;
+      }
+      @keyframes splash-grain {
+        0% { transform: translate(0, 0); }
+        25% { transform: translate(-23px, 17px); }
+        50% { transform: translate(19px, -29px); }
+        75% { transform: translate(-11px, -13px); }
+      }
+      #splash.out { opacity: 0; pointer-events: none; transition: opacity .55s cubic-bezier(.4, 0, .2, 1) .12s; }
+      #splash.out img {
+        opacity: 0; transform: scale(1.22);
+        transition: opacity .4s cubic-bezier(.4, 0, 1, 1), transform .6s cubic-bezier(.3, 0, .2, 1);
+      }
+      html.splashing #root { scale: .965; }
+      html.splash-out #root { scale: 1; transition: scale .75s cubic-bezier(.2, .8, .2, 1); }
+      /* Reduced motion: no grain movement and no scaling; the screen just ends. */
+      html[data-motion="reduce"] #splash::before { animation: none; }
+      html[data-motion="reduce"] #splash.out img, html[data-motion="reduce"].splashing #root { transform: none; scale: none; }
+      @media (prefers-reduced-motion: reduce) {
+        #splash::before { animation: none; }
+        #splash.out img, html.splashing #root { transform: none; scale: none; }
+      }
+    </style>
   </head>
   <body>
+    <div id="splash" aria-hidden="true"><img src="/src/assets/asrar-logo.png" alt="" draggable="false" /></div>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
