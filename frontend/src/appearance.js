@@ -40,7 +40,7 @@ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export function normalizeAppearance(saved) {
   const result = { ...DEFAULT_APPEARANCE };
   if (!saved || typeof saved !== "object") return result;
-  if (["light", "dark", "carbon", "system"].includes(saved.mode)) result.mode = saved.mode;
+  if (["light", "dark", "carbon", "grain", "system"].includes(saved.mode)) result.mode = saved.mode;
   const accent = saved.accent ?? OLD_THEMES[saved.chatTheme];
   if (ACCENTS.some(item => item.id === accent)) result.accent = accent;
   if (["plain", "wallpaper"].includes(saved.background)) result.background = saved.background;

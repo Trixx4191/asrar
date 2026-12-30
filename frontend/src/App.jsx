@@ -211,18 +211,20 @@ function Workspace() {
     return () => media.removeEventListener("change", update);
   }, []);
   const themeChoice = appearance.mode || preferences?.theme || "dark";
-  // Carbon is a dark look with matte black surfaces and a carbon-fibre weave.
-  const resolvedTheme = themeChoice === "system" ? (systemLight ? "light" : "dark") : themeChoice === "carbon" ? "dark" : themeChoice;
+  // Carbon and Grain are dark looks with surfaces of their own: matte black with
+  // a carbon-fibre weave, or the opening screen's near-black with film grain.
+  const surfaceLook = themeChoice === "carbon" || themeChoice === "grain";
+  const resolvedTheme = themeChoice === "system" ? (systemLight ? "light" : "dark") : surfaceLook ? "dark" : themeChoice;
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = resolvedTheme;
-    root.dataset.surface = themeChoice === "carbon" ? "carbon" : "plain";
+    root.dataset.surface = surfaceLook ? themeChoice : "plain";
     root.dataset.accent = appearance.accent;
     root.dataset.bg = appearance.background;
     root.dataset.motion = appearance.motion;
     root.style.setProperty("--text-size", `${appearance.textSize}px`);
     root.style.setProperty("--wall-dim", String(appearance.dim / 100));
-  }, [resolvedTheme, themeChoice, appearance]);
+  }, [resolvedTheme, themeChoice, surfaceLook, appearance]);
   const changeAppearance = useCallback((changes, { transition = false } = {}) => {
     const apply = () => setAppearance(old => ({ ...old, ...changes }));
     if (transition) viewTransition(apply); else apply();
