@@ -2,6 +2,7 @@ import { Button, Tile } from "../ui/Controls";
 import { runtimeLabel } from "../../catalog";
 import { runtimeBrand } from "../../brands";
 import { BrandTile } from "../ui/Brand";
+import logo from "../../assets/asrar-logo.png";
 
 const SUGGESTIONS = [
   { icon: "search", title: "Explore this project", sub: "Map the code and how it fits together", prompt: "Explore this project and explain how it fits together." },
@@ -13,7 +14,7 @@ const SUGGESTIONS = [
 export default function EmptyState({ onPick, onboarding }) {
   return (
     <div className="empty">
-      <i className="big-mark" aria-hidden="true" />
+      <img className="big-mark" src={logo} alt="" draggable="false" />
       <div className="bismillah" lang="ar" dir="rtl">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
       <h1>How can I help?</h1>
       {onboarding && (

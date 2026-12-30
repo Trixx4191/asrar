@@ -210,11 +210,8 @@ button.step:hover { background: var(--fill-4); }
   padding: 24px 24px calc(var(--composer-h) + 20px);
   animation: rise var(--dur-smooth) var(--spring-smooth) backwards;
 }
-.empty .big-mark {
-  display: block; width: 64px; height: 100px; background: var(--tint);
-  -webkit-mask: url("../assets/nalayn.png") center / 128px auto no-repeat;
-  mask: url("../assets/nalayn.png") center / 128px auto no-repeat;
-}
+/* Asrār's logo (assets/asrar-logo.png): its own colours in every theme. */
+.empty .big-mark { display: block; width: 88px; height: auto; -webkit-user-drag: none; }
 .empty .bismillah { font-family: var(--font-arabic); font-size: 24px; color: var(--label-2); margin: 14px 0 4px; line-height: 1.6; }
 .empty h1 { font-size: 28px; font-weight: 650; letter-spacing: -.022em; margin: 0 0 24px; }
 .suggest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: min(560px, 100%); }
