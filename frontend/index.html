@@ -22,6 +22,7 @@
             : (saved.mode === "light" || saved.mode === "dark" ? saved.mode : "dark");
           var accent = saved.accent || old[saved.chatTheme];
           root.dataset.theme = mode;
+          if (saved.mode === "carbon" || saved.mode === "grain") root.dataset.surface = saved.mode;
           if (accents.indexOf(accent) >= 0) root.dataset.accent = accent;
           if (saved.background === "wallpaper") root.dataset.bg = "wallpaper";
           if (saved.motion === "reduce") root.dataset.motion = "reduce";
