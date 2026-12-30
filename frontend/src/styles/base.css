@@ -41,8 +41,10 @@ kbd {
   letter-spacing: .02em;
 }
 
-/* Framework7 Icons are a ligature font: <i class="f7-icons">gear_alt</i>. */
-.f7-icons.icon { font-size: 18px; line-height: 1; flex: none; user-select: none; }
+/* Phosphor icons are inline SVGs sized by font-size, like the glyphs they
+   replace: <Icon name="gear_alt" /> (see components/Icon.jsx). */
+svg.icon { width: 1em; height: 1em; font-size: 18px; flex: none; display: inline-block; vertical-align: -.125em; user-select: none; }
+svg.icon-mirrored { scale: -1 1; }
 .spacer { flex: 1; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
