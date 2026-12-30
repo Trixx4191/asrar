@@ -143,20 +143,21 @@ html[data-bg="wallpaper"] .settings-page .group { background: color-mix(in srgb,
 
 /* About */
 .about-head { text-align: center; padding: 6px 0 26px; }
+/* The app icon: Asrār's logo on the opening screen's near-black. */
 .app-icon {
   width: 76px; height: 76px; border-radius: 19px; margin: 0 auto 12px;
   display: grid; place-items: center;
-  background: var(--tint-fill); box-shadow: var(--shadow-2);
+  background: #1b1b1b; box-shadow: var(--shadow-2);
 }
-.app-icon .mark { width: 32px; height: 52px; background: #fff; -webkit-mask-size: 92px auto; mask-size: 92px auto; }
+.app-icon img { width: 50px; height: auto; -webkit-user-drag: none; }
 .about-head h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
 .about-head h2 .ar { font-family: var(--font-arabic); font-weight: 400; color: var(--tint); margin-left: 6px; }
 .about-head p { margin: 4px 0 0; color: var(--label-2); font-size: 13px; }
 
 @container detail (max-width: 600px) {
   .form { padding: 0 16px 60px; }
-  .looks { gap: 18px; }
-  .mini { width: 96px; height: 62px; }
+  .looks { gap: 12px; }
+  .mini { width: 80px; height: 52px; }
 }
 
 /* Commands a plugin will run, listed in its enable confirmation. */

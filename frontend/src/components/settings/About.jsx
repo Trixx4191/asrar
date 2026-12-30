@@ -3,6 +3,7 @@ import { StatusPill } from "../ui/Controls";
 import { SettingsPage } from "./Page";
 import { openExternal } from "../../api";
 import { version } from "../../../package.json";
+import logo from "../../assets/asrar-logo.png";
 
 const IS_MAC = /mac/i.test(navigator.platform || "") || window.asrar?.platform === "darwin";
 const MOD = IS_MAC ? "⌘" : "Ctrl";
@@ -28,7 +29,7 @@ export default function About({ backendOk }) {
   return (
     <SettingsPage title="About Asrār">
       <div className="about-head">
-        <div className="app-icon"><i className="mark" /></div>
+        <div className="app-icon"><img src={logo} alt="" draggable="false" /></div>
         <h2>Asrār <span className="ar" lang="ar" dir="rtl">أسرار</span></h2>
         <p>Version {version}</p>
       </div>

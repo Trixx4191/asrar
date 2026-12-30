@@ -77,11 +77,6 @@ html[data-motion] .live-mark .brand-mark, html[data-motion] .live-dot { animatio
 /* The assistant */
 .who-time { margin-left: auto; font-size: 11px; color: var(--label-2); opacity: 0; transition: opacity .2s; font-variant-numeric: tabular-nums; }
 .msg:hover .who-time { opacity: 1; }
-.mark {
-  display: block; width: 14px; height: 22px; background: var(--tint);
-  -webkit-mask: url("../assets/nalayn.png") center / 40px auto no-repeat;
-  mask: url("../assets/nalayn.png") center / 40px auto no-repeat;
-}
 .mode-chip {
   display: inline-flex; align-items: center; gap: 6px;
   margin: 0 0 10px; padding: 4px 10px 4px 8px; border-radius: 12px;
