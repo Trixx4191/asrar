@@ -72,13 +72,14 @@
 .select-btn .select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select-btn .select-chev { font-size: 12px; color: var(--label-3); }
 
+/* A bare symbol in a fixed box, so rows line up; no frame behind it. */
 .tile {
-  width: 22px; height: 22px; border-radius: 6px; flex: none;
+  width: 22px; height: 22px; flex: none;
   display: grid; place-items: center;
-  background: var(--fill-3); color: var(--label-2);
+  color: var(--label-2);
 }
-.tile.signal { background: color-mix(in srgb, var(--signal) 15%, transparent); color: var(--signal); }
-.tile .icon { font-size: 12px; }
+.tile.signal { color: var(--signal); }
+.tile .icon { font-size: 15px; }
 .tile .monogram { font-size: 12px; font-weight: 650; color: inherit; line-height: 1; }
 
 /* Company logos (brands.js). Light mode: the company's own app-icon colours.
@@ -235,7 +236,7 @@ html[data-motion] .spinner { animation-duration: .8s !important; animation-itera
 }
 .cell.has-tile { --inset: 54px; }
 .cell .tile { width: 28px; height: 28px; border-radius: 7px; }
-.cell .tile .icon { font-size: 16px; }
+.cell .tile .icon { font-size: 19px; }
 .cell .tile .monogram { font-size: 13px; }
 .cell .txt { flex: 1; min-width: 0; padding: 11px 0; overflow-wrap: anywhere; }
 .cell .txt small { display: block; font-size: 12.5px; color: var(--label-2); margin-top: 2px; line-height: 1.38; }

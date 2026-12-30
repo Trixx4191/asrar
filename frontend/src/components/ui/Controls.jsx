@@ -69,8 +69,9 @@ export function Segmented({ value, onChange, options, label, className = "", dis
   );
 }
 
-// A small rounded square holding a symbol or a letter. Tiles are neutral gray;
-// only a warning or error symbol in orange or red keeps a soft tint.
+// A symbol or a letter in a fixed box, so rows line up; there is no frame behind
+// it. Symbols are neutral gray; only a warning or error symbol in orange or red
+// keeps its colour.
 const SIGNAL_COLOR = /--(red|orange)\b/;
 const SIGNAL_ICON = /^(exclamationmark|xmark)/;
 export function Tile({ icon, color = "var(--gray)", className = "", children }) {

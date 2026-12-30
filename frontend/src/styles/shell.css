@@ -136,7 +136,7 @@ html[data-bg="wallpaper"] .settings-layer { background: transparent; }
 .sb-group { margin: 0 2px 14px; border-radius: 11px; overflow: hidden; }
 .sb-group .cell { min-height: 40px; font-size: 13.5px; padding: 0 10px; gap: 10px; --inset: 46px; }
 .sb-group .cell .tile { width: 26px; height: 26px; border-radius: 7px; }
-.sb-group .cell .tile .icon { font-size: 15px; }
+.sb-group .cell .tile .icon { font-size: 18px; }
 .sb-group .cell .txt { padding: 9px 0; }
 .sb-group button.cell:hover:not(.selected) { background: var(--fill-4); }
 .sb-group .cell.selected, .sb-group button.cell.selected:is(:hover, :active) { background: var(--fill-3); color: var(--label); border-radius: 9px; }

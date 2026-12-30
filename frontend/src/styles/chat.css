@@ -355,7 +355,7 @@ html[data-bg="wallpaper"] .plan-card { background: var(--material); backdrop-fil
   animation: rise var(--dur-bouncy) var(--spring-bouncy) backwards;
 }
 .waiting .tile { width: 30px; height: 30px; border-radius: 8px; }
-.waiting .tile .icon { font-size: 16px; }
+.waiting .tile .icon { font-size: 19px; }
 .waiting .txt { flex: 1; min-width: 0; font-size: 13.5px; }
 .waiting .txt b { font-weight: 600; display: block; }
 .waiting .txt small { display: block; color: var(--label-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

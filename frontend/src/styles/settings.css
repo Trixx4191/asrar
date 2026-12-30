@@ -37,8 +37,8 @@ html[data-bg="wallpaper"] .settings-page .group { background: color-mix(in srgb,
 
 /* Detail page header */
 .detail-head { text-align: center; padding: 0 0 24px; margin-top: -6px; }
-.detail-head .tile.big { width: 64px; height: 64px; border-radius: 16px; margin: 0 auto 12px; }
-.detail-head .tile.big .icon { font-size: 32px; }
+.detail-head .tile.big { width: 48px; height: 48px; margin: 0 auto 10px; }
+.detail-head .tile.big .icon { font-size: 40px; }
 .detail-head .tile.big .monogram { font-size: 28px; }
 .detail-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; margin: 0; overflow-wrap: anywhere; }
 .detail-head p { margin: 4px 0 0; color: var(--label-2); font-size: 13px; overflow-wrap: anywhere; }
