@@ -104,7 +104,7 @@ const Composer = forwardRef(function Composer({
         )}
         <button type="button" className={`send ${kind}`} aria-label={kind === "stop" ? "Stop task" : "Send message"}
           title={kind === "stop" ? "Stop" : "Send"} disabled={kind !== "stop" && !canSend} onClick={kind === "stop" ? onStop : onSend}>
-          <Icon key={kind === "stop" ? "stop" : "send"} name={kind === "stop" ? "stop_fill" : "arrow_up"} className="send-glyph" />
+          <Icon key={kind === "stop" ? "stop" : "send"} name={kind === "stop" ? "stop_fill" : "arrow_up"} weight="bold" className="send-glyph" />
         </button>
       </div>
     </div>

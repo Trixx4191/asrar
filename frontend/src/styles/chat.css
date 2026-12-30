@@ -306,7 +306,7 @@ html[data-bg="wallpaper"] .composer { background: var(--material); backdrop-filt
   background: var(--tint-fill); color: #fff;
   transition: transform var(--dur-snappy) var(--spring-snappy), background .2s, color .2s;
 }
-.send .icon { font-size: 15px; font-weight: 700; }
+.send .icon { font-size: 15px; }
 .send:active:not(:disabled) { transform: scale(.88); }
 .send.idle, .send:disabled { background: var(--fill-2); color: var(--label-3); }
 .send.stop { background: var(--label); color: var(--window); }
