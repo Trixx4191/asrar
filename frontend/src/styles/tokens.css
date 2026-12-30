@@ -76,6 +76,23 @@ html {
   --tint-softer: color-mix(in srgb, var(--tint) 8%, transparent);
 }
 
+/* Film grain: the opening screen's noise (index.html has the same one). Blend
+   it over a solid colour with background-blend-mode: overlay. */
+html {
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='.4 .4 .4 0 -.15 .4 .4 .4 0 -.15 .4 .4 .4 0 -.15 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+/* Grain: the opening screen's near-black with its film grain on the window's
+   surfaces (see shell.css); cards, the message box and menus stay solid. */
+html[data-theme="dark"][data-surface="grain"] {
+  --window: #1b1b1b; --sidebar: #181818; --grouped: #161616; --cell: #232323; --cell-hover: #2a2a2a; --sb-cell: #262626;
+  --composer: #242424; --bubble: #2b2b2b; --menu-bg: rgba(36, 36, 36, .94); --sheet-bg: #232323; --seg-thumb: #4a4a4a; --code: #141414;
+  --material: rgba(27, 27, 27, .8); --material-sidebar: rgba(24, 24, 24, .72);
+  --sep: rgba(255, 255, 255, .08); --sep-strong: rgba(255, 255, 255, .13);
+  --fill-1: rgba(255, 255, 255, .16); --fill-2: rgba(255, 255, 255, .12); --fill-3: rgba(255, 255, 255, .08); --fill-4: rgba(255, 255, 255, .05);
+  --shadow-1: 0 1px 3px rgba(0, 0, 0, .55); --shadow-2: 0 10px 30px rgba(0, 0, 0, .6); --shadow-3: 0 30px 80px rgba(0, 0, 0, .7), 0 0 0 .5px rgba(255, 255, 255, .06);
+}
+
 /* Carbon: a dark look with matte black surfaces. The sidebar carries a fine
    carbon-fibre weave (see shell.css); reading surfaces stay plain matte. */
 html[data-theme="dark"][data-surface="carbon"] {
