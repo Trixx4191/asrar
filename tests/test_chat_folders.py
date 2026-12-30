@@ -70,6 +70,17 @@ class ChatFolderTest(unittest.IsolatedAsyncioTestCase):
         detail = (await self.client.get(f"/conversations/{self.conv}")).json()["conversation"]
         self.assertEqual(detail["workspace"], str(self.project))
 
+    async def test_chat_list_names_each_chats_folder(self):
+        memory.set_chat_folder(self.conv, str(self.project))
+        gone = memory.create_conversation("Folder since deleted")
+        memory.set_chat_folder(gone, str(self.root / "gone"))
+        plain = memory.create_conversation("Default folder")
+        listed = {item["id"]: item for item in (await self.client.get("/conversations")).json()["conversations"]}
+        self.assertEqual(listed[self.conv]["workspace"], str(self.project))
+        self.assertIsNone(listed[gone]["workspace"])
+        self.assertIsNone(listed[plain]["workspace"])
+        self.assertNotIn("own", listed[plain])
+
     async def test_move_is_refused_for_missing_folders_unknown_chats_and_running_tasks(self):
         missing = await self.client.put(f"/conversations/{self.conv}/workspace", json={"workspace": str(self.root / "gone")})
         self.assertEqual(missing.status_code, 400)

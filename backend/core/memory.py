@@ -283,14 +283,28 @@ def create_conversation(title: str | None = None) -> str:
 
 
 def list_conversations() -> list[dict]:
+    """Chats, newest first. ``workspace`` is the folder each one works in, as
+    get_chat_folder gives it, or None for the default workspace."""
     with _conn() as c:
         rows = c.execute("""
             SELECT conv.id, conv.title, conv.created_at, conv.updated_at,
-                   (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = conv.id) AS message_count
-            FROM conversations conv
+                   (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = conv.id) AS message_count,
+                   conv.workspace AS own, rs.workspace AS session
+            FROM conversations conv LEFT JOIN runtime_sessions rs ON rs.conversation_id = conv.id
             ORDER BY conv.updated_at DESC
         """).fetchall()
-    return [dict(r) for r in rows]
+    exists: dict[str, bool] = {}
+    result = []
+    for row in rows:
+        item = dict(row)
+        own, session = item.pop("own"), item.pop("session")
+        item["workspace"] = None
+        for folder in (own, session):
+            if folder and exists.setdefault(folder, Path(folder).is_dir()):
+                item["workspace"] = folder
+                break
+        result.append(item)
+    return result
 
 
 def get_conversation(conversation_id: str) -> dict | None:
