@@ -101,7 +101,7 @@ export default function AppearanceSettings({
                 <i className="m-side" /><i className="m-b1" /><i className="m-b2" /><i className="m-b3" />
               </span>
               <span>{item.label}</span>
-              <span className="radio" aria-hidden="true"><Icon name="checkmark" /></span>
+              <span className="radio" aria-hidden="true"><Icon name="checkmark" weight="bold" /></span>
             </button>
           ))}
         </div>
@@ -132,7 +132,7 @@ export default function AppearanceSettings({
                   <button type="button" role="radio" className="wall" aria-checked={wallpaper === item.id} aria-label={item.name} title={item.name}
                     style={{ backgroundImage: `url("${item.image}")` }} onClick={() => onWallpaperChange(item.id)} />
                   {item.custom && <button type="button" className="wall-remove" aria-label={`Remove ${item.name}`} title="Remove" onClick={() => remove(item)}>
-                    <Icon name="xmark" />
+                    <Icon name="xmark" weight="bold" />
                   </button>}
                 </div>
               ))}

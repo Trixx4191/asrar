@@ -81,7 +81,7 @@ html[data-bg="wallpaper"] .settings-page .group { background: color-mix(in srgb,
   display: grid; place-items: center; color: #fff;
   transition: background .2s, border-color .2s;
 }
-.radio .icon { font-size: 11px; font-weight: 800; opacity: 0; transform: scale(.4); transition: opacity .15s, transform var(--dur-bouncy) var(--spring-bouncy); }
+.radio .icon { font-size: 11px; opacity: 0; transform: scale(.4); transition: opacity .15s, transform var(--dur-bouncy) var(--spring-bouncy); }
 .look[aria-checked="true"] .radio { background: var(--tint-fill); border-color: var(--tint-fill); }
 .look[aria-checked="true"] .radio .icon { opacity: 1; transform: none; }
 
@@ -113,7 +113,7 @@ html[data-bg="wallpaper"] .settings-page .group { background: color-mix(in srgb,
   box-shadow: var(--shadow-1);
   opacity: 0; transition: opacity .15s;
 }
-.wall-remove .icon { font-size: 11px; font-weight: 700; }
+.wall-remove .icon { font-size: 11px; }
 .wall-wrap:hover .wall-remove, .wall-remove:focus-visible { opacity: 1; }
 .wall-remove:hover { color: var(--red); }
 
