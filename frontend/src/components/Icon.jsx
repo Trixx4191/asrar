@@ -22,7 +22,7 @@ import {
   ShieldCheckeredIcon, ShieldWarningIcon, SidebarSimpleIcon, SignOutIcon, SlidersHorizontalIcon,
   SparkleIcon, SpeakerHighIcon, SquareIcon, StopCircleIcon, StopIcon, StorefrontIcon, SunIcon,
   TerminalWindowIcon, TimerIcon, TrashIcon, UserCircleCheckIcon, UserCircleDashedIcon, UserCircleIcon,
-  UserCircleMinusIcon, UserCirclePlusIcon, UsersIcon, WarningCircleIcon, WarningIcon, WaveformIcon,
+  UserCircleMinusIcon, UserCirclePlusIcon, UserIcon, UsersIcon, WarningCircleIcon, WarningIcon, WaveformIcon,
   WifiSlashIcon, WrenchIcon, XCircleIcon, XIcon,
 } from "@phosphor-icons/react";
 
@@ -103,6 +103,7 @@ const ICONS = {
   paperclip: PaperclipIcon,
   paperplane: PaperPlaneTiltIcon,
   pencil: PencilSimpleIcon,
+  person: UserIcon,
   person_2: UsersIcon,
   person_crop_circle: UserCircleIcon,
   person_crop_circle_badge_checkmark: UserCircleCheckIcon,
