@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Chat from "./components/chat/Chat";
 import Sidebar from "./components/shell/Sidebar";
 import { ShellContext } from "./components/shell/Toolbar";
-import SettingsView from "./components/settings/SettingsView";
+import SettingsOverlay from "./components/settings/SettingsOverlay";
 import Icon from "./components/Icon";
 import { ToastProvider, useToast } from "./components/ui/Toast";
 import { ConfirmProvider, useConfirm } from "./components/ui/Sheet";
@@ -38,6 +38,7 @@ function Workspace() {
   const chatRef = useMemo(() => ({ get current() { return chatRefs.current[activeKeyRef.current] || null; } }), []);
   const searchRef = useRef(null);
   const settingsLayerRef = useRef(null);
+  const settingsSearchRef = useRef(null);
 
   // Appearance (per device)
   const [appearance, setAppearance] = useState(loadAppearance);
@@ -267,15 +268,20 @@ function Workspace() {
     if (await changeSettings({ runtime: value, ...extra })) setMode("chat");
   }, [changeSettings]);
 
+  // Settings opens over the app: the scrim fades in and the panel rises a
+  // little; closing fades both and returns focus to the message box.
   useEffect(() => { if (mode === "settings") setSettingsMounted(true); }, [mode]);
   useLayoutEffect(() => {
-    const layer = settingsLayerRef.current;
-    if (!layer) return;
-    for (const running of layer.getAnimations()) running.cancel();
+    const overlay = settingsLayerRef.current;
+    if (!overlay) return;
+    const panel = overlay.querySelector(".settings-panel");
+    for (const running of overlay.getAnimations({ subtree: true })) running.cancel();
     if (mode === "settings") {
-      animate(layer, [{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], "smooth");
+      overlay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+      animate(panel, [{ transform: "translateY(10px) scale(.985)" }, { transform: "none" }], "smooth");
+      requestAnimationFrame(() => { if (!overlay.contains(document.activeElement)) panel.focus({ preventScroll: true }); });
     } else {
-      const exit = layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease-in", fill: "forwards" });
+      const exit = overlay.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease-in", fill: "forwards" });
       exit.onfinish = () => setSettingsMounted(false);
       chatRef.current?.focusComposer();
     }
@@ -348,6 +354,7 @@ function Workspace() {
       else if (!event.shiftKey && key === ",") { event.preventDefault(); if (mode === "settings") closeSettings(); else openSettings(); }
       else if (!event.shiftKey && key === "k") {
         event.preventDefault();
+        if (mode === "settings") { settingsSearchRef.current?.focus(); return; }
         setSidebarHidden(false);
         requestAnimationFrame(() => searchRef.current?.focus());
       }
@@ -373,7 +380,7 @@ function Workspace() {
   return (
     <ShellContext.Provider value={shell}>
       <div className="wallpaper" aria-hidden="true" style={{ backgroundImage: `url("${wallImage}")` }} />
-      <div className={`app${sidebarHidden ? " sidebar-hidden" : ""}`}>
+      <div className={`app${sidebarHidden ? " sidebar-hidden" : ""}`} inert={mode === "settings" ? "" : undefined}>
         <Sidebar
           mode={mode} agentName={agentName} conversations={conversations} activeId={activeId} runningIds={runningIds} waitingIds={waitingIds}
           onSelect={selectConversation} onNew={newChat} onDelete={deleteConversation} searchRef={searchRef}
@@ -381,7 +388,7 @@ function Workspace() {
           onOpenSettings={() => openSettings()} onCloseSettings={closeSettings}
           status={status} onStatus={() => (backendOk === false ? load() : openSettings("accounts", runtime === "api" ? null : runtime))} />
         <main className="detail">
-          <div className="layer chat-layer" data-active={mode === "chat"} inert={mode === "chat" ? undefined : ""}>
+          <div className="layer chat-layer">
             {slots.map(slot => (
               <div key={slot.key} className="chat-slot" hidden={slot.key !== activeKey} inert={slot.key === activeKey ? undefined : ""}>
                 <Chat ref={instance => { if (instance) chatRefs.current[slot.key] = instance; else delete chatRefs.current[slot.key]; }}
@@ -399,19 +406,6 @@ function Workspace() {
               </div>
             ))}
           </div>
-          {settingsMounted && (
-            <div className="layer settings-layer" ref={settingsLayerRef} inert={mode === "settings" ? undefined : ""}>
-              <SettingsView
-                section={settings.section} sub={settings.sub} token={settings.token} onNavigate={openSettings}
-                preferences={preferences} savePreferences={savePreferences} runtime={runtime}
-                appearance={appearance} resolvedTheme={resolvedTheme} onAppearanceChange={changeAppearance} onAppearanceReset={resetAppearance}
-                wallpapers={wallpapers} wallpaper={wallpaper} onWallpaperChange={setWallpaper}
-                onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpaperStorageError={wallpaperStorageError}
-                models={models} refreshModels={refreshModels}
-                connections={connections} catalogs={catalogs} refreshAccount={refreshAccount} refreshAccounts={refreshAccounts}
-                onUseRuntime={switchRuntime} backendOk={backendOk} onOpenChat={selectConversation} />
-            </div>
-          )}
           {error && (
             <div className="app-banner" role="alert">
               <Icon name="exclamationmark_triangle_fill" />
@@ -422,6 +416,17 @@ function Workspace() {
           )}
         </main>
       </div>
+      {settingsMounted && (
+        <SettingsOverlay ref={settingsLayerRef} open={mode === "settings"} onClose={closeSettings} searchRef={settingsSearchRef}
+          section={settings.section} sub={settings.sub} token={settings.token} onNavigate={openSettings}
+          preferences={preferences} savePreferences={savePreferences} runtime={runtime}
+          appearance={appearance} resolvedTheme={resolvedTheme} onAppearanceChange={changeAppearance} onAppearanceReset={resetAppearance}
+          wallpapers={wallpapers} wallpaper={wallpaper} onWallpaperChange={setWallpaper}
+          onWallpaperUpload={uploadWallpaper} onWallpaperRemove={removeWallpaper} wallpaperStorageError={wallpaperStorageError}
+          models={models} refreshModels={refreshModels}
+          connections={connections} catalogs={catalogs} refreshAccount={refreshAccount} refreshAccounts={refreshAccounts}
+          onUseRuntime={switchRuntime} backendOk={backendOk} onOpenChat={selectConversation} />
+      )}
     </ShellContext.Provider>
   );
 }

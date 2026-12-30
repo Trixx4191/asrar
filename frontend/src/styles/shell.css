@@ -35,7 +35,7 @@ html[data-surface="carbon"]:not([data-bg="wallpaper"]) .sidebar::before {
   background: linear-gradient(180deg, rgba(7, 7, 8, .2), rgba(7, 7, 8, .5));
 }
 html[data-surface="carbon"] .sidebar > * { position: relative; z-index: 1; }
-html[data-surface="grain"]:not([data-bg="wallpaper"]) :is(body, .sidebar, .detail, .chat-page, .settings-layer, .settings-page, .artifact-panel) {
+html[data-surface="grain"]:not([data-bg="wallpaper"]) :is(body, .sidebar, .detail, .chat-page, .settings-side, .settings-layer, .settings-page, .artifact-panel) {
   background-image: var(--grain); background-size: 180px 180px; background-blend-mode: overlay;
 }
 
@@ -55,12 +55,39 @@ html[data-surface="carbon"] .sidebar .nav-page, html[data-surface="grain"]:not([
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .detail .scroll { padding-top: var(--toolbar-h); }
 
-/* Layers in the detail column: the chat stays mounted under Settings. */
 .layer { position: absolute; inset: 0; }
-.chat-layer[data-active="false"] { visibility: hidden; transition: visibility 0s linear .25s; }
-.settings-layer { z-index: 2; background: var(--grouped); }
-html[data-bg="wallpaper"] .settings-layer { background: transparent; }
 .settings-stack, .sub-stack { position: absolute; inset: 0; }
+
+/* Settings: a window over the app, with its sections on the left. */
+.settings-overlay {
+  position: fixed; inset: 0; z-index: 40;
+  display: grid; place-items: center; padding: 36px;
+  -webkit-app-region: no-drag;
+}
+.settings-scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .28); }
+html[data-theme="dark"] .settings-scrim { background: rgba(0, 0, 0, .55); }
+.settings-panel {
+  position: relative; outline: none;
+  width: min(1040px, 100%); height: min(740px, 100%);
+  display: grid; grid-template-columns: 236px minmax(0, 1fr);
+  border-radius: 16px; overflow: hidden;
+  background: var(--grouped);
+  box-shadow: var(--shadow-3), 0 0 0 .5px var(--sep);
+}
+.settings-side {
+  display: flex; flex-direction: column; min-height: 0;
+  padding-top: 18px;
+  background: var(--sidebar); border-right: .5px solid var(--sep);
+}
+.settings-layer { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--grouped); container: detail / inline-size; }
+.settings-layer .scroll { padding-top: var(--toolbar-h); }
+.settings-overlay .toolbar { -webkit-app-region: no-drag; }
+html[data-bg="wallpaper"] .settings-panel { background: color-mix(in srgb, var(--window) 80%, transparent); backdrop-filter: blur(44px) saturate(1.5); }
+html[data-bg="wallpaper"] :is(.settings-side, .settings-layer) { background: transparent; }
+@media (max-width: 760px) {
+  .settings-overlay { padding: 12px; }
+  .settings-panel { grid-template-columns: 188px minmax(0, 1fr); }
+}
 
 /* Sidebar contents */
 .sb-top {
