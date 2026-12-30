@@ -46,13 +46,14 @@
 .link-btn:disabled { opacity: .45; }
 .link-btn .icon { font-size: 14px; }
 
+/* Toolbar pickers (model, permissions): plain until hovered or open. */
 .capsule {
-  height: 30px; padding: 0 10px 0 9px; border-radius: 15px; max-width: 260px;
+  height: 30px; padding: 0 10px 0 9px; border-radius: 8px; max-width: 260px;
   display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500;
-  background: var(--fill-3); white-space: nowrap;
+  background: transparent; white-space: nowrap;
   transition: background .15s, transform var(--dur-snappy) var(--spring-snappy);
 }
-.capsule:hover:not(:disabled) { background: var(--fill-2); }
+.capsule:hover:not(:disabled), .capsule[aria-expanded="true"] { background: var(--fill-3); }
 .capsule:active:not(:disabled) { transform: scale(.96); }
 .capsule:disabled { opacity: .5; }
 .capsule > .icon:first-child { font-size: 15px; color: var(--label-2); }
