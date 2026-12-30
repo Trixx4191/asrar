@@ -424,7 +424,9 @@ class AgentLoopTest(PluginTestCase):
     def test_plugin_agent_limits(self):
         import core.agent as agent
         self.install_demo()
-        spec = agent._resolve_plugin_agent("reviewer")
+        # A bare name means Asrār's built-in agent; the plugin's is reached by its full name.
+        self.assertEqual(agent._resolve_plugin_agent("reviewer")["source"], "built-in")
+        spec = agent._resolve_plugin_agent("demo:reviewer")
         self.assertEqual(spec["name"], "demo:reviewer")
         allowed, writes = agent._agent_tool_limits(spec)
         self.assertFalse(writes)

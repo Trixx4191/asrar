@@ -52,6 +52,7 @@ from core.execution_policy import EFFICIENCY_INSTRUCTIONS
 from core.progress import ToolProgressGuard, STALLED_TOOL_RESPONSE
 from core import workspace, permissions, sandbox, checkpoints, approvals, steering, instructions
 from core import plugins as plugin_store, plugin_hooks
+from core import agent_defs, subagents
 from providers import get_provider
 from providers.configuration import setting
 from providers.base import Message, ProviderResponse
@@ -1039,17 +1040,19 @@ TOOL_SCHEMAS.extend([
     {"type": "function", "function": {
         "name": "spawn_agent",
         "description": (
-            "Delegate a self-contained task to a subagent with its own fresh context, and get back its final "
-            "report. Use for broad codebase searches, investigating several areas at once (call it several "
-            "times in one turn; explore subagents run in parallel), or a well-scoped piece of work. The "
-            "subagent sees none of this conversation, so give it every detail it needs and say what to "
-            "report. mode=explore (default) is read-only; mode=worker may also edit files and run commands."
+            "Delegate a self-contained task to a named agent with its own fresh context (a writer, coder, "
+            "researcher, reviewer, explore, general, or one the user defined; see the agent list in the "
+            "system prompt), and get back its final report. The user watches it work live and can steer "
+            "or stop it. Use it for broad searches, investigating several areas at once (call it several "
+            "times in one turn; read-only agents run in parallel), or a well-scoped piece of work that "
+            "suits a specialist. The agent sees none of this conversation, so give it every detail it "
+            "needs and say what to report."
         ),
         "parameters": {"type": "object", "properties": {
             "task": {"type": "string", "description": "Complete instructions for the subagent, including what to return"},
             "description": {"type": "string", "description": "3-6 word label shown to the user"},
-            "mode": {"type": "string", "enum": ["explore", "worker"]},
-            "subagent_type": {"type": "string", "description": "Optional plugin agent type (plugin:name) from the list in the system prompt; it supplies the subagent's instructions and tools"},
+            "subagent_type": {"type": "string", "description": "The agent's name from the agent list (default: explore, a read-only searcher; general can use every tool)"},
+            "mode": {"type": "string", "enum": ["explore", "worker"], "description": "Legacy: explore or worker when no subagent_type is given"},
         }, "required": ["task"]}
     }},
 ])
@@ -1941,23 +1944,12 @@ def _candidate_system_prompt(provider_name: str, user_input: str, custom_instruc
 
 
 def _plugin_agent_catalog(max_chars: int = 4000) -> str:
-    """Plugin agent types the model can pass to spawn_agent."""
+    """The agents the model can pass to spawn_agent: built-in, the user's, the project's and plugins'."""
     try:
-        agents = plugin_store.agent_definitions()
+        return agent_defs.catalog(max_chars=max_chars)
     except Exception:
-        logger.warning("plugin agents could not be read", exc_info=True)
+        logger.warning("agents could not be read", exc_info=True)
         return ""
-    if not agents:
-        return ""
-    lines = ["Plugin agent types (spawn_agent subagent_type; give the task in full):"]
-    used = len(lines[0])
-    for name, spec in agents.items():
-        line = f"- {name}: {spec['description'][:240]}"
-        if used + len(line) > max_chars:
-            break
-        lines.append(line)
-        used += len(line) + 1
-    return "\n".join(lines)
 
 
 # Claude Code tool names → the Asrār tools that do the same job.
@@ -1994,11 +1986,36 @@ def _map_claude_tools(names: list[str]) -> set[str]:
 
 
 def _resolve_plugin_agent(name: str) -> dict | None:
-    agents = plugin_store.agent_definitions()
-    if name in agents:
-        return agents[name]
-    matches = [spec for spec in agents.values() if spec["short"] == name]
-    return matches[0] if len(matches) == 1 else None
+    """Any named agent (kept under its old name for callers and tests)."""
+    return agent_defs.resolve(name)
+
+
+_MENTION = re.compile(r"(?:^|\s)@([a-z0-9][a-z0-9_:-]{0,60})\b", re.IGNORECASE)
+
+
+def _mentioned_agent(user_input: str) -> dict | None:
+    """An agent the user called by name, as in "@writer draft the launch email"."""
+    for match in _MENTION.finditer((user_input or "")[:2000]):
+        spec = agent_defs.resolve(match.group(1))
+        if spec is not None:
+            return spec
+    return None
+
+
+def _mentioned_agent_note(user_input: str) -> str:
+    spec = _mentioned_agent(user_input)
+    if spec is None:
+        return ""
+    return (f"The user asked for the {spec['name']} agent (@{spec['name']}). Delegate the work to it with "
+            f"spawn_agent (subagent_type \"{spec['name']}\"), giving it the full request and any context it "
+            "needs from this chat, then pass its result on to the user. Don't do the work yourself.")
+
+
+def _agent_name(args: dict) -> str:
+    kind = str(args.get("subagent_type") or "").strip()
+    if kind in {"", "explore", "worker"}:
+        return "general" if args.get("mode") == "worker" or kind == "worker" else "explore"
+    return kind
 
 
 def _agent_tool_limits(spec: dict) -> tuple[set[str] | None, bool]:
@@ -2008,23 +2025,25 @@ def _agent_tool_limits(spec: dict) -> tuple[set[str] | None, bool]:
         allowed |= {"use_skill", "list_skills"}
     denied = _map_claude_tools(spec["disallowed_tools"]) - {"discover_tools"}
     usable = (allowed if allowed is not None else _native_tool_names()) - denied
-    writes = any(permissions.tool_class(name) != permissions.READ for name in usable)
+    # send_file only offers a file to the user; it changes nothing in the workspace.
+    writes = any(permissions.tool_class(name) != permissions.READ for name in usable - {"send_file"})
     if allowed is None and denied:
         allowed = usable | {"discover_tools"}
     return allowed, writes
 
 
 def _subagent_writes(args: dict) -> bool:
+    """Whether a spawn_agent call may change things in the shared workspace
+    (decides whether it can run in parallel with other calls)."""
     if not isinstance(args, dict):
         return False
-    kind = args.get("subagent_type")
-    if kind and kind not in {"explore", "worker"}:
-        try:
-            spec = _resolve_plugin_agent(str(kind))
-        except Exception:
-            spec = None
-        return bool(spec and _agent_tool_limits(spec)[1])
-    return args.get("mode") == "worker" or kind == "worker"
+    try:
+        spec = _resolve_plugin_agent(_agent_name(args))
+    except Exception:
+        spec = None
+    if spec is None:
+        return args.get("mode") == "worker"
+    return bool(_agent_tool_limits(spec)[1]) and spec.get("isolation") != "worktree"
 
 
 def _hook_tool(name: str, args: dict) -> tuple[str, dict, set[str]]:
@@ -2299,6 +2318,9 @@ class TaskOptions:
     agent_type: str | None = None          # plugin agent name for subagents
     agent_prompt: str | None = None        # plugin agent instructions
     allowed_tools: set | None = None       # plugin agent tool limit (None: all)
+    agent_run: str | None = None           # live subagent run id (steering, budgets)
+    approval_conversation: str | None = None  # where a subagent's approvals are asked
+    max_rounds: int | None = None          # per-agent round budget
     voice: bool = False                    # spoken turn: short, speakable replies
 
 
@@ -2539,6 +2561,64 @@ def _decision_text(decision: str) -> str:
     return {"allow": "allowed", "allow_chat": "allowed for this chat", "deny": "denied"}.get(decision, decision)
 
 
+def _subagent_model(spec: dict, parent_key: str | None) -> str | None:
+    """The model a named agent runs on. Plugin agents keep the parent's model,
+    so a plugin never moves the user to another (paid) provider; agents the
+    user defined may name one: a model key, auto (routed for the task), or a
+    Claude Code alias (haiku/sonnet/opus) matched against enabled models."""
+    wanted = str(spec.get("model") or "inherit").strip()
+    if spec.get("plugin") or wanted.lower() in {"", "inherit", "default"}:
+        return parent_key
+    if wanted.lower() == "auto":
+        return None
+    models = load_registry().get("models", {})
+
+    def usable(key: str) -> bool:
+        model = models.get(key) or {}
+        status = (model.get("validation") or {}).get("status")
+        return bool(model) and model.get("enabled", True) and status not in _UNUSABLE_STATUSES
+
+    if wanted in models:
+        return wanted if usable(wanted) else parent_key
+    family = wanted.lower()
+    if family in {"haiku", "sonnet", "opus", "fable"}:
+        for key, model in models.items():
+            if family in str(model.get("id", "")).lower() and usable(key):
+                return key
+    return parent_key
+
+
+def _subagent_report(run, result: dict | None, status: str) -> str:
+    calls = (result or {}).get("tool_calls") or []
+    tools_used = [call.get("tool") for call in calls if call.get("tool")]
+    if not tools_used:
+        tools_used = [event["tool_start"] for event in run.events if event.get("tool_start")]
+    summary = f"{len(tools_used)} tool call{'s' if len(tools_used) != 1 else ''}"
+    if tools_used:
+        summary += ": " + ", ".join(dict.fromkeys(tools_used))
+    words = {"done": "finished", "failed": "failed", "stopped": "was stopped"}.get(status, status)
+    head = f"[agent run {run.id}] {run.label} ({run.agent}) {words} after {summary}."
+    if run.stop_reason:
+        head += f" {run.stop_reason}"
+    body = (result or {}).get("response") or ""
+    if status != "done":
+        partial = run.text or next((event["text"] for event in reversed(run.events) if event.get("text")), "")
+        body = body or (f"Partial output before it stopped:\n{partial[-6000:]}" if partial else
+                        "It produced no report.")
+        if run.error:
+            body += f"\n\nError: {run.error}"
+    iso = run.isolation or {}
+    if iso.get("state") == "review":
+        body += (f"\n\nIts changes ({iso.get('stat')}) are on branch {iso.get('branch')} in an isolated git "
+                 "worktree, not in the workspace yet. The user reviews them and applies or discards them "
+                 "from the agent's card; don't redo the work.")
+    elif iso.get("state") == "empty":
+        body += "\n\nIt worked in an isolated worktree and changed no files."
+    elif iso.get("state") == "unavailable":
+        body += f"\n\n(It ran in the workspace itself: {iso.get('error')})"
+    return f"{head}\n\n{body}".strip()
+
+
 async def _run_subagent(args: dict, conversation_id: str | None) -> str:
     parent = runtime_mgr.current()
     if parent is None:
@@ -2548,48 +2628,112 @@ async def _run_subagent(args: dict, conversation_id: str | None) -> str:
     task = str(args.get("task") or "").strip()
     if not task:
         return "Error: spawn_agent needs a task."
-    kind = str(args.get("subagent_type") or "").strip()
-    spec = None
-    if kind and kind not in {"explore", "worker"}:
-        spec = _resolve_plugin_agent(kind)
-        if spec is None:
-            available = ", ".join(plugin_store.agent_definitions()) or "none"
-            return f"Error: unknown subagent_type {kind!r}. Plugin agent types: {available}."
-    if spec is not None:
-        allowed, writes = _agent_tool_limits(spec)
-        mode = "worker" if writes else "explore"
+    name = _agent_name(args)
+    spec = _resolve_plugin_agent(name)
+    if spec is None:
+        available = ", ".join(agent_defs.all_agents()) or "none"
+        return f"Error: unknown agent {name!r}. Agents: {available}."
+    allowed, writes = _agent_tool_limits(spec)
+    watched = subagents.SINK.get() is not None and bool(conversation_id)
+    parent_mode = parent.permission_mode or "full-access"
+    if not writes or parent_mode == "read-only" or (parent_mode == "ask" and not watched):
+        sub_mode = "read-only"     # nobody could approve its changes
     else:
-        allowed = None
-        mode = "worker" if args.get("mode") == "worker" or kind == "worker" else "explore"
-    sub_mode = "read-only" if mode == "explore" or parent.permission_mode in {"read-only", "ask"} else parent.permission_mode
-    # Plugin agents may name a model ("sonnet", "opus" …); Asrār keeps the
-    # parent's model so a plugin never switches the user to a different (paid) provider.
-    model_key = getattr(parent, "model_key", None)
+        sub_mode = parent_mode
+    prompt = spec.get("prompt") or None
+    if spec.get("plugin"):
+        plugin = plugin_store.plugin_for(spec["plugin"])
+        prompt = plugin_store.substitute(spec["prompt"], plugin) if plugin else spec["prompt"]
+    parent_key = getattr(parent, "model_key", None)
+    model_key = _subagent_model(spec, parent_key)
+    minutes = spec.get("max_minutes") or subagents.DEFAULT_MINUTES
+    label = str(args.get("description") or "").strip()[:80] or spec["name"]
+    run = subagents.new_run(agent=spec["name"], label=label, task=task, conversation_id=conversation_id,
+                            color=spec.get("color") or "gray",
+                            budget={"rounds": spec.get("max_turns"), "minutes": minutes, "mode": sub_mode})
     session_id = getattr(parent, "conversation_id", None) or f"task-{id(parent)}"
-    options = TaskOptions(workspace=str(workspace.current()), permission_mode=sub_mode, subagent=True,
-                          session_id=session_id, agent_type=spec["name"] if spec else mode,
-                          agent_prompt=plugin_store.substitute(spec["prompt"], plugin_store.plugin_for(spec["plugin"]))
-                          if spec and plugin_store.plugin_for(spec["plugin"]) else (spec["prompt"] if spec else None),
-                          allowed_tools=allowed)
+    work_dir = str(workspace.current())
+    if spec.get("isolation") == "worktree" and writes and sub_mode != "read-only":
+        made = await asyncio.to_thread(subagents.make_worktree, run, work_dir)
+        if made:
+            work_dir = made
+    options = TaskOptions(workspace=work_dir, permission_mode=sub_mode, subagent=True,
+                          session_id=session_id, agent_type=spec["name"], agent_prompt=prompt,
+                          allowed_tools=allowed, agent_run=run.id, max_rounds=spec.get("max_turns"),
+                          approval_conversation=conversation_id if watched else None)
     start = await plugin_hooks.run("SubagentStart", {
-        "session_id": session_id, "agent_type": options.agent_type, "agent_id": f"agent-{id(options)}",
+        "session_id": session_id, "agent_type": options.agent_type, "agent_id": f"agent-{run.id}",
     }, match=options.agent_type, session_id=session_id)
     if start.context:
         task = task + "\n\n" + "\n".join(start.context)
-    with runtime_mgr.task_scope(TOOL_SCHEMAS, depth=parent.depth + 1, permission_mode=sub_mode) as child:
-        try:
-            result = await _run_task(task, [], model_key, None, options=options)
-        finally:
-            await child.close()
-            await bash_session.close_sessions(f"task-{id(child)}")
-    parent.absorb(child)
-    tools_used = [call["tool"] for call in result.get("tool_calls", [])]
-    summary = f"{len(tools_used)} tool call{'s' if len(tools_used) != 1 else ''}"
-    if tools_used:
-        summary += ": " + ", ".join(dict.fromkeys(tools_used))
-    status = "incomplete" if result.get("incomplete") else "finished"
-    label = args.get("description") or (spec["name"] if spec else mode)
-    return f"Subagent ({label}) {status} after {summary}.\n\n{result.get('response', '')}"
+    subagents.emit(run)
+
+    async def attempt(key: str | None) -> dict | None:
+        final = None
+        async with aclosing(_agent_events(task, [], key, None, streaming=True, options=options)) as events:
+            async for event in events:
+                if event.get("question_required") or event.get("approval_resolved"):
+                    subagents.emit(run, top_level=event)   # the parent's approval card
+                    if event.get("question_required"):
+                        run.events.append({"waiting": event.get("summary") or event.get("tool") or "approval"})
+                    continue
+                if event.get("done") or event.get("error"):
+                    final = event
+                    continue
+                subagents.record(run, event)
+        return final
+
+    async def body() -> dict | None:
+        async with asyncio.timeout(minutes * 60):
+            final = await attempt(model_key)
+            # Its own fallback: a chosen model that failed before doing anything
+            # hands the task to the parent's model.
+            if (final is None or final.get("error")) and model_key != parent_key \
+                    and not run.text and not any(event.get("tool_start") for event in run.events):
+                subagents.record(run, {"notice": "Its model failed; retrying on the main chat's model."})
+                final = await attempt(parent_key)
+            return final
+
+    status, result = "failed", None
+    async with subagents.semaphore(parent):
+        with runtime_mgr.task_scope(TOOL_SCHEMAS, depth=parent.depth + 1, permission_mode=sub_mode) as child, \
+                workspace.scope(work_dir):
+            run.status = "running"
+            subagents.emit(run)
+            run._task = asyncio.create_task(body())
+            try:
+                final = await run._task
+                if final is None or final.get("error"):
+                    run.error = str((final or {}).get("error") or "No model could run this agent.")[:2000]
+                    status = "failed"
+                else:
+                    result = final
+                    status = "stopped" if final.get("incomplete") and not final.get("response") else "done"
+            except TimeoutError:
+                run.stop_reason = f"It reached its {minutes}-minute budget."
+                status = "stopped"
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if current is not None and current.cancelling():
+                    run._task.cancel()
+                    subagents.finish(run, "stopped")
+                    raise
+                status = "stopped"
+                run.stop_reason = run.stop_reason or "Stopped."
+            except Exception as error:
+                logger.warning("subagent %s failed", run.id, exc_info=True)
+                run.error = str(error)[:2000]
+                status = "failed"
+            finally:
+                await child.close()
+                await bash_session.close_sessions(f"task-{id(child)}")
+                parent.absorb(child)
+                run.usage = child.summary()
+    if run.isolation and run.isolation.get("state") == "working":
+        await asyncio.to_thread(subagents.collect_worktree, run)
+    report = _subagent_report(run, result, status)
+    subagents.finish(run, status, result=(result or {}).get("response") or "")
+    return report
 
 
 async def _agent_events(
@@ -2681,10 +2825,14 @@ async def _agent_events(
         expanded_skills = None
     prompt_extra = "\n\n".join(filter(None, [
         "" if options.subagent else _plugin_agent_catalog(),
+        "" if options.subagent else _mentioned_agent_note(user_input),
         ("Context from hooks:\n" + "\n\n".join(hook_context)) if hook_context else "",
     ]))
 
     _configure_task_tools(state, decision.task_type, decision.selected_model.get("provider", ""))
+    wants_agent = not options.subagent and bool(_mentioned_agent(user_input))
+    if wants_agent and state is not None:
+        state.catalog.enabled.add("spawn_agent")
     system_prompt, requested_skills = _candidate_system_prompt(
         decision.selected_model.get("provider", ""), user_input, custom_instructions,
         expanded_skills, prompt_extra, voice=options.voice,
@@ -2780,7 +2928,12 @@ async def _agent_events(
                 candidate_keys.remove(race_winner_key)
                 candidate_keys.insert(0, race_winner_key)
 
-    steerable = bool(conversation_id) and not options.subagent
+    # Subagents ask in their parent's chat, when someone is watching it.
+    ask_conversation = options.approval_conversation if options.subagent else conversation_id
+    steerable = (bool(conversation_id) and not options.subagent) or bool(options.agent_run)
+
+    def take_steering() -> list[str]:
+        return subagents.take_steering(options.agent_run) if options.agent_run else steering.take(conversation_id)
     checkpoint = None
     checkpoint_taken = False
     compaction_notice_sent = False
@@ -2819,6 +2972,8 @@ async def _agent_events(
             sticky=getattr(decision, "sticky", False),
         ))
         _configure_task_tools(state, decision.task_type, provider_name, reset=True)
+        if wants_agent and state is not None:
+            state.catalog.enabled.add("spawn_agent")
         if options.voice and state is not None:
             # Spoken requests are mostly "look this up" or "go do X on a site".
             # A lean menu with those tools ready saves a discover_tools round trip,
@@ -2892,11 +3047,11 @@ async def _agent_events(
             "workspace": str(workspace.current()),
         }
 
-        max_rounds = _max_tool_rounds()
+        max_rounds = options.max_rounds or _max_tool_rounds()
         stop_hook_active = False
         for iteration in _tool_rounds(max_rounds):
             if steerable and iteration:
-                queued = steering.take(conversation_id)
+                queued = take_steering()
                 if queued:
                     messages.append(steering.as_user_message(queued))
                     yield {"steer": True, "messages": queued}
@@ -3054,7 +3209,7 @@ async def _agent_events(
                         messages.append({"role": "user", "content": VERIFY_NUDGE.format(changed=changed)})
                         continue
                 if steerable and (not max_rounds or iteration < max_rounds - 1):
-                    queued = steering.take(conversation_id)
+                    queued = take_steering()
                     if queued:
                         messages.append({"role": "assistant", "content": text or ""})
                         messages.append(steering.as_user_message(queued))
@@ -3138,8 +3293,8 @@ async def _agent_events(
                             answer = await options.approver(tc["name"], tc["args"], verdict.reason)
                         except Exception:
                             answer = "deny"
-                    elif streaming and conversation_id and not options.subagent:
-                        action_id, future = approvals.request(conversation_id, tc["name"])
+                    elif streaming and ask_conversation:
+                        action_id, future = approvals.request(ask_conversation, tc["name"])
                         yield approvals.question_event(action_id, tc["name"], verdict.reason, detail, mode, once=once)
                         try:
                             answer = await future
@@ -3149,11 +3304,11 @@ async def _agent_events(
                     if conversation_id:
                         memory.log_event(conversation_id, "approval", {"tool": tc["name"], "decision": answer})
                     if answer == "allow_chat" and not once:
-                        permissions.grant_for_chat(conversation_id, tc["name"])
+                        permissions.grant_for_chat(ask_conversation or conversation_id, tc["name"])
                     if answer in {"allow", "allow_chat"}:
                         verdict = permissions.Decision("allow", _decision_text(answer))
                     else:
-                        reason = ("The user denied this action." if streaming and conversation_id
+                        reason = ("The user denied this action." if streaming and ask_conversation
                                   else "It needs the user's approval, which is not available for this task.")
                         verdict = permissions.Decision("deny", f"{reason} Do not retry it unchanged; adjust the plan or explain what is blocked.")
                 verdicts[index] = verdict
@@ -3273,9 +3428,11 @@ async def _agent_events(
                                         network=getattr(preferences, "command_network", True))
                     if verdict.sandbox else None
                 )
+                call_token = subagents.CALL_ID.set(tool_calls[index].get("id"))
                 try:
                     result = await _call_tool(name, args, conversation_id=conversation_id)
                 finally:
+                    subagents.CALL_ID.reset(call_token)
                     _sandbox_var.reset(token)
                 found = get_last_diffs()
                 if found:
@@ -3290,7 +3447,25 @@ async def _agent_events(
             sees_pages = attachments.sees_images(model) and any(tc["name"] in BROWSER_TOOLS for tc in tool_calls)
             vision_token = browser_tool.VISION.set(sees_pages)
             try:
-                tool_results = list(await orchestrator.run_tool_calls(tool_calls, _run_one, parallel_safe=_parallel_safe))
+                if streaming and not options.subagent and any(tc["name"] == "spawn_agent" for tc in tool_calls):
+                    # Subagents report live: run the tools as a task whose context
+                    # carries a queue, and pass its updates on while they work.
+                    sink: asyncio.Queue = asyncio.Queue()
+                    job_context = contextvars.copy_context()
+                    job_context.run(subagents.SINK.set, sink)
+                    tool_job = asyncio.get_running_loop().create_task(
+                        orchestrator.run_tool_calls(tool_calls, _run_one, parallel_safe=_parallel_safe),
+                        context=job_context,
+                    )
+                    try:
+                        async for update in subagents.drain(sink, tool_job):
+                            yield update
+                        tool_results = list(tool_job.result())
+                    finally:
+                        if not tool_job.done():
+                            tool_job.cancel()
+                else:
+                    tool_results = list(await orchestrator.run_tool_calls(tool_calls, _run_one, parallel_safe=_parallel_safe))
             finally:
                 browser_tool.VISION.reset(vision_token)
 
