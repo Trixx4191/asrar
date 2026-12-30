@@ -24,6 +24,8 @@ PERMISSION_MODES = ("read-only", "ask", "workspace-write", "full-access")
 class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
     agent_name: str = Field(default="Asrār", min_length=1, max_length=40)
+    # What the user likes to be called; the empty chat shows it as its heading.
+    user_name: str = Field(default="", max_length=40)
     runtime: Literal["codex", "claude", "kimi", "muse", "api"] = "codex"
     workspace: str = str(ROOT)
     codex_model: str | None = Field(default=None, max_length=160)
@@ -63,6 +65,11 @@ class Preferences(BaseModel):
     voice_endpoint_ms: int = Field(default=900, ge=300, le=3000)  # silence that always ends a turn
     voice_barge_in: bool = True
     voice_autosend: bool = True
+
+    @field_validator("user_name")
+    @classmethod
+    def trimmed_name(cls, value):
+        return " ".join(value.split())
 
     @field_validator("workspace")
     @classmethod

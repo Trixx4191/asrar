@@ -272,6 +272,8 @@ class SubscriptionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 422)
                 response = await client.patch("/connections/preferences", json={"agent_name": "My Asrar"}, headers=headers)
                 self.assertEqual(response.json()["agent_name"], "My Asrar")
+                response = await client.patch("/connections/preferences", json={"user_name": "  Sha  "}, headers=headers)
+                self.assertEqual(response.json()["user_name"], "Sha")
                 response = await client.post("/chat/stream", json={"runtime": "codex", "message": "hi"})
                 self.assertEqual(response.status_code, 403)
 
