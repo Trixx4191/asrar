@@ -35,6 +35,9 @@ html[data-surface="carbon"]:not([data-bg="wallpaper"]) .sidebar::before {
   background: linear-gradient(180deg, rgba(7, 7, 8, .2), rgba(7, 7, 8, .5));
 }
 html[data-surface="carbon"] .sidebar > * { position: relative; z-index: 1; }
+html[data-surface="grain"]:not([data-bg="wallpaper"]) :is(body, .sidebar, .detail, .chat-page, .settings-layer, .settings-page, .artifact-panel) {
+  background-image: var(--grain); background-size: 180px 180px; background-blend-mode: overlay;
+}
 
 .detail { position: relative; min-width: 0; background: var(--window); container: detail / inline-size; overflow: hidden; }
 html[data-bg="wallpaper"] .detail { background: color-mix(in srgb, var(--window) 78%, transparent); backdrop-filter: blur(44px) saturate(1.5); }
@@ -46,7 +49,7 @@ html[data-bg="wallpaper"] .detail { background: color-mix(in srgb, var(--window)
 .sb-stack { flex: 1; min-height: 0; }
 .sidebar .nav-page { background: var(--sidebar); }
 html[data-bg="wallpaper"] .sidebar .nav-page { background: transparent; }
-html[data-surface="carbon"] .sidebar .nav-page { background: transparent; }
+html[data-surface="carbon"] .sidebar .nav-page, html[data-surface="grain"]:not([data-bg="wallpaper"]) .sidebar .nav-page { background: transparent; }
 
 .page { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
