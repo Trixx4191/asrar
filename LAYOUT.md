@@ -146,11 +146,14 @@ asrar/
 │   ├── src/catalog.js               Runtime, reasoning-effort and model-status labels
 │   ├── src/permissions.js           Permission-mode labels, descriptions and icons
 │   ├── src/components/
-│   │   ├── shell/                   Sidebar (date-grouped chats, Settings list) and toolbar
+│   │   ├── shell/                   Sidebar (New chat, Search, chats grouped by folder, the
+│   │   │                            user's row that opens Settings) and toolbar
 │   │   ├── chat/                    SSE chat, plans, tool activity, diffs, approvals, plan mode,
-│   │   │                            steering, checkpoints and undo
-│   │   ├── settings/                General, Appearance, Permissions, Models, Accounts, MCP,
-│   │   │                            Skills, Activity and About pages
+│   │   │                            steering, checkpoints and undo; folder, permission and model
+│   │   │                            pickers under the message box
+│   │   ├── settings/                The Settings overlay (sections list and pages): General,
+│   │   │                            Appearance, Permissions, Models, Accounts, MCP, Skills,
+│   │   │                            Activity and About
 │   │   └── ui/                      Inset lists, menus, sheets, toasts, switches, page stack
 │   └── src/styles/                  tokens.css (colours), base, controls, shell, chat, settings
 ├── tests/                           unittest/pytest coverage for tools and agent behavior
