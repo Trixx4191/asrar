@@ -9,9 +9,9 @@ export function WindowControls() {
   if (!window.asrar) return null;
   return (
     <div className="win-controls" role="group" aria-label="Window">
-      <button type="button" aria-label="Minimize" title="Minimize" onClick={() => window.asrar.minimize()}><Icon name="minus" /></button>
-      <button type="button" aria-label="Maximize" title="Maximize" onClick={() => window.asrar.maximize()}><Icon name="square" /></button>
-      <button type="button" className="close" aria-label="Close" title="Close" onClick={() => window.asrar.close()}><Icon name="xmark" /></button>
+      <button type="button" aria-label="Minimize" title="Minimize" onClick={() => window.asrar.minimize()}><Icon name="minus" weight="bold" /></button>
+      <button type="button" aria-label="Maximize" title="Maximize" onClick={() => window.asrar.maximize()}><Icon name="square" weight="bold" /></button>
+      <button type="button" className="close" aria-label="Close" title="Close" onClick={() => window.asrar.close()}><Icon name="xmark" weight="bold" /></button>
     </div>
   );
 }

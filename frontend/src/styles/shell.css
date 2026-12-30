@@ -217,7 +217,7 @@ html[data-bg="wallpaper"] .settings-layer { background: transparent; }
   display: grid; place-items: center;
   transition: background .15s, color .15s;
 }
-.win-controls .icon { font-size: 10px; font-weight: 700; }
+.win-controls .icon { font-size: 10px; }
 .win-controls button:hover { background: var(--fill-1); color: var(--label); }
 .win-controls .close:hover { background: var(--red); color: #fff; }
 
