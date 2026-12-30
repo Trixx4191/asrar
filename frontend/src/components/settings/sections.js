@@ -1,7 +1,7 @@
 // The Settings sidebar, in display order. Keywords feed the settings search.
 export const SETTINGS_SECTIONS = [
   [
-    { id: "general", label: "General", icon: "gear_alt_fill", color: "var(--gray)", keywords: "workspace folder assistant name instructions activity enter return send" },
+    { id: "general", label: "General", icon: "gear_alt_fill", color: "var(--gray)", keywords: "your name user me workspace folder assistant name instructions activity enter return send" },
     { id: "appearance", label: "Appearance", icon: "paintbrush_fill", color: "var(--blue)", keywords: "theme dark light automatic accent colour color wallpaper background text size motion" },
   ],
   [

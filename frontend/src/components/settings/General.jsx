@@ -21,6 +21,7 @@ export default function General({ preferences, savePreferences, catalogs, connec
   const save = useSave(savePreferences);
   const toast = useToast();
   const [name, setName] = useDraft(preferences?.agent_name);
+  const [userName, setUserName] = useDraft(preferences?.user_name);
   const [workspace, setWorkspace] = useDraft(preferences?.workspace);
   const [instructions, setInstructions] = useDraft(preferences?.instructions);
   const offline = !preferences;
@@ -71,6 +72,11 @@ export default function General({ preferences, savePreferences, catalogs, connec
   return (
     <SettingsPage title="General">
       {offline && <div className="banner warning"><Icon name="wifi_exclamationmark" /><span className="banner-text">Connecting to the local backend… Settings will appear when it responds.</span></div>}
+
+      <Group header="You" footer="Shown at the top of a new chat and on your row in the sidebar. Leave it empty to see “How can I help?” instead.">
+        <FieldCell label="Your name" value={userName} onChange={setUserName} maxLength={40} placeholder="Add your name" disabled={offline}
+          onCommit={() => commit("user_name", userName)} />
+      </Group>
 
       <Group header="Assistant" footer="The name shown in chat and used when Asrār refers to itself.">
         <FieldCell label="Name" value={name} onChange={setName} maxLength={40} disabled={offline}
