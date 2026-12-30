@@ -215,12 +215,12 @@ html[data-bg="wallpaper"] .settings-layer { background: transparent; }
 
 .win-controls { display: flex; gap: 8px; margin-left: 4px; padding-left: 12px; border-left: .5px solid var(--sep); flex: none; }
 .win-controls button {
-  width: 22px; height: 22px; border-radius: 50%;
-  background: var(--fill-3); color: var(--label-2);
+  width: 22px; height: 22px; border-radius: 6px;
+  color: var(--label-2);
   display: grid; place-items: center;
   transition: background .15s, color .15s;
 }
-.win-controls .icon { font-size: 10px; }
+.win-controls .icon { font-size: 12px; }
 .win-controls button:hover { background: var(--fill-1); color: var(--label); }
 .win-controls .close:hover { background: var(--red); color: #fff; }
 
