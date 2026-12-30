@@ -439,8 +439,8 @@ html[data-motion="reduce"] .voice-orb { animation: none !important; }
   animation: rise var(--dur-snappy) var(--spring-snappy) backwards;
 }
 .upload-chip img, .upload-icon { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; flex: none; }
-.upload-icon { display: grid; place-items: center; background: var(--fill-3); color: var(--label-2); }
-.upload-icon .icon { font-size: 16px; }
+.upload-icon { display: grid; place-items: center; color: var(--label-2); }
+.upload-icon .icon { font-size: 22px; }
 .upload-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .upload-name { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .upload-meta { font-size: 11.5px; color: var(--label-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -493,8 +493,8 @@ html[data-motion="reduce"] .voice-orb { animation: none !important; }
 .artifact-card:hover:not(:disabled) { background: var(--fill-3); }
 .artifact-card:active:not(:disabled) { transform: scale(.98); }
 .artifact-card.active { background: var(--fill-3); box-shadow: inset 0 0 0 1px var(--sep-strong); }
-.artifact-icon { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; flex: none; background: var(--fill-3); color: var(--label-2); }
-.artifact-icon .icon { font-size: 19px; }
+.artifact-icon { width: 38px; height: 38px; display: grid; place-items: center; flex: none; color: var(--label-2); }
+.artifact-icon .icon { font-size: 24px; }
 .artifact-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .artifact-text b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .artifact-text small { font-size: 12px; color: var(--label-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -528,8 +528,8 @@ body.resizing iframe { pointer-events: none; }
   height: var(--toolbar-h); padding: 0 10px 0 14px;
   border-bottom: .5px solid var(--sep);
 }
-.panel-kind { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--fill-3); color: var(--label-2); flex: none; }
-.panel-kind .icon { font-size: 15px; }
+.panel-kind { width: 28px; height: 28px; display: grid; place-items: center; color: var(--label-2); flex: none; }
+.panel-kind .icon { font-size: 19px; }
 .panel-title { display: flex; flex-direction: column; min-width: 0; flex: 1; margin-left: 4px; }
 .panel-title b { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel-title small { font-size: 11.5px; color: var(--label-3); }
