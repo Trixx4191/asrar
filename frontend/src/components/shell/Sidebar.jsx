@@ -1,35 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import Icon from "../Icon";
-import NavStack from "../ui/NavStack";
-import { IconButton, Spinner, Tile } from "../ui/Controls";
 import { Menu, MenuItem } from "../ui/Menu";
-import { SETTINGS_SECTIONS } from "../settings/sections";
 
-const DAY = 86400000;
+const folderName = path => path?.split(/[\\/]/).filter(Boolean).pop() || path || "Chats";
 
-function startOfToday() {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-}
-
-function groupLabel(time, today) {
-  if (!Number.isFinite(time)) return "Older";
-  if (time >= today) return "Today";
-  if (time >= today - DAY) return "Yesterday";
-  if (time >= today - 7 * DAY) return "Previous 7 days";
-  if (time >= today - 30 * DAY) return "Previous 30 days";
-  const date = new Date(time);
-  return date.getFullYear() === new Date().getFullYear()
-    ? date.toLocaleDateString([], { month: "long" })
-    : String(date.getFullYear());
-}
-
-function shortTime(time, today) {
-  if (!Number.isFinite(time)) return "";
-  const date = new Date(time);
-  if (time >= today - DAY) return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  if (time >= today - 6 * DAY) return date.toLocaleDateString([], { weekday: "short" });
-  return date.toLocaleDateString([], { month: "short", day: "numeric", ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "2-digit" }) });
+// Folders the user folded away, kept between launches.
+const COLLAPSED_KEY = "asrar_sidebar_collapsed";
+function loadCollapsed() {
+  try { return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY)) || []); } catch { return new Set(); }
 }
 
 // Up and Down move between rows; Home and End jump to the ends.
@@ -44,32 +22,43 @@ function arrowFocus(event, selector) {
 }
 
 function focusFirst(selector) {
-  const target = [...document.querySelectorAll(`.sidebar ${selector}`)].find(item => !item.disabled && !item.closest(".nav-ghost"));
-  target?.focus();
+  [...document.querySelectorAll(`.sidebar ${selector}`)].find(item => !item.disabled)?.focus();
 }
 
-function ChatList({ conversations, activeId, runningIds = new Set(), waitingIds = new Set(), query, onSelect, onDelete }) {
+// Chats grouped under the folder each one works in, the most recently used
+// folder first. A chat with no folder of its own works in the default one.
+function ChatList({ conversations, activeId, runningIds = new Set(), waitingIds = new Set(), query, defaultFolder, onSelect, onDelete }) {
   const listRef = useRef(null);
   const glideRef = useRef(null);
   const placed = useRef(false);
   const [menu, setMenu] = useState(null);
+  const [collapsed, setCollapsed] = useState(loadCollapsed);
 
   const groups = useMemo(() => {
-    const today = startOfToday();
     const needle = query.trim().toLowerCase();
     const sorted = [...conversations]
       .filter(item => !needle || (item.title || "").toLowerCase().includes(needle))
-      .map(item => ({ ...item, time: new Date(item.updated_at || item.created_at).getTime() }))
-      .sort((a, b) => (b.time || 0) - (a.time || 0));
-    const result = [];
+      .map(item => ({ ...item, time: new Date(item.updated_at || item.created_at).getTime() || 0 }))
+      .sort((a, b) => b.time - a.time);
+    const byFolder = new Map();
     for (const item of sorted) {
-      const label = groupLabel(item.time, today);
-      let group = result[result.length - 1];
-      if (!group || group.label !== label) result.push(group = { label, items: [] });
-      group.items.push({ ...item, short: shortTime(item.time, today) });
+      const folder = item.workspace || defaultFolder || "";
+      if (!byFolder.has(folder)) byFolder.set(folder, { folder, label: folderName(folder), items: [] });
+      byFolder.get(folder).items.push(item);
     }
-    return result;
-  }, [conversations, query]);
+    return [...byFolder.values()];
+  }, [conversations, query, defaultFolder]);
+
+  const searching = !!query.trim();
+  const isOpen = folder => searching || !collapsed.has(folder);
+  function toggle(folder) {
+    setCollapsed(old => {
+      const next = new Set(old);
+      if (next.has(folder)) next.delete(folder); else next.add(folder);
+      localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  }
 
   useLayoutEffect(() => {
     const glide = glideRef.current;
@@ -82,44 +71,47 @@ function ChatList({ conversations, activeId, runningIds = new Set(), waitingIds 
     glide.style.height = `${row.offsetHeight}px`;
     glide.style.opacity = 1;
     if (first) { void glide.offsetHeight; glide.style.transition = ""; placed.current = true; }
-  }, [activeId, groups]);
+  }, [activeId, groups, collapsed]);
 
-  const empty = !groups.length;
   return (
-    <div className="chat-list" ref={listRef} role="list" onKeyDown={event => arrowFocus(event, ".chat-open")}>
+    <div className="chat-list" ref={listRef} role="list" onKeyDown={event => arrowFocus(event, ".chat-open, .sb-folder")}>
       <div className="sel-glide" ref={glideRef} aria-hidden="true" />
-      {empty && <div className="sb-empty">{query ? "No matching chats" : "No chats yet. Start one from the message box."}</div>}
-      {groups.map(group => (
-        <div key={group.label} role="presentation">
-          <div className="sb-section" role="presentation">{group.label}</div>
-          {group.items.map(item => {
-            const active = item.id === activeId;
-            const running = runningIds.has(item.id);
-            const state = waitingIds.has(item.id) ? "waiting" : running ? "running" : null;
-            return (
-              <div key={item.id} className={`chat-row${active ? " selected" : ""}`} data-chat={item.id} role="listitem"
-                onContextMenu={event => { event.preventDefault(); if (!running) setMenu({ id: item.id, anchor: { x: event.clientX, y: event.clientY } }); }}>
-                <button type="button" className="chat-open" aria-current={active ? "page" : undefined}
-                  title={item.title} onClick={() => { if (!active) onSelect(item.id); }}>
-                  <span className="title">{item.title || "Untitled chat"}</span>
-                  <span className="meta">
-                    {state === "running" ? <Spinner label="Running" /> : state === "waiting"
-                      ? <Icon name="hand_raised_fill" label="Waiting for your approval" />
-                      : item.short}
-                  </span>
-                </button>
-                <button type="button" className="row-more" aria-label={`More for ${item.title || "chat"}`} disabled={running}
-                  onClick={event => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setMenu({ id: item.id, anchor: { x: rect.right, y: rect.bottom } });
-                  }}>
-                  <Icon name="ellipsis" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      ))}
+      {!groups.length && <div className="sb-empty">{query ? "No matching chats" : "No chats yet. Start one from the message box."}</div>}
+      {groups.map(group => {
+        const open = isOpen(group.folder);
+        return (
+          <div key={group.folder} role="presentation">
+            <button type="button" className="sb-folder" aria-expanded={open} title={group.folder} disabled={searching}
+              onClick={() => toggle(group.folder)}>
+              <span>{group.label}</span><Icon name="chevron_down" className="chev" />
+            </button>
+            {open && group.items.map(item => {
+              const active = item.id === activeId;
+              const running = runningIds.has(item.id);
+              const state = waitingIds.has(item.id) ? "waiting" : running ? "running" : null;
+              return (
+                <div key={item.id} className={`chat-row${active ? " selected" : ""}`} data-chat={item.id} role="listitem"
+                  onContextMenu={event => { event.preventDefault(); if (!running) setMenu({ id: item.id, anchor: { x: event.clientX, y: event.clientY } }); }}>
+                  <button type="button" className="chat-open" aria-current={active ? "page" : undefined}
+                    title={item.title} onClick={() => { if (!active) onSelect(item.id); }}>
+                    <span className="title">{item.title || "Untitled chat"}</span>
+                    {state && <span className="chat-dot" data-state={state} role="img"
+                      aria-label={state === "waiting" ? "Waiting for your approval" : "Running"}
+                      title={state === "waiting" ? "Waiting for your approval" : "Running"} />}
+                  </button>
+                  <button type="button" className="row-more" aria-label={`More for ${item.title || "chat"}`} disabled={running}
+                    onClick={event => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setMenu({ id: item.id, anchor: { x: rect.right, y: rect.bottom } });
+                    }}>
+                    <Icon name="ellipsis" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
       <Menu anchor={menu?.anchor} open={!!menu} onClose={() => setMenu(null)} label="Chat actions">
         <MenuItem icon="trash" destructive onSelect={() => onDelete(menu.id)}>Delete chat…</MenuItem>
       </Menu>
@@ -127,83 +119,44 @@ function ChatList({ conversations, activeId, runningIds = new Set(), waitingIds 
   );
 }
 
-function ChatsPage({ agentName, onNew, searchRef, ...listProps }) {
+// The sidebar: Asrār's name, two plain rows (New chat, and Search, which is
+// the search field itself), the chats, and the user's row, which opens Settings.
+export default function Sidebar({ agentName, userName, onNew, searchRef, status, onOpenSettings, onReconnect, ...listProps }) {
   const [query, setQuery] = useState("");
-  return <>
-    <div className="sb-top">
-      <div className="brand"><span className="ar" lang="ar">أسرار</span><span className="name">{agentName}</span></div>
-      <span className="spacer" />
-      <IconButton icon="square_pencil" label="New chat" title="New chat (Ctrl Shift O)" onClick={onNew} />
-    </div>
-    <label className="search">
-      <Icon name="search" />
-      <input ref={searchRef} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search" aria-label="Search chats"
-        onKeyDown={event => {
-          if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); }
-          else if (event.key === "ArrowDown") { event.preventDefault(); focusFirst(".chat-open"); }
-        }} />
-      {query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery("")}><Icon name="xmark_circle_fill" /></button>}
-    </label>
-    <div className="sb-scroll">
-      <ChatList query={query} {...listProps} />
-    </div>
-  </>;
-}
-
-function SettingsNav({ section, onSection, onBack, searchRef }) {
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const groups = SETTINGS_SECTIONS
-    .map(group => group.filter(item => !needle || `${item.label} ${item.keywords}`.toLowerCase().includes(needle)))
-    .filter(group => group.length);
-  return <>
-    <div className="sb-top">
-      <button type="button" className="back-btn" onClick={onBack}><Icon name="chevron_left" />Chats</button>
-    </div>
-    <div className="sb-title">Settings</div>
-    <label className="search">
-      <Icon name="search" />
-      <input ref={searchRef} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search" aria-label="Search settings"
-        onKeyDown={event => {
-          if (event.key === "Escape" && query) { event.stopPropagation(); setQuery(""); }
-          else if (event.key === "ArrowDown") { event.preventDefault(); focusFirst(".settings-nav .cell"); }
-          else if (event.key === "Enter" && groups.length) { event.preventDefault(); onSection(groups[0][0].id); }
-        }} />
-    </label>
-    <nav className="sb-scroll settings-nav" aria-label="Settings" onKeyDown={event => arrowFocus(event, ".cell")}>
-      {!groups.length && <div className="sb-empty">No matching settings</div>}
-      {groups.map((group, index) => (
-        <div key={index} className="sb-group">
-          {group.map(item => (
-            <button key={item.id} type="button" className={`cell has-tile${section === item.id ? " selected" : ""}`}
-              aria-current={section === item.id ? "page" : undefined} onClick={() => onSection(item.id)}>
-              <Tile icon={item.icon} color={item.color} />
-              <span className="txt">{item.label}</span>
-            </button>
-          ))}
-        </div>
-      ))}
-    </nav>
-  </>;
-}
-
-export default function Sidebar({ mode, settingsSection, onSettingsSection, onOpenSettings, onCloseSettings, status, onStatus, searchRef, ...chatProps }) {
-  const inSettings = mode === "settings";
+  const offline = status.state === "off";
+  const shownName = userName || "You";
   return (
     <aside className="sidebar" aria-label="Sidebar">
-      <NavStack pageKey={inSettings ? "settings" : "chats"} direction={inSettings ? "forward" : "back"} className="sb-stack">
-        {inSettings
-          ? <SettingsNav section={settingsSection} onSection={onSettingsSection} onBack={onCloseSettings} searchRef={searchRef} />
-          : <ChatsPage searchRef={searchRef} {...chatProps} />}
-      </NavStack>
-      <footer className="sb-foot">
-        <button type="button" className="status" onClick={onStatus} title={status.title}>
-          <span className="dot" data-state={status.state} />
-          <span className="status-text">{status.label}<small>{status.detail}</small></span>
+      <div className="sb-top">
+        <div className="brand"><span className="ar" lang="ar">أسرار</span><span className="name">{agentName}</span></div>
+      </div>
+      <nav className="sb-nav" aria-label="Chats">
+        <button type="button" className="nav-row" title="New chat (Ctrl Shift O)" onClick={onNew}>
+          <Icon name="square_pencil" /><span>New chat</span>
         </button>
-        <span className="spacer" />
-        <IconButton icon="gear_alt" label={inSettings ? "Close settings" : "Settings"} title="Settings (Ctrl ,)" active={inSettings}
-          onClick={inSettings ? onCloseSettings : () => onOpenSettings()} />
+        <label className={`nav-row nav-search${query ? " has-query" : ""}`} title="Search chats (Ctrl K)">
+          <Icon name="search" />
+          <input ref={searchRef} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search" aria-label="Search chats"
+            onKeyDown={event => {
+              if (event.key === "Escape") { if (query) { event.stopPropagation(); setQuery(""); } else event.currentTarget.blur(); }
+              else if (event.key === "ArrowDown") { event.preventDefault(); focusFirst(".chat-open"); }
+            }} />
+          {query && <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery("")}><Icon name="xmark_circle" /></button>}
+        </label>
+      </nav>
+      <div className="sb-scroll">
+        <ChatList query={query} {...listProps} />
+      </div>
+      <footer className="sb-foot">
+        <button type="button" className="account" onClick={offline ? onReconnect : onOpenSettings}
+          title={offline ? `${status.title}. Click to reconnect.` : `${status.label} · ${status.detail}\nSettings (Ctrl ,)`}>
+          <span className="avatar" aria-hidden="true">
+            {userName ? userName.trim()[0].toUpperCase() : <Icon name="person" />}
+            <span className="dot" data-state={status.state} />
+          </span>
+          <span className="account-text">{offline ? "Offline" : shownName}<small>{offline ? "Click to reconnect" : status.label}</small></span>
+          <Icon name="gear_alt" className="account-gear" />
+        </button>
       </footer>
     </aside>
   );

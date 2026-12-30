@@ -382,11 +382,10 @@ function Workspace() {
       <div className="wallpaper" aria-hidden="true" style={{ backgroundImage: `url("${wallImage}")` }} />
       <div className={`app${sidebarHidden ? " sidebar-hidden" : ""}`} inert={mode === "settings" ? "" : undefined}>
         <Sidebar
-          mode={mode} agentName={agentName} conversations={conversations} activeId={activeId} runningIds={runningIds} waitingIds={waitingIds}
+          agentName={agentName} userName={preferences?.user_name} defaultFolder={preferences?.workspace}
+          conversations={conversations} activeId={activeId} runningIds={runningIds} waitingIds={waitingIds}
           onSelect={selectConversation} onNew={newChat} onDelete={deleteConversation} searchRef={searchRef}
-          settingsSection={settings.section} onSettingsSection={section => openSettings(section)}
-          onOpenSettings={() => openSettings()} onCloseSettings={closeSettings}
-          status={status} onStatus={() => (backendOk === false ? load() : openSettings("accounts", runtime === "api" ? null : runtime))} />
+          status={status} onOpenSettings={() => openSettings()} onReconnect={load} />
         <main className="detail">
           <div className="layer chat-layer">
             {slots.map(slot => (
