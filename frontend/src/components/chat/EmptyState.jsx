@@ -1,8 +1,8 @@
-import { Button, Tile } from "../ui/Controls";
+import Icon from "../Icon";
+import { Button } from "../ui/Controls";
 import { runtimeLabel } from "../../catalog";
 import { runtimeBrand } from "../../brands";
 import { BrandTile } from "../ui/Brand";
-import logo from "../../assets/asrar-logo.png";
 
 const SUGGESTIONS = [
   { icon: "search", title: "Explore this project", sub: "Map the code and how it fits together", prompt: "Explore this project and explain how it fits together." },
@@ -11,12 +11,13 @@ const SUGGESTIONS = [
   { icon: "checkmark_shield", title: "Review changes", sub: "Check the latest diff for problems", prompt: "Review my uncommitted changes." },
 ];
 
-export default function EmptyState({ onPick, onboarding }) {
+// An empty chat: the bismillah, the user's name (or a plain question when
+// none is set), the message box (children), then a few prompts to start from.
+export default function EmptyState({ onPick, onboarding, userName, children }) {
   return (
     <div className="empty">
-      <img className="big-mark" src={logo} alt="" draggable="false" />
       <div className="bismillah" lang="ar" dir="rtl">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
-      <h1>How can I help?</h1>
+      <h1 className={userName ? "user-name" : undefined}>{userName || "How can I help?"}</h1>
       {onboarding && (
         <div className="onboard">
           {runtimeBrand(onboarding.runtime) && <BrandTile brand={runtimeBrand(onboarding.runtime)} className="onboard-tile" />}
@@ -30,11 +31,11 @@ export default function EmptyState({ onPick, onboarding }) {
           </div>
         </div>
       )}
+      <div className="empty-box">{children}</div>
       <div className="suggest">
         {SUGGESTIONS.map(item => (
-          <button key={item.title} type="button" className="card" onClick={() => onPick(item.prompt)}>
-            <Tile icon={item.icon} color={item.color} />
-            <div><b>{item.title}</b><span className="sub">{item.sub}</span></div>
+          <button key={item.title} type="button" className="suggest-row" title={item.sub} onClick={() => onPick(item.prompt)}>
+            <Icon name={item.icon} /><span>{item.title}</span>
           </button>
         ))}
       </div>

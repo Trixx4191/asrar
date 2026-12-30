@@ -197,33 +197,30 @@ button.step:hover { background: var(--fill-4); }
 .checkpoint .link-btn { font-size: 12px; }
 .checkpoint.restored .pill { color: var(--label-2); }
 
-/* Empty state */
+/* Empty state: the bismillah, the user's name, the message box, prompts. */
 .empty {
   min-height: 100%;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center;
-  padding: 24px 24px calc(var(--composer-h) + 20px);
+  padding: 24px 24px 72px;
   animation: rise var(--dur-smooth) var(--spring-smooth) backwards;
 }
-/* Asrār's logo (assets/asrar-logo.png): its own colours in every theme. */
-.empty .big-mark { display: block; width: 88px; height: auto; -webkit-user-drag: none; }
-.empty .bismillah { font-family: var(--font-arabic); font-size: 24px; color: var(--label-2); margin: 14px 0 4px; line-height: 1.6; }
-.empty h1 { font-size: 28px; font-weight: 650; letter-spacing: -.022em; margin: 0 0 24px; }
-.suggest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: min(560px, 100%); }
-.card {
-  display: flex; align-items: flex-start; gap: 12px;
-  padding: 13px 14px; border-radius: 14px;
-  background: var(--fill-4);
-  text-align: left;
-  transition: transform var(--dur-snappy) var(--spring-snappy), background .2s;
+.empty .bismillah { font-family: var(--font-arabic); font-size: 20px; color: var(--label-2); margin: 0 0 2px; line-height: 1.6; }
+.empty h1 {
+  font-family: var(--font-serif); font-size: 34px; font-weight: 420; letter-spacing: -.012em; line-height: 1.2;
+  margin: 0 0 22px; max-width: 100%; overflow-wrap: anywhere;
 }
-.card:hover { background: var(--fill-3); }
-.card:active { transform: scale(.97); }
-.card .tile { width: 30px; height: 30px; border-radius: 8px; }
-.card .tile .icon { font-size: 16px; }
-.card b { display: block; font-size: 13.5px; font-weight: 600; margin-bottom: 2px; }
-.card .sub { font-size: 12.5px; color: var(--label-2); line-height: 1.35; }
-html[data-bg="wallpaper"] .card { background: color-mix(in srgb, var(--cell) 55%, transparent); }
+.empty-box { width: min(720px, 100%); text-align: left; }
+.empty-box .composer-stack { max-width: none; }
+.suggest { width: min(720px, 100%); display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px; padding: 0 4px; }
+.suggest-row {
+  display: inline-flex; align-items: center; gap: 10px;
+  height: 32px; padding: 0 10px; border-radius: 8px;
+  font-size: 13.5px; color: var(--label-2);
+  transition: background .15s, color .15s;
+}
+.suggest-row .icon { font-size: 16px; }
+.suggest-row:hover { background: var(--fill-4); color: var(--label); }
 .onboard {
   width: min(560px, 100%); margin: 0 0 14px;
   display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
@@ -235,7 +232,6 @@ html[data-bg="wallpaper"] .card { background: color-mix(in srgb, var(--cell) 55%
 .onboard .txt b { display: block; font-size: 13.5px; font-weight: 600; }
 .onboard .txt small { display: block; font-size: 12.5px; color: var(--label-2); line-height: 1.4; margin-top: 2px; }
 .onboard-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-@container detail (max-width: 600px) { .suggest { grid-template-columns: minmax(0, 1fr); } }
 
 /* Jump to latest */
 .jump {

@@ -253,7 +253,14 @@ const Chat = forwardRef(function Chat({
     });
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, []);
+  }, [empty]);
+
+  // The box moves from the middle to the bottom with the first message; keep typing in it.
+  const wasEmpty = useRef(empty);
+  useLayoutEffect(() => {
+    if (wasEmpty.current !== empty && active && (document.activeElement === document.body || !document.activeElement)) composerRef.current?.focus();
+    wasEmpty.current = empty;
+  }, [empty, active]);
 
   const now = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
@@ -1110,7 +1117,7 @@ const Chat = forwardRef(function Chat({
   </>;
 
   return (
-    <div className={`page chat-page${artifact && !panelClosing ? " with-panel" : ""}`} ref={pageRef} {...dropHandlers}
+    <div className={`page chat-page${artifact && !panelClosing ? " with-panel" : ""}${empty ? " is-empty" : ""}`} ref={pageRef} {...dropHandlers}
       style={artifact ? { "--panel-w": localStorage.getItem("asrar_panel_width") || undefined } : undefined}>
       {dragging && (
         <div className="drop-zone" aria-hidden="true">
@@ -1123,9 +1130,11 @@ const Chat = forwardRef(function Chat({
         conversationId={conversationId} onDelete={onDeleteConversation} />
 
       <div className="scroll chat-scroll" ref={scrollRef} onScroll={onScroll}>
-        {messages.length === 0 ? (
-          <EmptyState onPick={pickSuggestion}
-            onboarding={needsAccount ? { runtime, onConnect: () => onConnect?.(), onUseApi: () => onUseApi?.() } : null} />
+        {empty ? (
+          <EmptyState onPick={pickSuggestion} userName={preferences?.user_name}
+            onboarding={needsAccount ? { runtime, onConnect: () => onConnect?.(), onUseApi: () => onUseApi?.() } : null}>
+            {composerBlock}
+          </EmptyState>
         ) : (
           <div className="column" role="log" aria-label="Conversation" aria-live="off">
             {messages.map((m, i) => (m.role === "user"
@@ -1146,7 +1155,7 @@ const Chat = forwardRef(function Chat({
         </button>
       )}
 
-      <div className="composer-wrap" ref={composerWrapRef}>{composerBlock}</div>
+      {!empty && <div className="composer-wrap" ref={composerWrapRef}>{composerBlock}</div>}
 
       {artifact && <ArtifactPanel artifact={artifact} closing={panelClosing} onClose={closeArtifact} />}
 
