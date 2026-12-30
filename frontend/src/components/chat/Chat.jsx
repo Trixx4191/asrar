@@ -4,7 +4,7 @@ import { Button, Spinner } from "../ui/Controls";
 import { useConfirm } from "../ui/Sheet";
 import { useToast } from "../ui/Toast";
 import { useScrollState } from "../shell/Toolbar";
-import ChatToolbar from "./ChatToolbar";
+import ChatToolbar, { ChatPickers } from "./ChatToolbar";
 import Composer from "./Composer";
 import EmptyState from "./EmptyState";
 import PlanCard from "./PlanCard";
@@ -19,7 +19,6 @@ import { apiFetch as fetch, api, API } from "../../api";
 import { viewTransition } from "../../motion";
 import { runtimeLabel } from "../../catalog";
 
-const IS_MAC = /mac/i.test(navigator.platform || "") || window.asrar?.platform === "darwin";
 
 // Files dropped, pasted or picked into the message box are uploaded at once and
 // listed by path at the end of the message, so every runtime can read them.
@@ -242,6 +241,8 @@ const Chat = forwardRef(function Chat({
   }, [watchingRun, conversationId, backgroundRun]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the message list clear of the floating composer, whatever its height.
+  // An empty chat has the box in its middle instead, so there is nothing to measure.
+  const empty = messages.length === 0;
   useLayoutEffect(() => {
     const wrap = composerWrapRef.current;
     const page = pageRef.current;
@@ -1023,9 +1024,90 @@ const Chat = forwardRef(function Chat({
   const needsAccount = !!preferences && runtime !== "api" && !connection?.connected;
   const placeholder = backgroundRun && !loading ? "A routine is working in this chat…" : loading ? (turnRuntime.current === "api" ? "Add a note for the running task…" : "Working…")
       : planMode && runtime === "api" ? "Describe what to plan. Nothing will be changed…" : `Message ${agentName}…`;
-  const hint = loading
-    ? (noteMode ? `Notes reach ${agentName} between steps · Esc stops the run` : "Esc stops the run")
-    : preferences?.enter_to_send ? "Return to send · Shift Return for a new line" : `${IS_MAC ? "⌘" : "Ctrl"} Return to send`;
+  // Under the box, beside the pickers: only while a task runs. Sending is the usual
+  // Return (or Ctrl Return), so it needs no reminder.
+  const hint = loading ? (noteMode ? `Notes reach ${agentName} between steps · Esc stops` : "Esc stops the run") : "";
+
+  // The message box with its banners and pickers: in the middle of an empty
+  // chat, under the conversation once it has messages.
+  const composerBlock = <>
+    <div className="composer-stack">
+      <PlanCard items={plan} />
+      {needsAccount && messages.length > 0 && (
+        <div className="banner warning" role="status">
+          <Icon name="person_crop_circle_badge_exclam" />
+          <span className="banner-text">{runtimeLabel(runtime)} isn't connected.</span>
+          <Button size="sm" variant="gray" onClick={() => onConnect?.()}>Connect</Button>
+          <Button size="sm" onClick={() => onUseApi?.()}>Use API models</Button>
+        </div>
+      )}
+      {backgroundRun && !loading && (
+        <div className="banner info" role="status">
+          {backgroundRun === "needs_you" ? <Icon name="hand_raised_fill" /> : <Spinner label="Running" />}
+          <span className="banner-text">{backgroundRun === "needs_you"
+            ? "This routine run is waiting for your approval."
+            : "A routine is running in this chat. Its steps appear here as it works."}</span>
+        </div>
+      )}
+      {notice && (
+        <div className="banner info" role="status">
+          <Icon name="info_circle_fill" />
+          <span className="banner-text">{notice}</span>
+          {lastRestore && <button type="button" className="link-btn" disabled={loading || restoreBusy} onClick={undoRestore}>Undo restore</button>}
+          <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => { setNotice(""); setLastRestore(null); }}><Icon name="xmark" /></button>
+        </div>
+      )}
+      {statusError && (!loading || pendingApprovals.length > 0) && (
+        <div className="banner error" role="alert">
+          <Icon name="exclamationmark_circle_fill" />
+          <span className="banner-text">{statusError}</span>
+          {lastPrompt && !loading && <button type="button" className="link-btn" onClick={() => { setInput(lastPrompt); setStatusError(""); composerRef.current?.focus(); }}>Edit and retry</button>}
+          <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => setStatusError("")}><Icon name="xmark" /></button>
+        </div>
+      )}
+      {resumable && !loading && runtime === "api" && (
+        <div className="banner info" role="status">
+          <Icon name="arrow_clockwise" />
+          <span className="banner-text">{resumable.soft
+            ? "This task stopped before it finished."
+            : "This task didn't finish last time — its work was saved."}</span>
+          <Button size="sm" onClick={() => resume()}>Continue where it left off</Button>
+          <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => setResumable(null)}><Icon name="xmark" /></button>
+        </div>
+      )}
+      {current && (isApproval(current) || current.questions) && (
+        <WaitingCard pending={current} agentName={agentName} onReview={() => setMinimized(null)} />
+      )}
+      {voiceOn && (
+        <VoiceBar state={voiceState} level={voiceLevel} caption={voiceCaption} working={loading} latency={voiceLatency}
+          error={voiceError} muted={voiceMuted}
+          onMute={() => { const next = !voiceMuted; setVoiceMuted(next); voiceRef.current?.setMuted(next); }}
+          onStopSpeaking={() => { voiceRef.current?.cancelSpeech(); if (voiceTurnRef.current) voiceTurnRef.current.silenced = true; }}
+          onClose={toggleVoice} />
+      )}
+      <Composer ref={composerRef} value={input} onChange={setInput} onKeyDown={onKey}
+        onSend={() => send()} onStop={stop} onNote={() => send()} loading={loading} noteMode={noteMode}
+        canSend={(!!input.trim() || uploads.some(item => item.status === "ready")) && !uploads.some(item => item.status === "uploading") && !!preferences && !backgroundRun}
+        uploads={uploads} onAddUploads={addUploads} onRemoveUpload={removeUpload} uploadsLocked={loading || !!backgroundRun}
+        placeholder={placeholder} label={`Message ${agentName}`}
+        planAvailable={runtime === "api"} planMode={planMode} onTogglePlan={() => setPlanMode(value => !value)} planDisabled={loading}
+        attachAvailable={runtime !== "api"} onAttach={addContext} attachDisabled={loading || contextFiles.length >= 8}
+        contextFiles={runtime !== "api" ? contextFiles : []} contextLocked={loading}
+        onRemoveContext={file => setContextFiles(previous => previous.filter(value => value !== file))}
+        showContextInput={showContextInput && runtime !== "api"} contextPath={contextPath} onContextPath={setContextPath}
+        contextFull={contextFiles.length >= 8}
+        voiceAvailable={!!navigator.mediaDevices?.getUserMedia} voiceOn={voiceOn} onToggleVoice={toggleVoice}
+        onAddContextPath={() => {
+          setContextFiles(previous => [...new Set([...previous, contextPath.trim()])].slice(0, 8));
+          setContextPath("");
+          setShowContextInput(false);
+        }} />
+    </div>
+    <ChatPickers workspace={chatFolder || preferences?.workspace} onChangeFolder={changeFolder} onBrowseFolder={browseFolder}
+      runtime={runtime} preferences={preferences} models={models} forceModel={forceModel} onForceModelChange={onForceModelChange}
+      catalogs={catalogs} connections={connections} busy={loading} onChangeSettings={onChangeSettings} onOpenSettings={onOpenSettings}
+      onModelsChanged={onModelsChanged} note={hint} />
+  </>;
 
   return (
     <div className={`page chat-page${artifact && !panelClosing ? " with-panel" : ""}`} ref={pageRef} {...dropHandlers}
@@ -1035,11 +1117,8 @@ const Chat = forwardRef(function Chat({
           <div className="drop-card"><Icon name="paperclip" /><b>Drop files to attach</b><small>Up to {MAX_UPLOADS} files, 50 MB each</small></div>
         </div>
       )}
-      <ChatToolbar title={title} workspace={chatFolder || preferences?.workspace} scroll={scroll}
-        onChangeFolder={changeFolder} onBrowseFolder={browseFolder}
-        runtime={runtime} preferences={preferences} models={models} forceModel={forceModel} onForceModelChange={onForceModelChange}
-        catalogs={catalogs} connections={connections} busy={loading} onChangeSettings={onChangeSettings} onOpenSettings={onOpenSettings}
-        onModelsChanged={onModelsChanged} canUndo={!!conversationId && hasCheckpoints} restoreBusy={restoreBusy} onUndo={undoLastChange}
+      <ChatToolbar title={title} scroll={scroll} busy={loading}
+        canUndo={!!conversationId && hasCheckpoints} restoreBusy={restoreBusy} onUndo={undoLastChange}
         canExport={messages.length > 0} onExport={exportConversation} onNewChat={onNewChat || newChat}
         conversationId={conversationId} onDelete={onDeleteConversation} />
 
@@ -1067,81 +1146,7 @@ const Chat = forwardRef(function Chat({
         </button>
       )}
 
-      <div className="composer-wrap" ref={composerWrapRef}>
-        <div className="composer-stack">
-          <PlanCard items={plan} />
-          {needsAccount && messages.length > 0 && (
-            <div className="banner warning" role="status">
-              <Icon name="person_crop_circle_badge_exclam" />
-              <span className="banner-text">{runtimeLabel(runtime)} isn't connected.</span>
-              <Button size="sm" variant="gray" onClick={() => onConnect?.()}>Connect</Button>
-              <Button size="sm" onClick={() => onUseApi?.()}>Use API models</Button>
-            </div>
-          )}
-          {backgroundRun && !loading && (
-            <div className="banner info" role="status">
-              {backgroundRun === "needs_you" ? <Icon name="hand_raised_fill" /> : <Spinner label="Running" />}
-              <span className="banner-text">{backgroundRun === "needs_you"
-                ? "This routine run is waiting for your approval."
-                : "A routine is running in this chat. Its steps appear here as it works."}</span>
-            </div>
-          )}
-          {notice && (
-            <div className="banner info" role="status">
-              <Icon name="info_circle_fill" />
-              <span className="banner-text">{notice}</span>
-              {lastRestore && <button type="button" className="link-btn" disabled={loading || restoreBusy} onClick={undoRestore}>Undo restore</button>}
-              <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => { setNotice(""); setLastRestore(null); }}><Icon name="xmark" /></button>
-            </div>
-          )}
-          {statusError && (!loading || pendingApprovals.length > 0) && (
-            <div className="banner error" role="alert">
-              <Icon name="exclamationmark_circle_fill" />
-              <span className="banner-text">{statusError}</span>
-              {lastPrompt && !loading && <button type="button" className="link-btn" onClick={() => { setInput(lastPrompt); setStatusError(""); composerRef.current?.focus(); }}>Edit and retry</button>}
-              <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => setStatusError("")}><Icon name="xmark" /></button>
-            </div>
-          )}
-          {resumable && !loading && runtime === "api" && (
-            <div className="banner info" role="status">
-              <Icon name="arrow_clockwise" />
-              <span className="banner-text">{resumable.soft
-                ? "This task stopped before it finished."
-                : "This task didn't finish last time — its work was saved."}</span>
-              <Button size="sm" onClick={() => resume()}>Continue where it left off</Button>
-              <button type="button" className="icon-btn sm" aria-label="Dismiss" onClick={() => setResumable(null)}><Icon name="xmark" /></button>
-            </div>
-          )}
-          {current && (isApproval(current) || current.questions) && (
-            <WaitingCard pending={current} agentName={agentName} onReview={() => setMinimized(null)} />
-          )}
-          {voiceOn && (
-            <VoiceBar state={voiceState} level={voiceLevel} caption={voiceCaption} working={loading} latency={voiceLatency}
-              error={voiceError} muted={voiceMuted}
-              onMute={() => { const next = !voiceMuted; setVoiceMuted(next); voiceRef.current?.setMuted(next); }}
-              onStopSpeaking={() => { voiceRef.current?.cancelSpeech(); if (voiceTurnRef.current) voiceTurnRef.current.silenced = true; }}
-              onClose={toggleVoice} />
-          )}
-          <Composer ref={composerRef} value={input} onChange={setInput} onKeyDown={onKey}
-            onSend={() => send()} onStop={stop} onNote={() => send()} loading={loading} noteMode={noteMode}
-            canSend={(!!input.trim() || uploads.some(item => item.status === "ready")) && !uploads.some(item => item.status === "uploading") && !!preferences && !backgroundRun}
-            uploads={uploads} onAddUploads={addUploads} onRemoveUpload={removeUpload} uploadsLocked={loading || !!backgroundRun}
-            placeholder={placeholder} label={`Message ${agentName}`}
-            planAvailable={runtime === "api"} planMode={planMode} onTogglePlan={() => setPlanMode(value => !value)} planDisabled={loading}
-            attachAvailable={runtime !== "api"} onAttach={addContext} attachDisabled={loading || contextFiles.length >= 8}
-            contextFiles={runtime !== "api" ? contextFiles : []} contextLocked={loading}
-            onRemoveContext={file => setContextFiles(previous => previous.filter(value => value !== file))}
-            showContextInput={showContextInput && runtime !== "api"} contextPath={contextPath} onContextPath={setContextPath}
-            contextFull={contextFiles.length >= 8}
-            voiceAvailable={!!navigator.mediaDevices?.getUserMedia} voiceOn={voiceOn} onToggleVoice={toggleVoice}
-            onAddContextPath={() => {
-              setContextFiles(previous => [...new Set([...previous, contextPath.trim()])].slice(0, 8));
-              setContextPath("");
-              setShowContextInput(false);
-            }} />
-        </div>
-        <div className="hint">{hint}</div>
-      </div>
+      <div className="composer-wrap" ref={composerWrapRef}>{composerBlock}</div>
 
       {artifact && <ArtifactPanel artifact={artifact} closing={panelClosing} onClose={closeArtifact} />}
 

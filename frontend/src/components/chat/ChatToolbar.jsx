@@ -164,21 +164,30 @@ function FolderItems({ workspace, onChangeFolder, onBrowseFolder }) {
 
 function FolderMenu({ workspace, busy, onChangeFolder, onBrowseFolder }) {
   return (
-    <MenuButton className="tb-folder" label={`Folder: ${workspace}`} align="start" disabled={busy}
+    <MenuButton className="capsule" label={`Folder: ${workspace}`} align="start" disabled={busy}
       title={busy ? `${workspace} (wait for the task to finish to change folder)` : `${workspace}\nChange the folder this chat works in`}
       menu={() => <FolderItems workspace={workspace} onChangeFolder={onChangeFolder} onBrowseFolder={onBrowseFolder} />}>
-      <Icon name="folder_fill" /><span>{folderName(workspace)}</span><Icon name="chevron_down" className="chev" />
+      <Icon name="folder" /><span className="lbl">{folderName(workspace)}</span><Icon name="chevron_down" className="chev" />
     </MenuButton>
   );
 }
 
-export default function ChatToolbar({ title, workspace, scroll, runtime, busy, canUndo, restoreBusy, onUndo, canExport, onExport, onNewChat,
-  conversationId, onDelete, onChangeFolder, onBrowseFolder, ...modelProps }) {
+// Under the message box: where the chat works, how much it may do on its own
+// (API models), and the connection and model, with a note while a task runs.
+export function ChatPickers({ workspace, runtime, busy, note, onChangeFolder, onBrowseFolder, ...modelProps }) {
   return (
-    <Toolbar title={title} scroll={scroll}
-      subtitle={workspace ? <FolderMenu workspace={workspace} busy={busy} onChangeFolder={onChangeFolder} onBrowseFolder={onBrowseFolder} /> : null}>
-      <ModelMenu runtime={runtime} busy={busy} {...modelProps} />
+    <div className="pickers">
+      {workspace && <FolderMenu workspace={workspace} busy={busy} onChangeFolder={onChangeFolder} onBrowseFolder={onBrowseFolder} />}
       {runtime === "api" && <PermissionMenu preferences={modelProps.preferences} busy={busy} onChangeSettings={modelProps.onChangeSettings} />}
+      <span className="pickers-note">{note}</span>
+      <ModelMenu runtime={runtime} busy={busy} {...modelProps} />
+    </div>
+  );
+}
+
+export default function ChatToolbar({ title, scroll, busy, canUndo, restoreBusy, onUndo, canExport, onExport, onNewChat, conversationId, onDelete }) {
+  return (
+    <Toolbar title={title} scroll={scroll}>
       {canUndo && <IconButton icon="arrow_uturn_left" label="Undo the last turn's file changes" disabled={busy || restoreBusy} onClick={onUndo} />}
       <MenuButton className="icon-btn" label="More" menu={() => <>
         <MenuItem icon="square_pencil" shortcut="Ctrl ⇧ O" onSelect={onNewChat}>New chat</MenuItem>

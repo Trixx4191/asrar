@@ -259,19 +259,7 @@ html[data-bg="wallpaper"] :is(.settings-side, .settings-layer) { background: tra
 .tb-title .t2 { font-size: 11.5px; color: var(--label-2); display: flex; align-items: center; gap: 4px; min-width: 0; }
 .tb-title .t2 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-title .t2 .icon { font-size: 11px; color: var(--label-3); }
-/* The chat's folder, under its title: opens a menu to work in another folder. */
-.tb-folder {
-  display: inline-flex; align-items: center; gap: 4px; min-width: 0;
-  margin-left: -5px; padding: 1px 5px; border-radius: 6px;
-  font: inherit; color: inherit; transition: background .15s, color .15s;
-}
-.tb-folder:hover:not(:disabled), .tb-folder[aria-expanded="true"] { background: var(--fill-3); color: var(--label); }
-.tb-folder:active:not(:disabled) { opacity: .6; }
-.tb-folder:disabled { cursor: default; }
-.tb-title .t2 .tb-folder .chev { font-size: 8px; }
 .tb-items { display: flex; align-items: center; gap: 6px; flex: none; }
-.tb-items .capsule { max-width: 220px; }
-.tb-items .capsule .lbl { overflow: hidden; text-overflow: ellipsis; }
 
 .win-controls { display: flex; gap: 8px; margin-left: 4px; padding-left: 12px; border-left: .5px solid var(--sep); flex: none; }
 .win-controls button {
@@ -284,10 +272,6 @@ html[data-bg="wallpaper"] :is(.settings-side, .settings-layer) { background: tra
 .win-controls button:hover { background: var(--fill-1); color: var(--label); }
 .win-controls .close:hover { background: var(--red); color: #fff; }
 
-@container detail (max-width: 760px) {
-  .tb-items .capsule .lbl { display: none; }
-  .tb-items .capsule { padding: 0 8px; }
-}
 @container detail (max-width: 560px) { .win-controls { display: none; } }
 
 /* Frameless window: toolbars drag the window; controls inside them don't. */
