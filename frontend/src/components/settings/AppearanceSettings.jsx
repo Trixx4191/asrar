@@ -10,6 +10,7 @@ const LOOKS = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "carbon", label: "Carbon" },
+  { value: "grain", label: "Grain" },
   { value: "system", label: "Automatic" },
 ];
 
