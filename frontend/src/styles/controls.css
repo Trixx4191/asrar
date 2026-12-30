@@ -149,13 +149,13 @@ html[data-motion] .spinner { animation-duration: .8s !important; animation-itera
 }
 .sheet:focus { outline: none; }
 .sheet .big-tile {
-  width: 54px; height: 54px; border-radius: 15px; color: #fff;
-  display: grid; place-items: center; margin: 0 auto 13px;
-  background: color-mix(in srgb, var(--orange) 15%, transparent); color: var(--orange-text);
+  width: 44px; height: 44px;
+  display: grid; place-items: center; margin: 0 auto 10px;
+  color: var(--orange-text);
 }
-.sheet .big-tile.quiet { background: var(--fill-3); color: var(--label-2); }
-.sheet .big-tile.danger { background: color-mix(in srgb, var(--red) 13%, transparent); color: var(--red-text); }
-.sheet .big-tile .icon { font-size: 28px; }
+.sheet .big-tile.quiet { color: var(--label-2); }
+.sheet .big-tile.danger { color: var(--red-text); }
+.sheet .big-tile .icon { font-size: 36px; }
 .sheet h2 { font-size: 18px; font-weight: 700; margin: 0 0 6px; letter-spacing: -.01em; }
 .sheet p { margin: 0 0 14px; font-size: 13.5px; color: var(--label-2); line-height: 1.45; overflow-wrap: anywhere; }
 .sheet .actions { display: grid; gap: 8px; margin-top: 4px; }
