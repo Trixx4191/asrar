@@ -189,7 +189,7 @@ export default function ChatToolbar({ title, workspace, scroll, runtime, busy, c
           <MenuItem icon="trash" destructive disabled={busy} onSelect={() => onDelete(conversationId)}>Delete chat…</MenuItem>
         </>}
       </>}>
-        <Icon name="ellipsis_circle" />
+        <Icon name="ellipsis" />
       </MenuButton>
     </Toolbar>
   );
